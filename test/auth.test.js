@@ -2,8 +2,10 @@
 const { launch } = require('./helpers'); const { eq, ok, includes } = require('./assert');
 (async () => {
   const t = await launch(); const { page, log, toast, visible } = t;
+  ok(!(await visible('#staffLeaveEntry')), 'staff leave link not shown before sign-in');
   await t.setupAdmin();
   ok(await visible('#adminPage'), 'admin page after setup');
+  ok(!(await visible('#staffLeaveEntry')), 'staff leave link not shown in journal manager view');
   await t.addTeacher('巫奕潔', 'bhcst0010', '123456');
   const teachers = Object.values(await t.store().then(s => s.teachers));
   eq(teachers.map(x => [x.userId, x.mustChangePassword]), [['bhcst0010', true]], 'teacher doc');
@@ -22,6 +24,20 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   ok(await visible('#forcePassModal'), 'reminder shown');
   await page.click('text=稍後再說'); await page.waitForTimeout(200);
   ok(!(await visible('#forcePassModal')) && await visible('#appPage'), 'dismissed, page usable');
+  ok(await visible('#staffLeaveEntry'), 'staff leave link shown in teacher view');
+  const leaveLink=page.locator('#staffLeaveEntry');
+  eq(await leaveLink.getAttribute('href'), 'https://bhcs-leave.web.app/', 'fixed destination without credentials or query');
+  eq(await leaveLink.getAttribute('target'), '_blank', 'journal stays open');
+  eq(await leaveLink.getAttribute('rel'), 'noopener noreferrer', 'no opener or referral data');
+  await page.context().route('https://bhcs-leave.web.app/', route => route.fulfill({
+    contentType: 'text/html', body: '<title>員工請假測試替身</title>'
+  }));
+  const [leavePage] = await Promise.all([page.waitForEvent('popup'), leaveLink.click()]);
+  await leavePage.waitForLoadState('domcontentloaded');
+  eq(leavePage.url(), 'https://bhcs-leave.web.app/', 'teacher link opens the staff portal');
+  eq(await leavePage.evaluate(() => [window.opener, document.referrer]), [null, ''], 'no opener or referrer reaches staff portal');
+  await leavePage.close();
+  ok(await visible('#appPage'), 'journal remains open after using staff leave link');
   await page.click('#appPage >> text=🔑 改密碼').catch(() => {});
   // 改密碼走 prompt
   await t.logout();
