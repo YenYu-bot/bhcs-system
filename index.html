@@ -447,6 +447,11 @@
 
 <!-- ADMIN APP PAGE -->
 <div id="adminPage" style="display:none;">
+  <section id="payrollRosterTransfer" hidden style="margin:14px auto;padding:12px;max-width:1000px;">
+    <p>薪資系統請求讀取老師名冊。只傳姓名與教室日誌帳號，不傳密碼、日誌或出勤。</p>
+    <button type="button" class="btn btn-purple btn-sm" id="sendPayrollRoster">傳送名冊到薪資系統</button>
+    <p id="payrollRosterResult" role="status"></p>
+  </section>
   <div class="header" style="background:linear-gradient(135deg,#1a0a2e,#2d1b4e);border-bottom:1px solid rgba(168,85,247,.2);">
     <div>
       <div class="brand-sub" style="color:var(--purple);">百宏文教機構</div>
@@ -948,5 +953,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
+<script type="module" src="./js/payroll-roster.mjs"></script>
 </body>
 </html>
