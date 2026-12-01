@@ -421,19 +421,27 @@ function ctFilterByRange(list, from, to) {
   return list.filter(c => (!from || c.date >= from) && (!to || c.date <= to));
 }
 function ctPrintHtml(list, title, metaText) {
-  // 依老師 → 學生 分組
-  const byT = {};
-  list.forEach(c => { ((byT[c.teacherName||c.teacherId] ||= {})[ctNameOf(c)] ||= []).push(c); });
+  // 用身分 ID 分組，姓名只供顯示。缺少 ID 時不以姓名猜測身分。
+  const byT = new Map();
+  for (const c of list) {
+    const tid = c.teacherId || Symbol();
+    if (!byT.has(tid)) byT.set(tid, { name:c.teacherName||c.teacherId||'未標示老師', students:new Map() });
+    const students = byT.get(tid).students;
+    const sid = c.studentId || Symbol();
+    if (!students.has(sid)) students.set(sid, { name:ctNameOf(c)||'未標示學生', records:[] });
+    students.get(sid).records.push(c);
+  }
   const now = new Date().toLocaleString('zh-TW');
+  const byName = (a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
   let body = '';
-  Object.keys(byT).sort().forEach(tn => {
+  [...byT.values()].sort(byName).forEach(({name:tn, students}) => {
     body += `<h2>👩‍🏫 ${esc(tn)}</h2>`;
-    Object.keys(byT[tn]).sort().forEach(sn => {
-      const arr = byT[tn][sn].slice().sort((a,b) => (a.date||'').localeCompare(b.date||''));
-      const s = ctStudents.find(x => x._id === arr[0].studentId);
+    [...students.values()].sort(byName).forEach(({name:sn, records}) => {
+      const arr = records.sort((a,b) => (a.date||'').localeCompare(b.date||''));
+      const s = arr[0].studentId && ctStudents.find(x => x._id === arr[0].studentId);
       body += `<h3>${esc(sn)} <span class="meta">${esc((s?.sourceClasses||[]).join('、'))}　${esc((s?.phones||[]).join(' / '))}</span></h3>
         <table><thead><tr><th style="width:84px">日期</th><th style="width:56px">方式</th><th style="width:56px">對象</th><th>溝通內容</th><th style="width:22%">待追蹤 / 下次聯絡</th></tr></thead><tbody>` +
-        arr.map(c => `<tr><td>${esc(c.date)}</td><td>${esc(CT_METHODS[c.method]||c.method||'')}</td><td>${esc(c.callee||'')}</td><td class="pre">${c.flag?'🚩 ':''}${esc(c.content||'')}</td><td class="pre">${esc(c.followUp||'')}${c.nextDate?`<br><span class="meta">下次：${esc(c.nextDate)}</span>`:''}</td></tr>`).join('') +
+        arr.map(c => `<tr><td>${esc(c.date)}</td><td>${esc(CT_METHODS[c.method]||c.method||'')}</td><td>${esc(c.callee||'')}</td><td class="pre">${c.flag?(c.flagResolvedAt?'✓ 已處理：':'🚩 需主管關注：'):''}${esc(c.content||'')}</td><td class="pre">${esc(c.followUp||'')}${c.nextDate?`<br><span class="meta">下次：${esc(c.nextDate)}</span>`:''}</td></tr>`).join('') +
         `</tbody></table>`;
     });
   });
