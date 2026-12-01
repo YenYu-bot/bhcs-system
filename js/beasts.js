@@ -405,7 +405,7 @@ function logBase(extra) {
 async function addLog(beastId, extra) { await addDoc(collection(db, 'beasts', beastId, 'log'), logBase(extra)); }
 // 月統計（寫在 beastClass，報表直接讀）
 function statPatch(cs, field, n) {
-  if (!cls || !n) return {};
+  if (!n) return {};
   const mk = monthKey(); const stats = { ...(cs.stats || {}) }; const m = { ...(stats[mk] || {}) };
   m[field] = (m[field] || 0) + n; stats[mk] = m; return { stats };
 }
@@ -626,15 +626,17 @@ async function swapBeast(beastId, key, mode) {
 window.undoLog = async function (beastId, logId, quiet = false) {
   try {
     const bref = doc(db, 'beasts', beastId), lref = doc(db, 'beasts', beastId, 'log', logId);
-    const cref = cls ? doc(db, 'beastClass', cls._id) : null;
     const out = await runTransaction(db, async t => {
       const [bs, ls] = await Promise.all([t.get(bref), t.get(lref)]);
-      const cs = cref ? (await t.get(cref)).data() || {} : {};
       const b = bs.data(), l = ls.data();
       if (!l || l.undone) throw new Error('已撤銷');
       if (dayKey(l.ts) !== dayKey()) throw new Error('只能撤銷當天的紀錄');
       if (!me.isAdmin && l.by !== me.id) throw new Error('只能撤銷自己的紀錄');
       if (!['pts', 'penalty', 'stones', 'goal'].includes(l.type)) throw new Error('此類紀錄不能撤銷');
+      // 學生跨班共用靈獸：撤銷必須回到原紀錄的班級，不能使用目前畫面所選班級。
+      if (!l.classId) throw new Error('原紀錄沒有班級，無法安全撤銷');
+      const cref = doc(db, 'beastClass', l.classId);
+      const cs = (await t.get(cref)).data() || {};
       const sameWeek = weekKey(l.ts) === weekKey();
       const patch = { updatedAt: Date.now() };
       if (l.delta) { patch.pts = Math.max(0, b.pts - l.delta); if (sameWeek && l.delta > 0 && l.type === 'pts') patch.weekPts = Math.max(0, (b.weekPts || 0) - l.delta); }
@@ -642,19 +644,17 @@ window.undoLog = async function (beastId, logId, quiet = false) {
       const nb = { ...b, ...patch }; patch.realm = realmFor(nb.pts, nb.trials || {});
       t.update(bref, patch);
       t.update(lref, { undone: true, undoneAt: Date.now(), undoneBy: me.id });
-      t.set(doc(collection(bref, 'log')), logBase({ type: 'undo', reason: `撤銷：${l.reason}`, delta: -(l.delta || 0), stones: -(l.stones || 0) }));
-      if (cref) {
-        const cp = { updatedAt: Date.now() };
-        if (l.stones > 0 && sameWeek) { const iss = cs.issued || {}; cp.issued = { weekKey: weekKey(), total: Math.max(0, (iss.weekKey === weekKey() ? iss.total || 0 : 0) - l.stones) }; }
-        const f = l.type === 'pts' || l.type === 'goal' ? ['ptsIssued', -l.delta] : l.type === 'stones' ? ['stonesIssued', -l.stones] : l.delta ? ['penaltyPts', l.delta] : ['penaltyStones', l.stones];
-        Object.assign(cp, statPatch(cs, f[0], f[1]));
-        const fm = cs.formation || {};
-        if (sameWeek && l.delta > 0 && (l.type === 'pts' || l.type === 'goal') && fm.weekKey === weekKey()) cp.formation = { ...fm, pts: Math.max(0, (fm.pts || 0) - l.delta) };
-        const aw = cs.awarded || {};
-        if (sameWeek && l.delta > 0 && (l.type === 'pts' || l.type === 'goal') && aw.weekKey === weekKey() && (aw.n || {})[b.nameKey]) cp.awarded = { ...aw, n: { ...aw.n, [b.nameKey]: aw.n[b.nameKey] - 1 } };
-        if (monthKey(l.ts) === monthKey()) cp.stats = teacherStat(cp.stats || cs.stats, l, b.nameKey, -1, { id: l.by, name: l.byName });
-        t.set(cref, cp, { merge: true });
-      }
+      t.set(doc(collection(bref, 'log')), logBase({ type: 'undo', classId: l.classId, className: l.className || '', reason: `撤銷：${l.reason}`, delta: -(l.delta || 0), stones: -(l.stones || 0) }));
+      const cp = { updatedAt: Date.now() };
+      if (l.stones > 0 && sameWeek) { const iss = cs.issued || {}; cp.issued = { weekKey: weekKey(), total: Math.max(0, (iss.weekKey === weekKey() ? iss.total || 0 : 0) - l.stones) }; }
+      const f = l.type === 'pts' || l.type === 'goal' ? ['ptsIssued', -l.delta] : l.type === 'stones' ? ['stonesIssued', -l.stones] : l.delta ? ['penaltyPts', l.delta] : ['penaltyStones', l.stones];
+      Object.assign(cp, statPatch(cs, f[0], f[1]));
+      const fm = cs.formation || {};
+      if (sameWeek && l.delta > 0 && (l.type === 'pts' || l.type === 'goal') && fm.weekKey === weekKey()) cp.formation = { ...fm, pts: Math.max(0, (fm.pts || 0) - l.delta) };
+      const aw = cs.awarded || {};
+      if (sameWeek && l.delta > 0 && (l.type === 'pts' || l.type === 'goal') && aw.weekKey === weekKey() && (aw.n || {})[b.nameKey]) cp.awarded = { ...aw, n: { ...aw.n, [b.nameKey]: aw.n[b.nameKey] - 1 } };
+      if (monthKey(l.ts) === monthKey()) cp.stats = teacherStat(cp.stats || cs.stats, l, b.nameKey, -1, { id: l.by, name: l.byName });
+      t.set(cref, cp, { merge: true });
       return true;
     });
     if (quiet) return out;
