@@ -636,7 +636,10 @@ window.undoLog = async function (beastId, logId, quiet = false) {
       // 學生跨班共用靈獸：撤銷必須回到原紀錄的班級，不能使用目前畫面所選班級。
       if (!l.classId) throw new Error('原紀錄沒有班級，無法安全撤銷');
       const cref = doc(db, 'beastClass', l.classId);
-      const cs = (await t.get(cref)).data() || {};
+      const [parent, state] = await Promise.all([t.get(doc(db, 'classes', l.classId)), t.get(cref)]);
+      if (!parent.exists()) throw new Error('原班級已不存在，無法安全撤銷');
+      if (!state.exists()) throw new Error('原班級靈獸狀態不存在，無法安全撤銷');
+      const cs = state.data();
       const sameWeek = weekKey(l.ts) === weekKey();
       const patch = { updatedAt: Date.now() };
       if (l.delta) { patch.pts = Math.max(0, b.pts - l.delta); if (sameWeek && l.delta > 0 && l.type === 'pts') patch.weekPts = Math.max(0, (b.weekPts || 0) - l.delta); }
@@ -654,7 +657,7 @@ window.undoLog = async function (beastId, logId, quiet = false) {
       const aw = cs.awarded || {};
       if (sameWeek && l.delta > 0 && (l.type === 'pts' || l.type === 'goal') && aw.weekKey === weekKey() && (aw.n || {})[b.nameKey]) cp.awarded = { ...aw, n: { ...aw.n, [b.nameKey]: aw.n[b.nameKey] - 1 } };
       if (monthKey(l.ts) === monthKey()) cp.stats = teacherStat(cp.stats || cs.stats, l, b.nameKey, -1, { id: l.by, name: l.byName });
-      t.set(cref, cp, { merge: true });
+      t.update(cref, cp);
       return true;
     });
     if (quiet) return out;
