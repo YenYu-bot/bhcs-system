@@ -106,38 +106,55 @@ service cloud.firestore {
     function canTouchEntry(d) {
       return d.teacherId == me() || isClassOwner(d.classId) || isClassMember(d.classId);
     }
-    // New daily duties use the existing staff roster and stable login IDs, never Auth UIDs.
-    function validDutyTeacher(id) {
-      return id is string && id.matches('^[a-z0-9._-]{2,30}$')
-        && id != 'admin' && exists(/databases/$(db)/documents/logins/$(id));
+    // 日誌寫入時再次核對值日生屬於該班；位置只用作指向班級成員，不能替代身分核對。
+    function validDutyTeacher(id, pos, c, day) {
+      let members = c.get('members', []);
+      return id is string && id.matches('^[a-z0-9._-]{2,30}$') && id != 'admin'
+        && exists(/databases/$(db)/documents/logins/$(id)) && pos is int
+        && ((pos == -1 && id == c.teacherId) ||
+          (pos >= 0 && pos < members.size() && id in c.get('memberIds', [])
+            && matchesDailyDutyMember(members[pos], id, day)));
     }
-    function validDutyTeachers(ids) {
-      return (ids.size() < 1 || validDutyTeacher(ids[0]))
-        && (ids.size() < 2 || validDutyTeacher(ids[1]))
-        && (ids.size() < 3 || validDutyTeacher(ids[2]))
-        && (ids.size() < 4 || validDutyTeacher(ids[3]))
-        && (ids.size() < 5 || validDutyTeacher(ids[4]))
-        && (ids.size() < 6 || validDutyTeacher(ids[5]));
+    function matchesDailyDutyMember(member, id, day) {
+      let from = member.get('from','');
+      let to = member.get('to','');
+      return member.teacherId == id && (member.type == 'co' || (member.type == 'sub'
+        && (from == '' || (journalDateKey(from) && journalDateValue(from) <= day))
+        && (to == '' || (journalDateKey(to) && journalDateValue(to) >= day))));
+    }
+    function validDutyTeachers(ids, pos, c, day) {
+      return pos is list && pos.size() == ids.size()
+        && (ids.size() < 1 || validDutyTeacher(ids[0],pos[0],c,day))
+        && (ids.size() < 2 || validDutyTeacher(ids[1],pos[1],c,day))
+        && (ids.size() < 3 || validDutyTeacher(ids[2],pos[2],c,day))
+        && (ids.size() < 4 || validDutyTeacher(ids[3],pos[3],c,day))
+        && (ids.size() < 5 || validDutyTeacher(ids[4],pos[4],c,day))
+        && (ids.size() < 6 || validDutyTeacher(ids[5],pos[5],c,day));
     }
     function validDailyDuty(d) {
       let duty = d.get('classroomDuty', null);
+      let c = get(/databases/$(db)/documents/classes/$(d.classId)).data;
       return d.date is string && journalDateKey(d.date) && journalDateValue(d.date) is timestamp
-        && duty is map && duty.keys().hasAll(['students','teachers']) && duty.keys().hasOnly(['students','teachers'])
+        && duty is map && duty.keys().hasAll(['students','teachers'])
+        && duty.keys().hasOnly(['students','teachers','teacherPositions'])
         && duty.students is list && duty.teachers is list
         && duty.students.size()+duty.teachers.size() >= 1
         && duty.students.size()+duty.teachers.size() <= 10
         && duty.teachers.size() <= 6 && duty.teachers.toSet().size() == duty.teachers.size()
         && duty.students.toSet().size() == duty.students.size()
-        && get(/databases/$(db)/documents/classes/$(d.classId)).data.students.hasAll(duty.students)
-        && validDutyTeachers(duty.teachers);
+        && c.get('students', []).hasAll(duty.students)
+        && validDutyTeachers(duty.teachers,duty.get('teacherPositions',[]),c,journalDateValue(d.date));
     }
     match /entries/{id} {
       allow read: if isStaff();
-      allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
+      allow create: if (isAdmin() && (!request.resource.data.keys().hasAny(['classroomDuty']) || validDailyDuty(request.resource.data)))
+                    || (isTeacher() && request.resource.data.teacherId == me()
                       && (isClassOwner(request.resource.data.classId) || isClassMember(request.resource.data.classId))
                       && id == 'daily_' + request.resource.data.date + '_' + request.resource.data.classId
                       && validDailyDuty(request.resource.data));
-      allow update: if isAdmin() || (isTeacher() && canTouchEntry(resource.data)
+      allow update: if (isAdmin() && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['classroomDuty'])
+                        || validDailyDuty(request.resource.data)))
+                    || (isTeacher() && canTouchEntry(resource.data)
                       && request.resource.data.teacherId == resource.data.teacherId    // 原始填寫者不變
                       && request.resource.data.classId == resource.data.classId
                       && request.resource.data.date == resource.data.date

@@ -52,7 +52,7 @@ export function getDailyClassroomDuty(root,classId,date) {
 export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdit,readEntries,readTeachers,openExisting}) {
   if (!root || !user) return;
   if (!cls) { mounts.delete(root); root.replaceChildren(); return; }
-  const key=JSON.stringify([user.uid,cls._id,date,explicitEdit?._id,cls.students]);
+  const key=JSON.stringify([user.uid,cls._id,date,explicitEdit?._id,cls.students,cls.teacherId,cls.memberIds,cls.members]);
   if (mounts.get(root)?.key===key) return;
   const m={key,classId:cls._id,date,current:null};
   mounts.set(root,m);
@@ -65,7 +65,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
     return;
   }
   card.append(el('p',cls.name+'｜'+date,'duty-context'),
-    el('p','請從班級學生或教師名冊至少選一位。可複選，會與當日日誌一起儲存。','duty-note'));
+    el('p','請從本班學生或本班老師至少選一位。可複選，會與當日日誌一起儲存。','duty-note'));
   const message=status('正在載入名冊及當日日誌…');
   const options=el('div');
   const retry=button('重新載入名冊');
@@ -90,12 +90,21 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
       const old=existing?.classroomDuty;
       const studentIds=cleanList(cls.students);
       const teacherNames=rosterIndex(roster);
+      const positions=new Map();
+      if(teacherNames.has(cls.teacherId)&&cls.teacherId!=='admin')positions.set(cls.teacherId,-1);
+      const memberIds=new Set(cleanList(cls.memberIds));
+      (Array.isArray(cls.members)?cls.members:[]).forEach((member,i)=>{
+        const id=member?.teacherId;
+        if(id==='admin'||!teacherNames.has(id)||!memberIds.has(id)||positions.has(id))return;
+        const active=(value,compare)=>!value||(validDate(value)&&compare(value));
+        if(member.type==='co'||(member.type==='sub'&&active(member.from,x=>x<=date)&&active(member.to,x=>x>=date)))positions.set(id,i);
+      });
       const checks=[];
       function addGroup(legend,available,previous,type,label) {
         const group=el('fieldset',null,'duty-picker');
         group.append(el('legend',legend));
         const grid=el('div',null,'duty-options');
-        for (const id of [...available,...previous.filter(x=>!available.includes(x))]) {
+        for (const id of available) {
           const row=el('label'), check=el('input');
           check.type='checkbox';
           check.checked=previous.includes(id);
@@ -109,11 +118,16 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
         options.append(group);
       }
       const priorStudents=cleanList(old?.students), priorTeachers=cleanList(old?.teachers);
-      addGroup('班級學生',studentIds,priorStudents,'students',(id,active)=>id+(active?'':'（不在目前班級名冊）'));
-      addGroup('教師名冊',[...teacherNames.keys()],priorTeachers,'teachers',id=>rosterLabel(teacherNames,id));
-      const pick=()=>({students:checks.filter(x=>x.type==='students'&&x.check.checked).map(x=>x.id),teachers:checks.filter(x=>x.type==='teachers'&&x.check.checked).map(x=>x.id)});
-      const exactly=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
-      const unchanged=value=>exactly(value.students,priorStudents)&&exactly(value.teachers,priorTeachers);
+      const allowedTeachers=[...teacherNames.keys()].filter(id=>positions.has(id));
+      const hasRemoved=priorStudents.some(id=>!studentIds.includes(id))||priorTeachers.some(id=>!positions.has(id));
+      if(hasRemoved)card.insertBefore(el('p','原值日生名單含不在本班的人員，已從選項移除。儲存前請確認本班名單。','duty-note'),options);
+      addGroup('班級學生',studentIds,priorStudents,'students',id=>id);
+      addGroup('本班老師',allowedTeachers,priorTeachers,'teachers',id=>rosterLabel(teacherNames,id));
+      const pick=()=>{
+        const students=checks.filter(x=>x.type==='students'&&x.check.checked).map(x=>x.id);
+        const teachers=checks.filter(x=>x.type==='teachers'&&x.check.checked).map(x=>x.id);
+        return {students,teachers,...(teachers.length?{teacherPositions:teachers.map(id=>positions.get(id))}:{})};
+      };
       const update=()=>{
         const picked=pick(), total=picked.students.length+picked.teachers.length;
         for(const x of checks) x.check.disabled=!x.check.checked&&(!x.active||total>=MAX_TOTAL||(x.type==='students'?picked.students.length>=MAX_STUDENTS:picked.teachers.length>=MAX_TEACHERS));
@@ -124,9 +138,8 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
       m.current=()=>{
         const value=pick();
         const n=value.students.length+value.teachers.length;
-        if (!n) { options.querySelector('input:not(:disabled)')?.focus(); return {error:'請至少選一位值日生：班級學生或教師都可以。'}; }
-        if (!unchanged(value) && checks.some(x=>x.check.checked&&!x.active)) return {error:'修改名單時，請先取消已不在名冊的人員。'};
-        return {value:unchanged(value)&&old?old:value,existing};
+        if (!n) { options.querySelector('input:not(:disabled)')?.focus(); return {error:'請至少選一位本班學生或老師當值日生。'}; }
+        return {value,existing};
       };
     } catch (e) {
       if (!alive()) return;
