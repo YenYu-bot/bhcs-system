@@ -222,10 +222,19 @@
     <h2>📋 聯絡簿</h2>
     <div class="board-date" id="boardDate"></div>
     <div class="board-text" id="boardText"></div>
+    <section class="card" id="boardPreview" aria-label="今日教室日誌預覽" hidden>
+      <strong>今日教室日誌預覽</strong>
+      <p class="hint">先確認日期與內容。這時還沒變更聯絡簿。</p>
+      <pre id="boardPreviewText" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0"></pre>
+      <div class="tool-row">
+        <button class="btn btn-teal btn-sm" id="boardPreviewSave" onclick="confirmBoardPreview()">確認儲存至聯絡簿</button>
+        <button class="btn btn-ghost btn-sm" onclick="cancelBoardPreview()">取消預覽</button>
+      </div>
+    </section>
     <div id="boardEditWrap" style="display:none"><textarea class="field-input" id="boardEdit" placeholder="一行一項，例：&#10;1. 數學習作 p.32-33&#10;2. 明天考英文 L5 單字"></textarea></div>
     <div class="tool-row">
       <button class="btn btn-ghost btn-sm" id="boardEditBtn" onclick="boardEditToggle()">✎ 編輯</button>
-      <button class="btn btn-ghost btn-sm" onclick="boardFromJournal()">📝 帶入今天的教室日誌</button>
+      <button class="btn btn-ghost btn-sm" id="boardFromJournalBtn" onclick="boardFromJournal()">📝 帶入今天的教室日誌</button>
       <button class="btn btn-ghost btn-sm" onclick="boardFont(-4)">A−</button>
       <button class="btn btn-ghost btn-sm" onclick="boardFont(4)">A＋</button>
       <button class="btn btn-ghost btn-sm" id="boardVertBtn" onclick="boardVert()">直書</button>
@@ -362,6 +371,6 @@
   <div class="pj-spot" id="pjSpot"><div class="sp-card" id="pjSpotCard"></div></div>
 </div>
 
-<script type="module" src="js/beasts.js?v=202611241128"></script>
+<script type="module" src="js/beasts.js?v=20261205-board-guard"></script>
 </body>
 </html>

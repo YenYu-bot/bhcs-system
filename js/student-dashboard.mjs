@@ -121,6 +121,10 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
       const result=await load(alive);
       if(!alive())return;
       current=result.items;failures=result.failures;hadLoad=true;
+      if(result.classCount===0&&!failures){
+        feedback.textContent='尚未分配班級，請聯絡主管。';
+        return;
+      }
       feedback.textContent=failures?'':current.length?'共 '+current.length+' 筆待辦。':'目前沒有待辦。';
       draw();
     }catch{
