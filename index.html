@@ -6,8 +6,8 @@
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css?v=202611241128">
-<link rel="stylesheet" href="css/classroom-duty.css?v=20261205">
-<link rel="stylesheet" href="css/environment-cleaning.css?v=20261205">
+<link rel="stylesheet" href="css/classroom-duty.css?v=20261205-inline-duty">
+<link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-home2">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -90,8 +90,6 @@
       <button class="tab" onclick="switchTab('report',this)">📊 報表</button>
       <button class="tab" onclick="switchTab('tasks',this)">📸 抽查任務</button>
       <button class="tab" onclick="switchTab('contacts',this)">📞 電訪表</button>
-      <button class="tab" onclick="switchTab('duty',this)">🧹 教室值日生</button>
-      <button class="tab" onclick="switchTab('environment',this)">✅ 教師環境整潔</button>
     </div>
 
     <aside class="card" aria-label="員工請假入口" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px">
@@ -102,8 +100,6 @@
       <a id="staffLeaveEntry" class="btn btn-teal btn-sm" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;min-height:44px;display:inline-flex;align-items:center">員工請假（另開分頁）</a>
     </aside>
 
-    <div id="tab-duty" style="display:none"><div id="teacherClassroomDuty"></div></div>
-    <div id="tab-environment" style="display:none"><div id="teacherEnvironment"></div></div>
 
     <!-- CONTACTS (teacher) -->
     <div id="tab-contacts" style="display:none;">
@@ -153,6 +149,7 @@
 
     <!-- JOURNAL -->
     <div id="tab-journal">
+      <div id="teacherEnvironment" class="ec-home"></div>
       <div class="card">
         <div class="card-title">① 選擇班級</div>
         <select class="select-input" id="journalClassSelect" onchange="onClassSelect()" onfocus="_lastSelectedClassId=null">
@@ -168,9 +165,9 @@
 
       <div id="journalForm" style="display:none;">
         <div class="field-row">
-          <div><label class="field-label">日期</label><input class="field-input" id="fDate" placeholder="05/13"></div>
+          <div><label class="field-label">日期</label><input class="field-input" type="date" id="fDate" onchange="updateJournalWeekday()" aria-describedby="journalDateNote"><small id="journalDateNote"></small> <button type="button" class="btn btn-ghost btn-sm" id="cancelJournalEdit" hidden onclick="cancelJournalEdit()">取消編輯</button></div>
           <div><label class="field-label">星期</label>
-            <select class="select-input" id="fWeekday">
+            <select class="select-input" id="fWeekday" disabled>
               <option value="">選擇</option>
               <option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option><option>日</option>
             </select>
@@ -235,7 +232,8 @@
           <div class="field-wrap" style="margin-bottom:0"><label class="field-label">其他備註</label><input class="field-input" id="fNotes"></div>
         </div>
 
-        <button class="save-btn" onclick="saveEntry()">☁️ 儲存至雲端</button>
+        <div id="teacherClassroomDuty"></div>
+        <button class="save-btn" onclick="saveEntry()" aria-label="儲存日誌至雲端">☁️ 儲存至雲端</button>
       </div>
     </div>
 
@@ -328,8 +326,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261205-cleaning1"></script>
-<script type="module" src="js/contacts.js?v=20261205-cleaning1"></script>
+<script type="module" src="js/app.js?v=20261205-journal-clean2"></script>
+<script type="module" src="js/contacts.js?v=20261205-journal-clean2"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -353,11 +351,11 @@
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
       <div>
         <label class="field-label">日期</label>
-        <input class="field-input" id="adminEditDate" placeholder="05/13" style="margin-bottom:0">
+        <input class="field-input" id="adminEditDate" readonly style="margin-bottom:0">
       </div>
       <div>
         <label class="field-label">星期</label>
-        <select class="select-input" id="adminEditWeekday">
+        <select class="select-input" id="adminEditWeekday" disabled>
           <option value="">選擇</option>
           <option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option><option>日</option>
         </select>
@@ -486,11 +484,9 @@
       <button class="tab" id="adminTabContacts" onclick="adminSwitchTab('contacts',this)">📞 電訪管理 <span id="ctFlagBadge" class="tag tag-red" title="點一下直接看待處理事項" style="display:none;margin-left:4px;cursor:pointer" onclick="event.stopPropagation();ctGoFlagged()"></span></button>
       <button class="tab" onclick="adminSwitchTab('accounts',this)">⚙️ 帳號管理</button>
       <button class="tab" onclick="adminSwitchTab('duty',this)">🧹 教室值日生</button>
-      <button class="tab" onclick="adminSwitchTab('environment',this)">✅ 教師環境整潔</button>
     </div>
 
     <div id="admin-tab-duty" style="display:none"><div id="adminClassroomDuty"></div></div>
-    <div id="admin-tab-environment" style="display:none"><div id="adminEnvironment"></div></div>
 
     <!-- CONTACTS (admin) -->
     <div id="admin-tab-contacts" style="display:none;">
@@ -608,6 +604,9 @@
 
     <!-- OVERVIEW -->
     <div id="admin-tab-overview">
+      <details class="ec-home ec-admin-home" id="adminEnvironmentPanel">
+        <summary>教師環境整潔</summary><div id="adminEnvironment"></div>
+      </details>
       <div id="scheduleStatusBanner" style="margin-bottom:14px;"></div>
       <div class="summary-grid" id="summaryGrid"></div>
       <div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:12px;">📅 最近日誌</div>
@@ -965,6 +964,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261205-cleaning1"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261205-journal-clean2"></script>
 </body>
 </html>

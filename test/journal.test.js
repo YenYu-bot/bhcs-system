@@ -18,13 +18,13 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   const cid = Object.keys((await t.store()).classes)[0];
   await page.selectOption('#journalClassSelect', cid); await page.waitForTimeout(200);
   ok(await visible('#journalForm'), 'journal form shown');
-  await page.fill('#fDate', '10/31'); await page.selectOption('#fWeekday', '六');
+  await page.fill('#fDate', '2026-10-31');
   await page.locator('#attendanceGrid .att-chip').nth(1).click();   // 乙 → 遲到
   await page.fill('#fProgress', 'WB p46');
   await page.click('text=☁️ 儲存至雲端'); await page.waitForTimeout(400);
   includes(await toast(), '已儲存至雲端');
   const e = Object.values((await t.store()).entries)[0];
-  eq([e.teacherId, e.classId, e.date, e.attendance['乙'], e.todayProgress], ['t1', cid, '10/31', 'late', 'WB p46'], 'entry saved');
+  eq([e.teacherId, e.classId, e.date, e.attendance['乙'], e.todayProgress], ['t1', cid, '2026-10-31', 'late', 'WB p46'], 'entry saved');
   // 歷史
   await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(300);
   eq(await page.locator('#historyList .entry-card').count(), 1, 'history shows entry');

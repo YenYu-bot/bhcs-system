@@ -221,8 +221,7 @@ service cloud.firestore {
     function cleanDayShape(d,id,date) {
       return d.keys().hasOnly(['teacherId','date','areas','completed','updatedAt'])
         && d.teacherId == id && d.date == date && cleanAreas(d.areas) && d.areas.size() > 0
-        && d.completed is list && d.completed.size() <= d.areas.size()
-        && d.completed.toSet().size() == d.completed.size() && d.completed.hasOnly(d.areas)
+        && d.completed == d.areas
         && d.updatedAt == request.time;
     }
     match /environmentAssignments/{id} {
@@ -242,7 +241,10 @@ service cloud.firestore {
         && request.resource.data.areas == get(/databases/$(db)/documents/environmentAssignments/$(id)).data.areas;
       allow update: if cleanTeacher(id) && cleanToday(date)
         && cleanDayShape(request.resource.data,id,date)
-        && request.resource.data.areas == resource.data.areas;
+        && resource.data.completed != resource.data.areas
+        && request.resource.data.areas == resource.data.areas
+        && get(/databases/$(db)/documents/environmentAssignments/$(id)).data.areas.toSet()
+          == resource.data.areas.toSet();
       allow delete: if false;
     }
 

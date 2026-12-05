@@ -14,7 +14,7 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   const guest=env.unauthenticatedContext().firestore(), today=day(), prev=day(new Date(Date.now()-86400000));
   const a=(db,id='alpha')=>doc(db,'environmentAssignments',id);
   const t=(db,id='alpha',date=today)=>doc(db,'environmentDays',date,'teachers',id);
-  const data=(extra={})=>({teacherId:'alpha',date:today,areas:['走廊','洗手台'],completed:['走廊'],updatedAt:serverTimestamp(),...extra});
+  const data=(extra={})=>({teacherId:'alpha',date:today,areas:['走廊','洗手台'],completed:['走廊','洗手台'],updatedAt:serverTimestamp(),...extra});
   const assignment={teacherId:'alpha',areas:['走廊','洗手台'],updatedAt:serverTimestamp()};
   await assertFails(setDoc(a(alpha),assignment));
   await assertFails(setDoc(a(admin),{...assignment,areas:['  ']}));
@@ -28,6 +28,8 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   await assertFails(setDoc(t(alpha),data({completed:['不是自己的區域']})));
   await assertFails(setDoc(t(alpha),data({areas:['偽造區域'],completed:['偽造區域']})));
   await assertFails(setDoc(t(alpha),data({completed:['走廊','走廊']})));
+  await assertFails(setDoc(t(alpha),data({completed:['走廊']})));
+  await env.withSecurityRulesDisabled(async c=>{await setDoc(t(c.firestore()),data({completed:['走廊']}));});
   await assertSucceeds(setDoc(t(alpha),data()));
   await assertFails(deleteDoc(t(alpha)));
   await assertFails(getDoc(t(beta)));
@@ -35,7 +37,8 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   await assertFails(getDocs(collection(alpha,'environmentDays',today,'teachers')));
   await assertSucceeds(getDocs(collection(admin,'environmentDays',today,'teachers')));
   await assertSucceeds(setDoc(a(admin),{...assignment,areas:['新分工']}));
-  await assertSucceeds(setDoc(t(alpha),data({completed:['洗手台']})));
+  await assertFails(setDoc(t(alpha),data({completed:['洗手台']})));
+  await assertFails(setDoc(t(alpha),data()));
   await assertFails(setDoc(t(alpha),data({areas:['新分工'],completed:['新分工']})));
   const cls=(db,id)=>doc(db,'classes',id);
   const dateKey=today+'_15:30', names=['合成甲','合成乙'];

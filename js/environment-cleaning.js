@@ -1,10 +1,16 @@
 // 分工是主管設定；教師只能寫自己的逐日完成紀錄。
-import { collection, doc, getDoc, getDocs, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 
 const MAX_AREAS=6;
 const own=new Map();
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+let teacherTimer;
 const unique=a=>[...new Set(a)];
+const equalAreas=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
+const offsetDay=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+const finished=(row,areas)=>row&&areas.length>0&&equalAreas(row.a,areas)&&equalAreas(row.c,areas);
+function cleanState(areas,today,yesterday){
+  return finished(today,areas)?'done':(today&&!equalAreas(today.a,areas))?'changed':finished(yesterday,areas)?'tomorrow':'due';
+}
 export function schoolDate(date=new Date()){
   const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date).map(x=>[x.type,x.value]));
   return p.year+'-'+p.month+'-'+p.day;
@@ -45,6 +51,7 @@ function context(root,o,admin){
   return alive;
 }
 export function resetEnvironmentCleaning(){
+  clearTimeout(teacherTimer);
   for(const root of own.keys())root.replaceChildren();
   own.clear();
 }
@@ -54,80 +61,86 @@ const friendly=(e,fallback)=>e?.code==='permission-denied'?'目前沒有權限�
 export function renderTeacherEnvironment(root,o){
   const alive=context(root,o,false);if(!alive)return;
   const {db,user}=o, id=user.id;
-  const panel=card('教師環境整潔','整理完自己負責的區域後再勾選。這份紀錄不會寫進教室日誌。');
-  const date=dayInput(), controls=node('div',undefined,'ec-toolbar');
-  const refresh=btn('重新讀取');
-  controls.append(label('日期',date),refresh);panel.append(controls);
-  const body=node('div'), feedback=status(panel);panel.append(body);root.append(panel);
+  const panel=card('教師環境整潔');
+  const content=node('div',undefined,'ec-home-body'), feedback=status(panel);
+  panel.append(content);root.append(panel);
   let rev=0;
   const load=async()=>{
-    const run=++rev, day=date.value;
-    const fresh=()=>alive()&&rev===run&&date.value===day;
-    body.replaceChildren();
-    if(!validDay(day)){say(feedback,'請選擇今天或過去的有效日期。',true);return;}
-    say(feedback,'讀取中…');
+    const run=++rev, day=schoolDate(), previous=offsetDay(day,-1);
+    clearTimeout(teacherTimer);
+    const nextMidnight=Date.parse(offsetDay(day,1)+'T00:00:00+08:00');
+    teacherTimer=setTimeout(()=>{if(alive())void load();},Math.max(1000,nextMidnight-Date.now()+1000));
+    const fresh=()=>alive()&&rev===run;
+    content.replaceChildren();
+    delete panel.dataset.state;
+    say(feedback,'讀取清潔狀態…');
     try{
-      const [config,entry]=await Promise.all([getDoc(assigned(db,id)),getDoc(workDay(db,day,id))]);
+      const config=await getDocFromServer(assigned(db,id));
       if(!fresh())return;
-      const row=entry.exists()?entry.data():null, baseline=row?recordData(row):null;
-      if(row&&(row.teacherId!==id||row.date!==day))throw Error('紀錄不相符');
-      const areas=baseline?.a??(day===schoolDate()&&config.exists()?readAreas(config.data().areas):[]);
-      if(!areas.length){
-        say(feedback,day===schoolDate()?'目前沒有分配給你的區域，請主管先設定。':'這天沒有整潔紀錄。');
-        return;
-      }
-      const list=node('fieldset',undefined,'ec-checklist');
-      list.append(node('legend','我負責的區域'));
-      const boxes=areas.map((area,i)=>{
-        const box=node('input');box.type='checkbox';box.checked=baseline?.c.includes(area)??false;
-        box.id='environment-area-'+i;box.disabled=day!==schoolDate();
-        const l=node('label',undefined,'ec-check');l.htmlFor=box.id;l.append(box,node('span',area));list.append(l);return box;
+      const areas=config.exists()?readAreas(config.data().areas):[];
+      if(!areas.length){say(feedback,'目前沒有分配給你的清潔區域。');return;}
+      const docs=await Promise.all([getDocFromServer(workDay(db,day,id)),getDocFromServer(workDay(db,previous,id))]);
+      if(!fresh())return;
+      if(day!==schoolDate()){void load();return;}
+      const current=docs.map((d,i)=>{
+        if(!d.exists())return null;
+        const row=d.data();if(row.teacherId!==id||row.date!==(i===0?day:previous))throw Error('紀錄不相符');
+        return recordData(row);
       });
-      body.append(list);
-      if(day!==schoolDate()){say(feedback,'歷史紀錄僅供查閱。');return;}
-      const save=btn('儲存整潔紀錄','teal');body.append(save);
-      const saved=baseline?.c??[];
-      say(feedback,baseline?'已儲存 '+saved.length+'／'+areas.length+' 個區域。':'尚未儲存，完成後請勾選。');
+      const state=cleanState(areas,...current);
+      panel.dataset.state=state;
+      const list=node('ul',undefined,'ec-areas');
+      for(const area of areas)list.append(node('li',area));
+      content.append(list);
+      if(state==='done'){say(feedback,'今天已完成，下次提醒：'+offsetDay(day,2)+'。');return;}
+      if(state==='changed'){say(feedback,'今天已留有舊分工紀錄，主管已調整區域。原紀錄保留，請從明天起按新分工登記。');return;}
+      say(feedback,state==='tomorrow'?'昨天已完成，下次提醒：'+offsetDay(day,1)+'。':'今天請打掃自己負責的區域，全部完成後再按下方按鈕。');
+      const save=btn('打掃完成','teal'), refresh=btn('重新讀取');
+      refresh.onclick=load;content.append(save,refresh);
       save.onclick=async()=>{
         if(!fresh()||save.disabled)return;
-        if(day!==schoolDate()){say(feedback,'日期已換日，請選今天再登記。',true);return;}
-        const checked=areas.filter((_,i)=>boxes[i].checked);
-        date.disabled=refresh.disabled=save.disabled=true;boxes.forEach(x=>x.disabled=true);
-        say(feedback,'正在儲存…');
+        if(day!==schoolDate()){void load();return;}
+        save.disabled=refresh.disabled=true;
+        say(feedback,'正在登記…');
         try{
           await runTransaction(db,async tx=>{
-            const ref=workDay(db,day,id), live=await tx.get(ref);
-            const current=live.exists()?recordData(live.data()):null;
-            if(!fresh()||day!==schoolDate())throw Error('畫面或日期已切換');
-            if(!same(current,baseline))throw Error('STALE');
-            const settings=live.exists()?null:await tx.get(assigned(db,id));
-            if(!fresh()||day!==schoolDate())throw Error('畫面或日期已切換');
-            const active=current?.a??(settings?.exists()?readAreas(settings.data().areas):[]);
-            if(!same(active,areas))throw Error('STALE');
-            tx.set(ref,{teacherId:id,date:day,areas,completed:checked,updatedAt:serverTimestamp()});
+            const ref=workDay(db,day,id), live=await tx.get(ref), settings=await tx.get(assigned(db,id));
+            if(!fresh()||day!==schoolDate())throw Error('STALE');
+            const active=settings.exists()?readAreas(settings.data().areas):[];
+            if(!equalAreas(active,areas))throw Error('STALE');
+            const old=live.exists()?recordData(live.data()):null;
+            if(old&&!equalAreas(old.a,active))throw Error('STALE');
+            if(finished(old,active))return;
+            const snapshot=old?.a??active;
+            tx.set(ref,{teacherId:id,date:day,areas:snapshot,completed:snapshot,updatedAt:serverTimestamp()});
           });
           if(fresh())await load();
-        }catch(e){if(fresh())say(feedback,e.message==='STALE'?'分工或既有紀錄剛變更，請先按「重新讀取」再儲存。':friendly(e,'尚未儲存，請確認連線後再試。'),true);}
-        finally{if(alive()){date.disabled=refresh.disabled=save.disabled=false;boxes.forEach(x=>x.disabled=false);}}
+        }catch(e){if(fresh())say(feedback,e.message==='STALE'?'分工或日期已變更，請先按「重新讀取」。':friendly(e,'未能確認已登記，請先按「重新讀取」。'),true);}
+        finally{if(fresh())save.disabled=refresh.disabled=false;}
       };
-    }catch(e){if(fresh())say(feedback,friendly(e,'讀取失敗，請按「重新讀取」。'),true);}
+    }catch(e){
+      if(!fresh())return;
+      say(feedback,friendly(e,'無法確認清潔狀態，請重新讀取。'),true);
+      const refresh=btn('重新讀取');refresh.onclick=load;content.append(refresh);
+    }
   };
-  date.onchange=refresh.onclick=load;void load();
+  void load();
 }
 
 export function renderAdminEnvironment(root,o){
   const alive=context(root,o,true);if(!alive)return;
   const {db}=o;
-  const settings=card('設定教師整潔分工','選擇老師，每行填一個區域（最多 6 個）。沒有負責區域時可留空；已登記的日期保留當時分工。');
+  const settings=card('設定教師整潔分工','選擇老師，每行填一個區域（最多 6 個）。已登記的日期保留當時分工；若同日更改區域，隔天起依新分工登記。');
   const teacher=node('select',undefined,'select-input');teacher.disabled=true;
   const editor=node('textarea',undefined,'field-input');editor.rows=4;editor.maxLength=365;editor.placeholder='例如：二樓走廊\n三樓洗手台';editor.disabled=true;
   const save=btn('儲存分工','teal');save.disabled=true;const saveNote=status(settings);
   settings.append(label('老師',teacher),label('負責區域（每行一個）',editor),save);
-  const report=card('查看教師完成情況','當日顯示各區域的完成狀態；查舊日期只顯示當天已登記的紀錄。');
+  const report=card('查看教師完成情況','今天區分已完成、未到期和待打掃；過去只顯示已登記的紀錄。');
   const controls=node('div',undefined,'ec-toolbar'),date=dayInput(),refresh=btn('重新讀取');
   controls.append(label('查詢日期',date),refresh);report.append(controls);
   const msg=status(report),rows=node('div',undefined,'ec-summary');report.append(rows);
-  root.append(settings,report);
+  const editBox=node('details',undefined,'ec-admin-settings');editBox.append(node('summary','設定清潔分工'),settings);
+  root.append(report,editBox);
   let roster=new Map(), assignRev=0, reportRev=0;
   function fieldBusy(b){teacher.disabled=editor.disabled=save.disabled=b;}
   function displayAssignments(areas){editor.value=areas.join('\n');}
@@ -137,7 +150,7 @@ export function renderAdminEnvironment(root,o){
     if(!roster.has(key)){say(saveNote,'請先選擇一位老師。');return;}
     say(saveNote,'讀取分工…');
     try{
-      const d=await getDoc(assigned(db,key));if(!alive()||rev!==assignRev)return;
+      const d=await getDocFromServer(assigned(db,key));if(!alive()||rev!==assignRev)return;
       displayAssignments(d.exists()?readAreas(d.data().areas):[]);editor.disabled=save.disabled=false;
       say(saveNote,d.exists()?'分工已載入。':'尚未設定分工。');
     }catch(e){if(alive()&&rev===assignRev)say(saveNote,friendly(e,'讀取失敗，請重新選擇老師。'),true);}
@@ -148,32 +161,41 @@ export function renderAdminEnvironment(root,o){
     say(msg,'讀取完成狀態…');
     try{
       const today=day===schoolDate();
-      const [records,assigns]=await Promise.all([getDocs(collection(db,'environmentDays',day,'teachers')),today?getDocs(collection(db,'environmentAssignments')):null]);
+      const [records,assigns,prior]=await Promise.all([
+        getDocsFromServer(collection(db,'environmentDays',day,'teachers')),
+        today?getDocsFromServer(collection(db,'environmentAssignments')):null,
+        today?getDocsFromServer(collection(db,'environmentDays',offsetDay(day,-1),'teachers')):null
+      ]);
       if(!alive()||rev!==reportRev)return;
-      const map=new Map(), currentAreas=new Map();
+      const map=new Map(), currentAreas=new Map(), past=new Map();
+      for(const doc of prior?.docs??[]){const d=doc.data();if(d.teacherId===doc.id&&d.date===offsetDay(day,-1))past.set(doc.id,recordData(d));}
       for(const doc of assigns?.docs??[]){
         if(!roster.has(doc.id))continue;
-        const a=readAreas(doc.data().areas);currentAreas.set(doc.id,a);if(a.length)map.set(doc.id,{a,c:[],registered:false});
+        const a=readAreas(doc.data().areas);currentAreas.set(doc.id,a);if(a.length)map.set(doc.id,{a,c:[],registered:false,state:cleanState(a,null,past.get(doc.id))});
       }
       for(const row of records.docs){
         const d=row.data();if(d.teacherId!==row.id||d.date!==day)throw Error('紀錄不相符');
         const record=recordData(d), active=currentAreas.get(row.id)??[];
-        const changed=today&&(record.a.length!==active.length||record.a.some(area=>!active.includes(area)));
-        map.set(row.id,{...record,registered:true,changed,updatedAt:d.updatedAt});
+        const changed=today&&!equalAreas(record.a,active);
+        const state=today?cleanState(active,record,past.get(row.id)):null;
+        map.set(row.id,{...record,registered:true,changed,state,updatedAt:d.updatedAt});
       }
-      let total=0,complete=0;
+      let total=0,complete=0,done=0,tomorrow=0,due=0;
       const sorted=[...map].sort(([x],[y])=>(roster.get(x)||x).localeCompare(roster.get(y)||y,'zh-TW'));
       for(const [key,x] of sorted){
         const article=node('article',undefined,'ec-person');
         const last=typeof x.updatedAt?.toDate==='function'?x.updatedAt.toDate():Number.isFinite(x.updatedAt)?new Date(x.updatedAt):null;
         const time=last&&Number.isFinite(+last)?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(last):'';
-        article.append(node('h4',roster.get(key)||key),node('p',(x.registered?'已登記'+(time?' '+time:''):'未登記')+' · '+x.c.length+'／'+x.a.length+' 個區域完成','ec-help'));
+        const badge={done:'今天已完成',tomorrow:'未到期（昨天已完成）',due:'待打掃',changed:'分工調整待確認'};
+        article.append(node('h4',roster.get(key)||key),node('p',(badge[x.state]||(x.registered?'已登記':'未登記'))+(x.registered&&time?' '+time:'')+' · '+x.c.length+'／'+x.a.length+' 個區域完成','ec-help'));
+        if(currentAreas.get(key)?.length){if(x.state==='done')done++;else if(x.state==='tomorrow')tomorrow++;else due++;}
         if(x.changed)article.append(node('p','分工已調整；此卡保留登記當時的分工。','ec-help'));
         const list=node('ul');
         for(const area of x.a)list.append(node('li',area+'：'+(x.c.includes(area)?'已完成':x.registered?'未勾選':'未登記')));
         article.append(list);rows.append(article);total+=x.a.length;complete+=x.c.length;
       }
-      say(msg,map.size?map.size+' 位老師，'+complete+'／'+total+' 項教師分工已完成。':today?'今天沒有教師整潔分工或登記。':'這天沒有整潔紀錄。');
+      say(msg,today?'今日完成 '+done+' 位、未到期 '+tomorrow+' 位、待打掃或待確認 '+due+' 位。'
+        :map.size?map.size+' 位老師，'+complete+'／'+total+' 項教師分工已完成。':'這天沒有整潔紀錄。');
     }catch(e){if(alive()&&rev===reportRev)say(msg,friendly(e,'無法讀取完成狀態，請按「重新讀取」。'),true);}
   };
   teacher.onchange=select;date.onchange=refresh.onclick=reportLoad;
@@ -194,7 +216,7 @@ export function renderAdminEnvironment(root,o){
   void (async()=>{
     say(saveNote,'讀取教室日誌教師名冊…');
     try{
-      const teachers=await getDocs(collection(db,'teachers'));if(!alive())return;
+      const teachers=await getDocsFromServer(collection(db,'teachers'));if(!alive())return;
       roster=new Map(teachers.docs.map(x=>x.data()).filter(x=>typeof x.userId==='string'&&x.userId).map(x=>[x.userId,x.name||x.userId]));
       const first=node('option','請選擇老師');first.value='';teacher.append(first);
       for(const [id,name] of [...roster].sort((a,b)=>a[1].localeCompare(b[1],'zh-TW'))){

@@ -1,4 +1,4 @@
-// Classroom duty is independent of the daily lesson journal and its shared reports.
+// Keep classroom duty data separate from the journal and its shared reports.
 const MAX_DUTY_STUDENTS = 10;
 const DATE_PATTERN = /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -43,18 +43,29 @@ export function resetClassroomDuty() {
   for (const node of mounts.keys()) node.replaceChildren();
   mounts.clear();
 }
-export function renderClassroomDuty(root, {user, getUser, classes, api}) {
+export function classroomDutyHasUnsavedChanges(root) {
+  return mounts.get(root)?.hasUnsavedChanges?.() ?? false;
+}
+export function renderClassroomDuty(root, {user, getUser, classes, api, context = null}) {
   if (!root || !user) return;
   // The dashboard normally keeps the tab mounted. Rebuild only on reentry/roster refresh.
   const before = mounts.get(root);
   const same = before?.uid === user.uid;
   const generation = {};
   const classList = classes.filter(usableClass);
+  const boundClass = context && classList.find(c => c._id === context.classId);
+  if (context && !boundClass) {
+    mounts.delete(root);
+    root.replaceChildren();
+    return;
+  }
+  const boundKey = boundClass && JSON.stringify([boundClass._id, context.date, boundClass.name, boundClass.students]);
+  if (boundKey && same && before.boundKey === boundKey) return;
   const alive = () => mounts.get(root)?.generation === generation && getUser()?.uid === user.uid;
   const card = elem('section', null, 'card duty-card');
   card.append(elem('h2', '教室值日生', 'card-title'),
     elem('p', user.isAdmin ? '選班級、上課日期及開始時間，查閱該節下課的打掃名單。' :
-      '依班級和節次登記下課後負責打掃的學生。這裡獨立儲存，不影響日誌填寫。', 'duty-note'));
+      '沿用上方班級和日期。選擇這節課的開始時間，再勾選下課打掃的學生。值日生與日誌分開儲存，不登記也能存日誌。', 'duty-note'));
 
   const cls = elem('select', null, 'select-input');
   const select = elem('option', classList.length ? '請選擇班級' : '沒有可用班級');
@@ -67,25 +78,32 @@ export function renderClassroomDuty(root, {user, getUser, classes, api}) {
   }
   const date = elem('input', null, 'field-input');
   date.type = 'date'; date.min = '2000-01-01'; date.max = '2099-12-31';
-  date.value = same ? before.date.value : todayTaipei();
+  date.value = context ? context.date : (same ? before.date.value : todayTaipei());
+  const validBoundDate = !context || !!classroomDutyKey(context.date, '00:00');
   const slot = elem('input', null, 'field-input');
   slot.type = 'time'; slot.step = '60';
-  slot.value = same ? before.slot.value : '';
+  slot.value = !context && same ? before.slot.value : '';
   cls.value = same && classList.some(c => c._id === before.cls.value) ? before.cls.value : (classList.length === 1 ? classList[0]._id : '');
   const controls = elem('div', null, 'duty-fields');
-  controls.append(label('班級', cls), label('上課日期', date), label('本節開始時間', slot));
+  if (boundClass) {
+    cls.value = boundClass._id;
+    card.append(elem('p', boundClass.name+'｜'+(context.date || '未選擇日期'), 'duty-context'));
+  } else {
+    controls.append(label('班級', cls), label('上課日期', date));
+  }
+  controls.append(label('本節開始時間', slot));
   const read = button(user.isAdmin ? '查閱本節' : '開啟本節');
   const action = elem('div', null, 'duty-actions');
   action.append(read);
-  const message = elem('p', classList.length ?
+  const message = elem('p', context && !context.date ? '請先在上方選擇完整日期。只有月日的舊日誌不能登記值日生。' : classList.length ?
     '同一天有多節課時，請選各節的開始時間。' :
     (user.isAdmin ? '目前沒有可查閱的班級。' : '目前沒有指派給你的班級。'), 'duty-note');
   message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
   const editor = elem('div');
   card.append(controls, action, message, editor);
   root.replaceChildren(card);
-  mounts.set(root, {uid:user.uid, generation, cls, date, slot});
-  let revision = 0, busy = false, selected = null;
+  let revision = 0, busy = false, selected = null, dirty = false, saving = false;
+  mounts.set(root, {uid:user.uid, generation, cls, date, slot, boundKey, hasUnsavedChanges:()=>dirty||saving});
 
   function announce(text, error = false) {
     message.textContent = text;
@@ -94,10 +112,10 @@ export function renderClassroomDuty(root, {user, getUser, classes, api}) {
   function key() { return classroomDutyKey(date.value, slot.value); }
   function updateRead() {
     read.disabled = busy || !cls.value || !key();
-    for (const el of [cls, date, slot]) el.disabled = busy;
+    for (const el of [cls, date, slot]) el.disabled = busy || !validBoundDate;
   }
   function resetSelection() {
-    revision++; selected = null; editor.replaceChildren();
+    revision++; dirty = false; selected = null; editor.replaceChildren();
     announce('開啟本節後，即可' + (user.isAdmin ? '查看打掃安排。' : '選取或修改打掃人員。'));
     updateRead();
   }
@@ -113,7 +131,7 @@ export function renderClassroomDuty(root, {user, getUser, classes, api}) {
     if (!ident || !c) return;
     const request = ++revision;
     const entryDate = date.value, entrySlot = slot.value;
-    busy = true; updateRead(); selected = null; editor.replaceChildren();
+    busy = true; dirty = false; updateRead(); selected = null; editor.replaceChildren();
     announce('讀取本節資料…');
     try {
       const snapshot = await api.read(c._id, ident);
@@ -178,7 +196,11 @@ export function renderClassroomDuty(root, {user, getUser, classes, api}) {
         if(withdraw)withdraw.disabled=busy;
         for (const x of checks) x.check.disabled = busy || (!x.check.checked && count >= MAX_DUTY_STUDENTS);
       }
-      for (const {check} of checks) check.addEventListener('change', capacity);
+      for (const {check} of checks) check.addEventListener('change', () => {
+        dirty = checks.some(x=>x.check.checked!==stored.includes(x.name));
+        if (dirty) announce('名單已變更，請按「儲存值日生」。若不想保留改動，請重新開啟本節。');
+        capacity();
+      });
       group.append(options);
       const former = stored.filter(x => !roster.includes(x));
       if (former.length) group.append(elem('p', '上次登記但已不在班級名冊：'+former.join('、')+'。若重新儲存，將以目前勾選人員為準。', 'duty-note'));
@@ -194,7 +216,7 @@ export function renderClassroomDuty(root, {user, getUser, classes, api}) {
         const entry = selected;
         const data = {date:entry.date, slot:entry.slot, students:names, updatedBy:user.id, updatedAt:Date.now()};
         const expected = entry.signature;
-        busy = true; updateRead(); capacity();
+        busy = true; saving = true; updateRead(); capacity();
         announce('儲存中…');
         try {
           await api.write(entry.classId, entry.ident, data, expected, snapshotSignature);
@@ -206,7 +228,7 @@ export function renderClassroomDuty(root, {user, getUser, classes, api}) {
         } catch (e) {
           if (alive()) announce(e?.code === 'duty-changed' ? '這節紀錄已被別人更新。請重新開啟本節，再核對儲存。' : '無法儲存值日生。請確認班級權限、名冊及網路，再試一次。', true);
         } finally {
-          if (alive()) { busy = false; updateRead(); capacity(); }
+          if (alive()) { busy = false; saving = false; updateRead(); capacity(); }
         }
       });
       // openSlot releases the loading gate before making controls interactive.

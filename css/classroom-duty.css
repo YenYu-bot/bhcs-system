@@ -9,3 +9,5 @@
 .duty-card .duty-options label { display: flex; align-items: center; gap: .45rem; min-height: 42px; cursor: pointer; overflow-wrap: anywhere; }
 .duty-card .duty-options input { margin: 0; accent-color: var(--teal); }
 .duty-card button:disabled { opacity: .55; cursor: not-allowed; }
+.duty-card .duty-context { margin: .75rem 0; color: var(--teal); font-weight: 700; overflow-wrap: anywhere; }
+#teacherClassroomDuty .duty-fields { max-width: 14rem; }

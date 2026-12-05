@@ -5,8 +5,8 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, resetClassroomDuty } from './classroom-duty.mjs?v=20261205';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205';
+import { renderClassroomDuty, resetClassroomDuty, classroomDutyHasUnsavedChanges } from './classroom-duty.mjs?v=20261205-inline-duty';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-home2';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -134,6 +134,7 @@ let attendance      = {};
 let homework        = {}; // 'good'|'partial'|'missing'
 let classRating     = {};
 let _lastSelectedClassId = null;
+let editingJournal = null;
 
 // admin state
 let allEntries      = [];
@@ -205,6 +206,11 @@ async function enterApp(user) {
       currentUser = { id: ADMIN_USER, name: '主管', uid: user.uid, email: user.email, isAdmin: true };
       hideLoading();
       showPage('admin');
+      const cleaningPanel = document.getElementById('adminEnvironmentPanel');
+      if (cleaningPanel) {
+        cleaningPanel.ontoggle = () => { if (cleaningPanel.open) renderEnvironmentHome(true); };
+        if (cleaningPanel.open) renderEnvironmentHome(true);
+      }
       adminLoadAll();
       return;
     }
@@ -221,6 +227,7 @@ async function enterApp(user) {
     currentUser = { id: t.userId, name: t.name, uid: user.uid };
     hideLoading();
     showPage('teacher');
+    renderEnvironmentHome(false);
     document.getElementById('teacherBadge').textContent = t.name;
     if (t.mustChangePassword) { showForcePasswordModal(); }
     // loadEntries 需要 myClasses 才知道要撈哪些共同班級，必須依序執行
@@ -244,16 +251,13 @@ onAuthStateChanged(auth, user => {
 window.logout = async function() {
   try { await signOut(auth); } catch(e) { console.error(e); }
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
-  closures = []; invalidateCache();
+  closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
   if (window.ctResetState) window.ctResetState();
   resetClassroomDuty();
   resetEnvironmentCleaning();
-  const shouldReset = id => document.getElementById(id)?.style.display === 'block';
-  if (shouldReset('tab-duty') || shouldReset('tab-environment')) {
-    const firstTab = document.querySelector('#appPage .tabs .tab');
-    if (firstTab) switchTab('journal', firstTab);
-  }
-  if (shouldReset('admin-tab-duty') || shouldReset('admin-tab-environment')) {
+  const environmentPanel = document.getElementById('adminEnvironmentPanel');
+  if (environmentPanel) environmentPanel.open = false;
+  if (document.getElementById('admin-tab-duty')?.style.display === 'block') {
     const firstTab = document.getElementById('adminTab0');
     if (firstTab) adminSwitchTab('overview', firstTab);
   }
@@ -341,7 +345,7 @@ function showPage(page) {
 
 // ── TEACHER TABS ──
 window.switchTab = function(name, el) {
-  ['journal','classes','history','report','tasks','contacts','duty','environment'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
+  ['journal','classes','history','report','tasks','contacts'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
   document.querySelectorAll('#appPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-'+name).style.display = 'block';
   el.classList.add('active');
@@ -350,14 +354,23 @@ window.switchTab = function(name, el) {
   if (name === 'report')  { loadEntries().then(() => { renderReportClassList(); renderStudentQuickPick(); }); }
   if (name === 'tasks')   renderTeacherTasks();
   if (name === 'contacts') renderTeacherContacts();
-  if (name === 'duty') renderDutyTab(false);
-  if (name === 'environment') renderTeacherEnvironment(document.getElementById('teacherEnvironment'), {db,user:currentUser,getUser:()=>currentUser});
 };
+
+function renderEnvironmentHome(admin) {
+  const root = document.getElementById(admin?'adminEnvironment':'teacherEnvironment');
+  if (!root || !currentUser || !!currentUser.isAdmin !== admin) return;
+  (admin ? renderAdminEnvironment : renderTeacherEnvironment)(root,{db,user:currentUser,getUser:()=>currentUser});
+}
 
 function renderDutyTab(admin) {
   if (!currentUser || !!currentUser.isAdmin !== admin) return;
   const ref = (classId, key) => doc(db, 'classes', classId, 'classroomDuty', key);
+  const context = admin ? null : {
+    classId:document.getElementById('journalClassSelect').value,
+    date:document.getElementById('fDate').value
+  };
   renderClassroomDuty(document.getElementById(admin ? 'adminClassroomDuty' : 'teacherClassroomDuty'), {
+    context,
     user:currentUser,
     getUser:()=>currentUser,
     classes:admin ? allClasses : myClasses,
@@ -404,22 +417,26 @@ async function loadClasses() {
       .filter(c => hasClassAccess(c, currentUser.id))
       .sort((a,b) => (a.createdAt||0)-(b.createdAt||0));
     refreshClassSelect();
-    if (document.getElementById('tab-duty').style.display === 'block') renderDutyTab(false);
   } catch(e) { console.error('loadClasses:', e); }
 }
 
 function refreshClassSelect() {
   const sel = document.getElementById('journalClassSelect');
   if (!sel) return;
+  const previousId = sel.value;
   sel.innerHTML = '<option value="">-- 請選擇班級 --</option>' +
     myClasses.map(c => `<option value="${c._id}">${c.name}（${c.students.length}人）</option>`).join('');
-  // If only one class, auto-select and trigger form after DOM settles
+  if (previousId && myClasses.some(c => c._id === previousId)) {
+    sel.value = previousId;
+    if (_lastSelectedClassId !== previousId) onClassSelect();
+    else renderDutyTab(false);
+    return;
+  }
+  if (previousId) onClassSelect();
+  // Auto-select one class without a delayed callback that could reset an entered date.
   if (myClasses.length === 1) {
     sel.value = myClasses[0]._id;
-    setTimeout(() => {
-      _lastSelectedClassId = null;
-      onClassSelect();
-    }, 150);
+    onClassSelect();
   }
 }
 
@@ -506,9 +523,10 @@ window.deleteClass = async function(id, name) {
 // ── JOURNAL FORM ──
 window.onClassSelect = function() {
   const id  = document.getElementById('journalClassSelect').value;
-  if (!id) { document.getElementById('journalForm').style.display='none'; _lastSelectedClassId=null; return; }
+  if (!id) { document.getElementById('journalForm').style.display='none'; _lastSelectedClassId=null; editingJournal=null; renderDutyTab(false); return; }
   if (id === _lastSelectedClassId) return; // already loaded
   _lastSelectedClassId = id;
+  editingJournal = null;
   const cls = myClasses.find(c => c._id === id);
   if (!cls) { document.getElementById('journalForm').style.display='none'; return; }
 
@@ -518,14 +536,11 @@ window.onClassSelect = function() {
   exams=[{id:0,range:'',mode:'score',maxScore:100,scores:{}}];
   examIdCounter=1;
 
-  // Auto-fill today
-  const now = new Date();
-  const mm  = String(now.getMonth()+1).padStart(2,'0');
-  const dd  = String(now.getDate()).padStart(2,'0');
-  const fDate = document.getElementById('fDate');
-  const fWeekday = document.getElementById('fWeekday');
-  if (fDate) fDate.value = `${mm}/${dd}`;
-  if (fWeekday) fWeekday.value = ['日','一','二','三','四','五','六'][now.getDay()];
+  document.getElementById('fDate').disabled = false;
+  document.getElementById('fDate').value = journalTaipeiDate();
+  document.getElementById('journalDateNote').textContent = '';
+  document.getElementById('cancelJournalEdit').hidden = true;
+  updateJournalWeekday();
   ['fProgress','fHomework','fNextExam','fNotes'].forEach(fid => {
     const el = document.getElementById(fid);
     if (el) el.value = '';
@@ -716,15 +731,21 @@ window.updateScorePct=window.updateScoreDisplay=function(){};
 window.saveEntry = async function() {
   const clsId = document.getElementById('journalClassSelect').value;
   const cls   = myClasses.find(c => c._id === clsId);
-  const date  = document.getElementById('fDate')?.value.trim();
+  const selectedDate = document.getElementById('fDate')?.value.trim();
+  const explicitEdit = editingJournal?.classId === clsId ? editingJournal : null;
+  const date = explicitEdit ? explicitEdit.date : selectedDate;
   if (!cls)  { showToast('請選擇班級','error'); return; }
-  if (!date) { showToast('請填寫日期','error'); return; }
+  if (!explicitEdit && !validJournalISO(date)) { showToast('請選擇完整上課日期','error'); return; }
+  if (classroomDutyHasUnsavedChanges(document.getElementById('teacherClassroomDuty'))) {
+    showToast('值日生名單尚未儲存，請先按「儲存值日生」。','error');
+    return;
+  }
 
   const entry = {
     teacherId:currentUser.id, teacherName:currentUser.name,
     classId:clsId, className:cls.name,
     date,
-    weekday: document.getElementById('fWeekday')?.value||'',
+    weekday: validJournalISO(date) ? journalWeekday(date) : (explicitEdit?.weekday || ''),
     students:[...currentStudents],
     attendance:{...attendance}, homework:{...homework},
     exams:exams.map(ex=>({...ex, scores:{...ex.scores}})),
@@ -738,7 +759,7 @@ window.saveEntry = async function() {
 
   showLoading('儲存至雲端...');
   try {
-    const existing = entries.find(e => e.date===date && e.classId===clsId);
+    const existing = explicitEdit || entries.find(e => e.date === date && e.classId === clsId);
     if (existing?._id) {
       // 共用日誌：保留原始填寫者，另外記錄最後編輯者，避免歸屬被協作老師覆蓋
       const patch = { ...entry };
@@ -755,8 +776,10 @@ window.saveEntry = async function() {
     showToast('☁️ 已儲存至雲端！');
     document.getElementById('journalClassSelect').value = '';
     _lastSelectedClassId = null;
+    editingJournal = null;
     document.getElementById('journalForm').style.display = 'none';
     document.getElementById('selectedClassInfo').style.display = 'none';
+    renderDutyTab(false);
     await loadEntries(true);
   } catch(e) { showToast('❌ '+e.message,'error'); }
   hideLoading();
@@ -775,6 +798,7 @@ window.teacherRefresh = async function() {
   showLoading('重新載入...');
   try {
     await loadClasses(); await loadEntries(true);
+    renderEnvironmentHome(false);
     const active = document.querySelector('#appPage .tab.active');
     if (active) active.click();
     showToast('🔄 已更新');
@@ -848,7 +872,7 @@ function renderHistory() {
     return `<div class="entry-card">
       <div class="entry-header" onclick="toggleE(${i})">
         <div>
-          <span class="entry-date">${e.date}</span>
+          <span class="entry-date">${esc(journalDateLabel(e))}</span>
           <span style="font-size:12px;color:var(--muted);margin-left:8px">星期${e.weekday}</span><br>
           <span style="font-size:13px;color:var(--purple);font-weight:700">${e.className||''}</span>
           ${e.teacherId && e.teacherId !== currentUser.id
@@ -889,8 +913,10 @@ window.toggleE = i => {
 window.editEntry = function(i) {
   const e   = entries[i];
   const cls = myClasses.find(c => c._id === e.classId);
+  if (!cls || !e._id) { showToast('目前無法編輯這筆班級日誌','error'); return; }
+  editingJournal = e;
   document.getElementById('journalClassSelect').value = e.classId||'';
-  _lastSelectedClassId = null; // allow re-render
+  _lastSelectedClassId = e.classId;
   if (cls) {
     currentStudents = [...cls.students];
     attendance  = {...(e.attendance||{})};
@@ -905,14 +931,22 @@ window.editEntry = function(i) {
     renderExams();
   }
   const setVal = (id, val) => { const el=document.getElementById(id); if(el) el.value=val||''; };
-  setVal('fDate',       e.date);
-  setVal('fWeekday',    e.weekday);
+  setVal('fDate', validJournalISO(e.date) ? e.date : '');
+  document.getElementById('fDate').disabled = true;
+  document.getElementById('cancelJournalEdit').hidden = false;
+  document.getElementById('journalDateNote').textContent = '編輯原日誌：' + journalDateLabel(e) + '（日期不變）';
+  setVal('fWeekday', validJournalISO(e.date) ? journalWeekday(e.date) : e.weekday);
   setVal('fProgress',   e.todayProgress);
   setVal('fHomework',   e.todayHomework);
   setVal('fNextExam',   e.nextExam);
   setVal('fNotes',      e.notes);
+  renderDutyTab(false);
   document.querySelectorAll('#appPage .tab')[0].click();
   window.scrollTo(0,0);
+};
+window.cancelJournalEdit = function() {
+  _lastSelectedClassId = null;
+  onClassSelect();
 };
 window.delEntry = async function(i) {
   if (!confirm('確定刪除此日誌？')) return;
@@ -936,7 +970,7 @@ function renderReportClassList() {
   const el = document.getElementById('reportClassList');
   if (!myClasses.length) { el.innerHTML='<div style="color:var(--muted);font-size:13px">請先在「班級管理」新增班級</div>'; return; }
   el.innerHTML = myClasses.map(c => `
-    <label class="class-check" id="cc_${c._id}" onclick="toggleClassCheck('${c._id}')">
+    <label class="class-check" id="cc_${c._id}">
       <input type="checkbox" value="${c._id}" onchange="toggleClassCheck('${c._id}')">
       <span class="class-check-label">${c.name}</span>
     </label>`).join('');
@@ -944,7 +978,6 @@ function renderReportClassList() {
 window.toggleClassCheck = function(id) {
   const el = document.getElementById('cc_'+id);
   const cb = el.querySelector('input');
-  cb.checked = !cb.checked;
   el.classList.toggle('checked', cb.checked);
 };
 
@@ -963,39 +996,77 @@ window.onStudentInputChange = function() {
   document.querySelectorAll('#studentQuickPick button').forEach(b => { b.style.display=(!q||b.textContent.includes(q))?'':'none'; });
 };
 
-function parseMMDD(str) {
-  if (!str) return null;
-  const p = str.replace(/\//g,'-').split('-');
-  return p.length<3 ? null : `${p[1].padStart(2,'0')}/${p[2].padStart(2,'0')}`;
+// New journal dates are ISO calendar keys. Never infer a legacy lesson year from savedAt.
+function validJournalISO(value) {
+  if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+  const dt = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(dt.getTime()) && dt.toISOString().slice(0,10) === value;
 }
-function entryDateToMMDD(d) {
-  if (!d) return null;
-  if (d.includes('/')) { const p=d.split('/'); return `${p[0].padStart(2,'0')}/${p[1].padStart(2,'0')}`; }
-  const s=d.padStart(4,'0'); return `${s.slice(0,2)}/${s.slice(2,4)}`;
+function journalTaipeiDate(now = Date.now()) {
+  return new Date(now + 8 * 3600000).toISOString().slice(0,10);
+}
+function journalWeekday(date) {
+  return validJournalISO(date) ? '日一二三四五六'[new Date(date + 'T00:00:00Z').getUTCDay()] : '';
+}
+window.updateJournalWeekday = function() {
+  const field = document.getElementById('fWeekday');
+  if (field) field.value = journalWeekday(document.getElementById('fDate').value);
+  renderDutyTab(false);
+};
+function journalDateLabel(entry) {
+  return validJournalISO(entry.date) ? entry.date : (entry.date || '無日期') + '（年份未記錄）';
+}
+function journalInRange(entry, from, to) {
+  if (!from && !to) return true;
+  return validJournalISO(entry.date) && (!from || entry.date >= from) && (!to || entry.date <= to);
+}
+function compareJournalDates(a,b) {
+  const aDate = validJournalISO(a.date) ? a.date : '';
+  const bDate = validJournalISO(b.date) ? b.date : '';
+  return (aDate || '9999').localeCompare(bDate || '9999') || (a.savedAt || 0) - (b.savedAt || 0);
+}
+const legacyJournalHint = '<p style="color:var(--muted);font-size:12px">舊日誌未記錄年份，不列入指定日期的統計。仍可在日誌紀錄或清除日期範圍後查看。</p>';
+function matchingLegacyJournalDay(entry, iso) {
+  const value = String(entry.date || '');
+  const m = /^(\d{1,2})\/(\d{1,2})$/.exec(value);
+  return m ? m[1].padStart(2,'0')+'-'+m[2].padStart(2,'0') === iso.slice(5)
+    : /^\d{3,4}$/.test(value) && value.padStart(4,'0') === iso.slice(5).replace('-','');
+}
+function journalFilingStatus(list, iso) {
+  const filed = new Set(), legacy = new Set();
+  for (const entry of list) {
+    if (!entry.classId) continue;
+    if (entry.date === iso) filed.add(entry.classId);
+    else if (matchingLegacyJournalDay(entry, iso)) legacy.add(entry.classId);
+  }
+  return {filed, legacy};
+}
+function legacyFilingNotice(classes, status) {
+  const names = classes.filter(c => status.legacy.has(c._id) && !status.filed.has(c._id)).map(c => esc(c.name));
+  return names.length ? '<p style="font-size:12px;color:var(--yellow)">同月同日有舊紀錄，但年份未確認，不算已填：' + names.join('、') + '</p>' : '';
 }
 
 window.generateReport = function() {
   const startStr = document.getElementById('reportStart').value;
   const endStr   = document.getElementById('reportEnd').value;
-  if (!startStr||!endStr) { showToast('請選擇日期範圍','error'); return; }
+  if (startStr && endStr && startStr > endStr) { showToast('起日不能晚於迄日','error'); return; }
   const selectedClasses = [...document.querySelectorAll('#reportClassList input:checked')].map(cb=>cb.value);
   if (!selectedClasses.length) { showToast('請至少選擇一個班級','error'); return; }
   const showAtt = document.getElementById('rptAttendance').checked;
   const showHw  = document.getElementById('rptHomework').checked;
   const showSc  = document.getElementById('rptScores').checked;
 
-  const startMMDD = parseMMDD(startStr);
-  const endMMDD   = parseMMDD(endStr);
+  const startDate = startStr;
+  const endDate = endStr;
 
   const filtered = entries.filter(e => {
     if (!selectedClasses.includes(e.classId)) return false;
-    const d = entryDateToMMDD(e.date);
-    return d && d>=startMMDD && d<=endMMDD;
+    return journalInRange(e, startDate, endDate);
   });
 
   const outEl = document.getElementById('reportOutput');
   if (!filtered.length) {
-    outEl.innerHTML = `<div style="color:var(--muted);padding:20px;text-align:center;">此範圍內無資料（${startMMDD}～${endMMDD}）</div>`;
+    outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center;">此範圍內無資料（${startDate}～${endDate}）</div>`;
     outEl.classList.add('show'); return;
   }
 
@@ -1007,8 +1078,8 @@ window.generateReport = function() {
 
   let html='';
   Object.values(byClass).forEach(cls => {
-    const es = cls.entries.sort((a,b)=>a.date.localeCompare(b.date));
-    const dates = es.map(e=>e.date);
+    const es = cls.entries.sort(compareJournalDates);
+    const dates = es.map(e=>journalDateLabel(e));
     const allStudents = [...new Set(es.flatMap(e=>e.students||[]))];
 
     html += `<div style="margin-bottom:24px"><div style="font-size:18px;font-weight:900;color:var(--purple);margin-bottom:14px">🏫 ${cls.name}</div>`;
@@ -1027,7 +1098,7 @@ window.generateReport = function() {
   });
 
   document.getElementById('printArea').innerHTML = `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff;">${html}</div>`;
-  outEl.innerHTML = html;
+  outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast('✅ 報表已產生');
 };
@@ -1081,7 +1152,7 @@ function buildScoreTable(scoreEntries, students) {
   let t=`<div style="margin-bottom:20px"><div style="font-size:14px;font-weight:700;color:var(--teal);margin-bottom:10px">🏆 考試成績</div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead><tr style="background:rgba(255,255,255,.06)">
       <th style="padding:8px 10px;text-align:left;border:1px solid var(--border)">學生</th>
-      ${scoreEntries.map(e=>`<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${e.date}<br><span style="font-size:10px;color:var(--muted)">滿分${e.maxScore||100}</span></th>`).join('')}
+      ${scoreEntries.map(e=>`<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${esc(journalDateLabel(e))}<br><span style="font-size:10px;color:var(--muted)">滿分${e.maxScore||100}</span></th>`).join('')}
       <th style="padding:8px;border:1px solid var(--border);text-align:center">平均%</th>
     </tr></thead><tbody>`;
   students.forEach(s => {
@@ -1099,17 +1170,17 @@ function buildScoreTable(scoreEntries, students) {
 window.generateStudentReport = function() {
   const name = document.getElementById('studentSearchInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
-  const startMMDD = parseMMDD(document.getElementById('studentReportStart').value);
-  const endMMDD   = parseMMDD(document.getElementById('studentReportEnd').value);
+  const startDate = document.getElementById('studentReportStart').value;
+  const endDate = document.getElementById('studentReportEnd').value;
+  if (startDate && endDate && startDate > endDate) { showToast('起日不能晚於迄日','error'); return; }
 
   const studentEntries = entries.filter(e => {
     if (!(e.students||[]).includes(name)) return false;
-    if (startMMDD && endMMDD) { const d=entryDateToMMDD(e.date); return d&&d>=startMMDD&&d<=endMMDD; }
-    return true;
-  }).sort((a,b)=>a.date.localeCompare(b.date));
+    return journalInRange(e, startDate, endDate);
+  }).sort(compareJournalDates);
 
   const outEl = document.getElementById('studentReportOutput');
-  if (!studentEntries.length) { outEl.innerHTML=`<div style="color:var(--muted);padding:20px;text-align:center">找不到「${name}」的任何記錄</div>`; outEl.classList.add('show'); return; }
+  if (!studentEntries.length) { outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center">找不到「${name}」的任何記錄</div>`; outEl.classList.add('show'); return; }
 
   const byClass={};
   studentEntries.forEach(e=>{const k=e.className||'未知';if(!byClass[k])byClass[k]=[];byClass[k].push(e);});
@@ -1124,7 +1195,7 @@ window.generateStudentReport = function() {
 
   let html=`<div style="background:rgba(192,132,252,.08);border:1px solid rgba(192,132,252,.25);border-radius:14px;padding:18px;margin-bottom:18px">
     <div style="font-size:22px;font-weight:900;color:var(--purple);margin-bottom:6px">👤 ${name}</div>
-    <div style="font-size:13px;color:var(--muted);margin-bottom:16px">共 ${studentEntries.length} 筆記錄　跨 ${Object.keys(byClass).length} 個班級${startMMDD&&endMMDD?`　${startMMDD}～${endMMDD}`:'（全部時間）'}</div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:16px">共 ${studentEntries.length} 筆記錄　跨 ${Object.keys(byClass).length} 個班級${startDate||endDate?`　${startDate||'不限起日'}～${endDate||'不限迄日'}`:'（全部時間）'}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:var(--teal)">${totalPresent}</div><div style="font-size:12px;color:var(--muted)">出勤次數</div></div>
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalAbsent>0?'var(--red)':'var(--muted)'}">${totalAbsent}</div><div style="font-size:12px;color:var(--muted)">缺課次數</div></div>
@@ -1154,7 +1225,7 @@ window.generateStudentReport = function() {
       const rating = (e.classRating||{})[name]||0;
       const rColor = rating?RATING_COLORS[rating]:'var(--muted)';
       html+=`<tr>
-        <td style="padding:8px 10px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${e.date} 星期${e.weekday||''}</td>
+        <td style="padding:8px 10px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${e.weekday||''}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${ATT_BG[st]}">${ATT_EMOJI[st]} <span style="font-size:11px">${ATT_LABELS[st]}</span></td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${HW_EMOJI[hw]} <span style="font-size:11px">${HW_LABELS[hw]}</span></td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;line-height:1.6">${renderScoreCell(e,name)}</td>
@@ -1167,7 +1238,7 @@ window.generateStudentReport = function() {
   });
 
   document.getElementById('printArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${name}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
-  outEl.innerHTML=html;
+  outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆記錄`);
 };
@@ -1182,7 +1253,7 @@ window.printReport = function(outputId='reportOutput') {
 
 // ── ADMIN ──
 window.adminSwitchTab = function(name, el) {
-  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','environment'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
+  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
   document.querySelectorAll('#adminPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('admin-tab-'+name).style.display='block';
   el.classList.add('active');
@@ -1204,7 +1275,6 @@ window.adminSwitchTab = function(name, el) {
   if (name==='tasks')   renderAdminTasks();
   if (name==='contacts') renderAdminContacts();
   if (name==='duty') renderDutyTab(true);
-  if (name==='environment') renderAdminEnvironment(document.getElementById('adminEnvironment'), {db,user:currentUser,getUser:()=>currentUser});
 };
 
 async function adminLoadAll() {
@@ -1226,8 +1296,7 @@ async function adminLoadAll() {
   hideLoading();
   adminRenderOverview(); adminPopulateFilters(); renderAdminStudentPick();
   // Pre-fill check date with today
-  const today = new Date();
-  const todayISO = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  const todayISO = journalTaipeiDate();
   const checkDateEl = document.getElementById('checkDate');
   if (checkDateEl) checkDateEl.value = todayISO;
 }
@@ -1297,7 +1366,7 @@ function adminEntryCard(e, prefix) {
   const hasSc  = entryExams.some(ex=>sts.some(s=>ex.scores?.[s]!==''&&ex.scores?.[s]!=null));
   return `<div class="entry-card">
     <div class="entry-header" onclick="adminToggle('${prefix}')">
-      <div><span class="entry-date">${e.date}</span><span class="entry-teacher">${e.teacherName||''}</span><span style="font-size:12px;color:var(--purple);margin-left:6px">${e.className||''}</span></div>
+      <div><span class="entry-date">${esc(journalDateLabel(e))}</span><span class="entry-teacher">${e.teacherName||''}</span><span style="font-size:12px;color:var(--purple);margin-left:6px">${e.className||''}</span></div>
       <div class="entry-badges">
         ${absent.length?`<span class="ebadge ebadge-red">缺${absent.length}</span>`:''}
         ${hwMiss.length?`<span class="ebadge ebadge-yellow">作業${hwMiss.length}人</span>`:''}
@@ -1363,17 +1432,17 @@ window.adminFilterStudentPick = function() {
 window.adminStudentSearch = function() {
   const name = document.getElementById('adminStudentInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
-  const startMMDD = parseMMDD(document.getElementById('adminStudentStart').value);
-  const endMMDD   = parseMMDD(document.getElementById('adminStudentEnd').value);
+  const startDate = document.getElementById('adminStudentStart').value;
+  const endDate = document.getElementById('adminStudentEnd').value;
+  if (startDate && endDate && startDate > endDate) { showToast('起日不能晚於迄日','error'); return; }
 
   const studentEntries = allEntries.filter(e=>{
     if (!(e.students||[]).includes(name)) return false;
-    if (startMMDD&&endMMDD) { const d=entryDateToMMDD(e.date); return d&&d>=startMMDD&&d<=endMMDD; }
-    return true;
-  }).sort((a,b)=>a.date.localeCompare(b.date));
+    return journalInRange(e, startDate, endDate);
+  }).sort(compareJournalDates);
 
   const outEl = document.getElementById('adminStudentOutput');
-  if (!studentEntries.length) { outEl.innerHTML=`<div style="color:var(--muted);padding:20px;text-align:center">找不到「${name}」的任何記錄</div>`; return; }
+  if (!studentEntries.length) { outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center">找不到「${name}」的任何記錄</div>`; return; }
 
   const byGroup={};
   studentEntries.forEach(e=>{
@@ -1419,7 +1488,7 @@ window.adminStudentSearch = function() {
       const hwBg  = hw==='good'?'rgba(86,204,178,.15)':hw==='partial'?'rgba(255,209,102,.15)':'rgba(255,107,107,.15)';
       const rating= (e.classRating||{})[name]||0;
       html+=`<tr>
-        <td style="padding:8px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${e.date} 星期${e.weekday||''}</td>
+        <td style="padding:8px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${e.weekday||''}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${ATT_BG[st]}">${ATT_EMOJI[st]}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${HW_EMOJI[hw]}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;line-height:1.6">${renderScoreCell(e,name)}</td>
@@ -1431,7 +1500,7 @@ window.adminStudentSearch = function() {
   });
 
   document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${name}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
-  outEl.innerHTML=html;
+  outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆跨班記錄`);
 };
 
@@ -1458,8 +1527,8 @@ function populateAlertFilters() {
 }
 
 function collectAlertData() {
-  const startMMDD   = parseMMDD(document.getElementById('alertStart').value);
-  const endMMDD     = parseMMDD(document.getElementById('alertEnd').value);
+  const startDate = document.getElementById('alertStart').value;
+  const endDate = document.getElementById('alertEnd').value;
   const filterClass = document.getElementById('alertClass').value;
   const filterTeach = document.getElementById('alertTeacher').value;
   const checkHw     = document.getElementById('alertHw').checked;
@@ -1467,18 +1536,14 @@ function collectAlertData() {
   const checkAbsent = document.getElementById('alertAbsent').checked;
   const threshold   = parseFloat(document.getElementById('alertThreshold').value)||80;
 
-  _alertParams = { startMMDD, endMMDD, filterClass, filterTeach, checkHw, checkScore, checkAbsent, threshold,
+  _alertParams = { startDate, endDate, filterClass, filterTeach, checkHw, checkScore, checkAbsent, threshold,
     startStr: document.getElementById('alertStart').value,
     endStr:   document.getElementById('alertEnd').value };
 
   const filtered = allEntries.filter(e => {
     if (filterClass && e.className !== filterClass) return false;
     if (filterTeach && e.teacherName !== filterTeach) return false;
-    if (startMMDD && endMMDD) {
-      const d = entryDateToMMDD(e.date);
-      if (!d || d < startMMDD || d > endMMDD) return false;
-    }
-    return true;
+    return journalInRange(e, startDate, endDate);
   });
 
   const studentIssues = {};
@@ -1489,19 +1554,19 @@ function collectAlertData() {
       studentIssues[s].classes.add(`${e.className}（${e.teacherName||''}）`);
       if (checkHw) {
         const hw = hwVal(e.homework?.[s]);
-        if (hw !== 'good') studentIssues[s].hwMiss.push({ date:e.date, class:e.className, status:HW_LABELS[hw] });
+        if (hw !== 'good') studentIssues[s].hwMiss.push({ date:esc(journalDateLabel(e)), class:e.className, status:HW_LABELS[hw] });
       }
       if (checkScore) {
         getStudentScores(e, s).forEach(sc => {
           if (sc.mode === 'grade') return;
           const pct = Math.round(parseFloat(sc.score)/sc.max*100);
           if (!isNaN(pct) && pct < threshold)
-            studentIssues[s].lowScore.push({ date:e.date, class:e.className, score:sc.score, max:sc.max, pct, range:sc.range });
+            studentIssues[s].lowScore.push({ date:esc(journalDateLabel(e)), class:e.className, score:sc.score, max:sc.max, pct, range:sc.range });
         });
       }
       if (checkAbsent) {
         const att = normAtt(e.attendance?.[s]);
-        if (att !== 'present') studentIssues[s].absent.push({ date:e.date, class:e.className, status:ATT_LABELS[att] });
+        if (att !== 'present') studentIssues[s].absent.push({ date:esc(journalDateLabel(e)), class:e.className, status:ATT_LABELS[att] });
       }
     });
   });
@@ -1514,19 +1579,21 @@ function collectAlertData() {
 }
 
 window.runAlertSearch = function() {
-  const { checkHw, checkScore, checkAbsent, threshold } = _alertParams;
   if (!document.getElementById('alertHw').checked &&
       !document.getElementById('alertScore').checked &&
       !document.getElementById('alertAbsent').checked) {
     showToast('請至少勾選一個查詢條件','error'); return;
   }
 
+  const from = document.getElementById('alertStart').value;
+  const to = document.getElementById('alertEnd').value;
+  if (from && to && from > to) { showToast('起日不能晚於迄日','error'); return; }
   const { flagged, total } = collectAlertData();
   const p = _alertParams;
   const outEl = document.getElementById('alertResults');
 
   if (!flagged.length) {
-    outEl.innerHTML = `<div style="background:rgba(86,204,178,.08);border:1px solid rgba(86,204,178,.2);border-radius:12px;padding:20px;text-align:center">
+    outEl.innerHTML = (from || to ? legacyJournalHint : '') + `<div style="background:rgba(86,204,178,.08);border:1px solid rgba(86,204,178,.2);border-radius:12px;padding:20px;text-align:center">
       <div style="font-size:32px;margin-bottom:8px">✅</div>
       <div style="font-size:15px;font-weight:700;color:var(--teal)">此範圍內沒有異常記錄</div>
       <div style="font-size:13px;color:var(--muted);margin-top:4px">共掃描 ${total} 筆日誌</div>
@@ -1576,11 +1643,14 @@ window.runAlertSearch = function() {
   });
 
   html += `</tbody></table></div>`;
-  outEl.innerHTML = html;
+  outEl.innerHTML = (from || to ? legacyJournalHint : '') + html;
   showToast(`找到 ${flagged.length} 位學生有異常記錄`);
 };
 
 window.exportAlertCSV = function() {
+  const from = document.getElementById('alertStart').value;
+  const to = document.getElementById('alertEnd').value;
+  if (from && to && from > to) { showToast('起日不能晚於迄日','error'); return; }
   const { flagged, total } = collectAlertData();
   if (!flagged.length) { showToast('沒有資料可以匯出','error'); return; }
 
@@ -2014,15 +2084,12 @@ function renderScheduleStatusBanner() {
     .map(id => document.getElementById(id)).filter(Boolean);
   if (!banners.length) return;
   const banner = { set innerHTML(v) { banners.forEach(b => b.innerHTML = v); } };
-  const now     = new Date();
-  const todayWD = WEEKDAYS_LIST[now.getDay()===0 ? 6 : now.getDay()-1]; // 一~日
-  const mm      = String(now.getMonth()+1).padStart(2,'0');
-  const dd      = String(now.getDate()).padStart(2,'0');
-  const todayStr= `${mm}/${dd}`;
+  const todayIso = journalTaipeiDate();
+  const todayWD = journalWeekday(todayIso);
+  const todayStr = todayIso.slice(5).replace('-', '/');
 
   // 今天有排課的班級
   const nameOfT = id => teachers.find(t => t.userId === id)?.name || id;
-  const todayIso = todayISO();
   const allScheduled = allClasses.filter(c =>
     !c.archived && (scheduleClassDays[c._id]||[]).includes(todayWD));
   // 停課的班級不列入應填名單
@@ -2034,20 +2101,23 @@ function renderScheduleStatusBanner() {
   }
 
   // 今天已經有日誌的班級（任何一位負責老師填的都算）
-  const classesFiledToday = new Set(
-    allEntries.filter(e => entryDateToMMDD(e.date) === todayStr).map(e => e.classId).filter(Boolean));
+  const filing = journalFilingStatus(allEntries, todayIso);
+  const classesFiledToday = filing.filed;
 
   const filed   = scheduledToday.filter(c =>  classesFiledToday.has(c._id));
-  const missing = scheduledToday.filter(c => !classesFiledToday.has(c._id));
+  const missing = scheduledToday.filter(c => !classesFiledToday.has(c._id) && !filing.legacy.has(c._id));
+  const uncertain = scheduledToday.length - filed.length - missing.length;
 
-  const accent = missing.length ? 'var(--red)' : 'var(--teal)';
+  const accent = missing.length ? 'var(--red)' : uncertain ? 'var(--yellow)' : 'var(--teal)';
   banner.innerHTML = `
     <div style="background:var(--surface);border:1px solid var(--border);border-left:3px solid ${accent};border-radius:12px;padding:14px 16px;">
       <div style="font-size:14px;font-weight:700;color:${accent};margin-bottom:10px;">
         ${missing.length
           ? `今天 ${todayStr}（週${todayWD}）還有 ${missing.length} 班未填，共 ${allScheduled.length} 班有課`
+          : uncertain ? `今天 ${uncertain} 班的舊日誌年份待確認`
           : `✅ 今天（週${todayWD} ${todayStr}）應填的 ${filed.length} 個班級都已填寫${closedToday.length?`，另有 ${closedToday.length} 班停課`:''}`}
       </div>
+      ${legacyFilingNotice(scheduledToday, filing)}
       ${missing.length ? `<div style="margin-bottom:6px">
         ${groupByTeacher(missing).map(g => `
           <div style="display:flex;align-items:baseline;gap:8px;padding:5px 0;flex-wrap:wrap">
@@ -2067,10 +2137,8 @@ window.checkMissingLogs = function() {
   const dateVal = document.getElementById('checkDate').value;
   if (!dateVal) { showToast('請選擇日期','error'); return; }
 
-  const parts   = dateVal.split('-');
-  const mmdd    = `${parts[1]}/${parts[2]}`;
-  const dayIdx  = new Date(dateVal).getDay(); // 0=Sun
-  const weekday = WEEKDAYS_LIST[dayIdx===0 ? 6 : dayIdx-1];
+  if (!validJournalISO(dateVal)) return;
+  const weekday = journalWeekday(dateVal);
 
   const setForDay  = resolveScheduleSet(dateVal);
   const daysForDay = effectiveClassDays(setForDay);
@@ -2079,11 +2147,11 @@ window.checkMissingLogs = function() {
   const allSchedOnDay  = allClasses.filter(c => !c.archived && (daysForDay[c._id]||[]).includes(weekday));
   const closedOnDay    = allSchedOnDay.map(c => ({c, cl:closureFor(c._id, dateVal)})).filter(x => x.cl);
   const scheduledOnDay = allSchedOnDay.filter(c => !closureFor(c._id, dateVal));
-  const classesFiledOnDay = new Set(
-    allEntries.filter(e => entryDateToMMDD(e.date) === mmdd).map(e => e.classId).filter(Boolean));
+  const filing = journalFilingStatus(allEntries, dateVal);
+  const classesFiledOnDay = filing.filed;
 
   const filed   = scheduledOnDay.filter(c =>  classesFiledOnDay.has(c._id));
-  const missing = scheduledOnDay.filter(c => !classesFiledOnDay.has(c._id));
+  const missing = scheduledOnDay.filter(c => !classesFiledOnDay.has(c._id) && !filing.legacy.has(c._id));
   const chip = (c, bg, fg, withTeacher) => `<span style="display:inline-block;background:${bg};color:${fg};border-radius:20px;padding:4px 12px;font-size:13px;font-weight:700;margin:3px">${esc(c.name)}${withTeacher?`<span style="opacity:.7;font-weight:400">（${esc(nameOfT2(c.teacherId))}）</span>`:''}</span>`;
 
   const el = document.getElementById('missingLogsResult');
@@ -2093,6 +2161,7 @@ window.checkMissingLogs = function() {
   }
   el.innerHTML = `
     <div style="font-size:13px;color:var(--muted);margin-bottom:12px">${dateVal}（週${weekday}）排課 ${scheduledOnDay.length} 個班級　<span style="opacity:.7">課表：${esc(setForDay?.name||'未設定')}</span></div>
+    ${legacyFilingNotice(scheduledOnDay, filing)}
     ${missing.length ? `
     <div style="background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.2);border-radius:10px;padding:14px;margin-bottom:10px;">
       <div style="font-size:13px;font-weight:700;color:var(--red);margin-bottom:8px;">❌ 尚未填寫（${missing.length} 個班級）</div>
@@ -2191,7 +2260,11 @@ window.openAdminEditModal = function(entryId) {
   document.getElementById('adminEditHomeworkNote').value = entry.todayHomework||'';
   document.getElementById('adminEditNextExam').value = entry.nextExam||'';
   document.getElementById('adminEditNotes').value = entry.notes||'';
-  document.getElementById('adminEditDate').value = entry.date||'';
+  const field = document.getElementById('adminEditDate');
+  const dated = validJournalISO(entry.date);
+  field.type = dated ? 'date' : 'text';
+  field.readOnly = !dated;
+  field.value = journalDateLabel(entry);
   document.getElementById('adminEditWeekday').value = entry.weekday||'';
 
   modal.classList.add('show');
@@ -2205,6 +2278,11 @@ window.closeAdminEditModal = function() {
 window.saveAdminEdit = async function() {
   if (!adminEditingEntry) return;
   const entry = adminEditingEntry;
+  const editDate = validJournalISO(entry.date) ? document.getElementById('adminEditDate').value : entry.date;
+  if (validJournalISO(entry.date) && !validJournalISO(editDate)) { showToast('請選擇完整上課日期','error'); return; }
+  if (editDate !== entry.date && allEntries.some(e => e.classId === entry.classId && e.date === editDate && e._id !== entry._id)) {
+    showToast('這個班級在該日已有日誌；請直接編輯原紀錄','error'); return;
+  }
   const sts   = entry.students||[];
   const entryExams = entry.exams?.length
     ? entry.exams
@@ -2243,8 +2321,8 @@ window.saveAdminEdit = async function() {
 
   const updated = {
     ...entry,
-    date: document.getElementById('adminEditDate').value||entry.date,
-    weekday: document.getElementById('adminEditWeekday').value||entry.weekday,
+    date: editDate,
+    weekday: validJournalISO(editDate) ? journalWeekday(editDate) : entry.weekday,
     attendance: newAtt, homework: newHw, classRating: newRating, exams: newExams,
     todayProgress: document.getElementById('adminEditProgress').value,
     todayHomework: document.getElementById('adminEditHomeworkNote').value,
@@ -2272,19 +2350,18 @@ window.generateClassReport = function() {
   const endStr   = document.getElementById('classReportEnd').value;
   if (!classId) { showToast('請選擇班級','error'); return; }
 
-  const startMMDD = parseMMDD(startStr);
-  const endMMDD   = parseMMDD(endStr);
+  const startDate = startStr;
+  const endDate = endStr;
+  if (startDate && endDate && startDate > endDate) { showToast('起日不能晚於迄日','error'); return; }
 
   const classEntries = allEntries.filter(e=>{
     if (e.className !== classId) return false;
-    if (!startMMDD||!endMMDD) return true;
-    const d=entryDateToMMDD(e.date);
-    return d&&d>=startMMDD&&d<=endMMDD;
-  }).sort((a,b)=>a.date.localeCompare(b.date));
+    return journalInRange(e, startDate, endDate);
+  }).sort(compareJournalDates);
 
   const outEl = document.getElementById('classReportOutput');
   if (!classEntries.length) {
-    outEl.innerHTML='<div style="color:var(--muted);padding:20px;text-align:center">此範圍內無資料</div>';
+    outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + '<div style="color:var(--muted);padding:20px;text-align:center">此範圍內無資料</div>';
     return;
   }
 
@@ -2297,7 +2374,7 @@ window.generateClassReport = function() {
     return {...e, exams:[]};
   });
 
-  const dates   = normalizedEntries.map(e=>e.date);
+  const dates   = normalizedEntries.map(e=>journalDateLabel(e));
   const allStus = [...new Set(normalizedEntries.flatMap(e=>e.students||[]))];
   const className = normalizedEntries[0].className||classId;
   const teacherName = normalizedEntries[0].teacherName||'';
@@ -2319,7 +2396,7 @@ window.generateClassReport = function() {
   html += buildRatingTable(normalizedEntries, dates, allStus);
 
   document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 班級報表</h2>${html}</div>`;
-  outEl.innerHTML = html;
+  outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + html;
   showToast('✅ 班級報表已產生');
 };
 
@@ -2347,7 +2424,7 @@ function adminBuildScoreTable(scoreEntries, students, examIdx, label) {
   let t=`<div style="margin-bottom:20px"><div style="font-size:14px;font-weight:700;color:var(--teal);margin-bottom:10px">🏆 ${label}</div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead><tr style="background:rgba(255,255,255,.06)">
       <th style="padding:8px 10px;text-align:left;border:1px solid var(--border)">學生</th>
-      ${scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];return `<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${e.date}<br><span style="font-size:10px;color:var(--muted)">${ex?.mode==='grade'?'等第':'滿分'+(ex?.maxScore||100)}</span></th>`;}).join('')}
+      ${scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];return `<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${esc(journalDateLabel(e))}<br><span style="font-size:10px;color:var(--muted)">${ex?.mode==='grade'?'等第':'滿分'+(ex?.maxScore||100)}</span></th>`;}).join('')}
       <th style="padding:8px;border:1px solid var(--border);text-align:center">平均%</th>
     </tr></thead><tbody>`;
   students.forEach(s=>{
