@@ -12,13 +12,21 @@ ctx.fsQuery_=(collection,where,cap)=>{
   assert.equal(where.length,1);
   reads.push([where[0].field,where[0].value]);
   return where[0].field==='status'
-    ?[{action:'copy',status:'pending',student:'合成學生不外傳'},{action:'test',status:'pending',date:'2026-12-01'}]
-    :[{action:'test',status:'closed',closedDate:at,student:'另一位合成學生',image:'照片不外傳'}];
+    ?[{action:'copy',status:'pending',student:'合成學生甲',classId:'a'},{action:'test',status:'pending',date:'2026-12-01',student:'合成學生乙\n測試',classId:'b'}]
+    :[{action:'test',status:'closed',closedDate:at,student:'已補交學生',classId:'a',image:'照片不外傳'}];
 };
-const summary=ctx.homeworkFollowupSummary_(at);
+const summary=ctx.homeworkFollowupSummary_(at,[{_id:'a',name:'英文測試班'},{_id:'b',name:'數學測試班'}]);
 assert.deepEqual(reads,[['status','pending'],['closedDate',at]]);
 assert.match(summary,/待補交 2 筆（留班罰寫 1、留班寫考卷 1）；今日拍照結案 1 筆（留班罰寫 0、留班寫考卷 1）/);
-assert.doesNotMatch(summary,/學生|照片不外傳/);
+assert.match(summary,/待補交｜留班罰寫：合成學生甲（英文測試班）/);
+assert.match(summary,/待補交｜留班寫考卷：合成學生乙 測試（數學測試班）/);
+assert.match(summary,/已補交｜留班寫考卷：已補交學生（英文測試班）/);
+assert.doesNotMatch(summary,/照片不外傳/);
+ctx.fsQuery_=(_,w)=>w[0].field==='status'?Array.from({length:100},(_,i)=>({action:'copy',status:'pending',student:'合成'.repeat(15)+i})):[];
+const bounded=ctx.homeworkFollowupSummary_(at);
+assert.match(bounded,/待補交 100 筆/);
+assert.match(bounded,/另有 [1-9][0-9]* 筆，請至主管頁查看完整名單/);
+assert.ok(bounded.length<900);
 ctx.fsQuery_=()=>[];
 assert.match(ctx.homeworkFollowupSummary_(at),/待補交 0 筆/);
 ctx.fsQuery_=()=>Array(2000).fill({});
