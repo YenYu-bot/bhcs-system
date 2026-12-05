@@ -44,6 +44,11 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(getDoc(record(guest)));
     await assertSucceeds(getDocs(query(collection(owner,'homeworkFollowups'),where('classId','==','c1'))));
     await assertSucceeds(getDocs(query(collection(co,'homeworkFollowups'),where('classId','==','c1'))));
+    // Dashboard uses the class equality plus pending filter; it must not widen teacher access.
+    const pending=(db,classId)=>query(collection(db,'homeworkFollowups'),where('classId','==',classId),where('status','==','pending'));
+    await assertSucceeds(getDocs(pending(owner,'c1')));
+    await assertSucceeds(getDocs(pending(co,'c1')));
+    await assertFails(getDocs(pending(other,'c1')));
     await assertFails(getDocs(collection(owner,'homeworkFollowups')));
     await assertFails(getDocs(query(collection(owner,'homeworkFollowups'),where('status','==','pending'))));
     await assertSucceeds(getDocs(query(collection(admin,'homeworkFollowups'),where('status','==','pending'))));

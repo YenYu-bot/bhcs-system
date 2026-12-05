@@ -1,6 +1,6 @@
 const fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,where}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
   const env=await initializeTestEnvironment({projectId:'demo-bhcs-cleaning',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -30,6 +30,11 @@ const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch}=require(
     await assertSucceeds(write(lead,'lead'));
     await assertSucceeds(getDoc(header(admin)));
     await assertSucceeds(getDocs(collection(header(co),'results')));
+    const followups=db=>query(collection(header(db),'results'),where('action','in',['worksheet','tutoring']));
+    await assertSucceeds(getDocs(collection(lead,'classes','normal','weeklyQuizzes')));
+    await assertSucceeds(getDocs(followups(co)));
+    await assertFails(getDocs(followups(other)));
+    await assertFails(getDocs(collection(expired,'classes','normal','weeklyQuizzes')));
     await assertFails(getDocs(collection(header(other),'results')));
     await assertFails(getDoc(row(header(guest))));
     await assertFails(getDoc(header(expired)));

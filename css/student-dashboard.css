@@ -1,0 +1,18 @@
+.sd-head,.sd-info{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.sd-head .card-title{margin:0}
+.sd-note{color:var(--muted);font-size:13px;margin:6px 0;overflow-wrap:anywhere}
+.sd-warning,.sd-attention{color:var(--yellow)}
+.sd-warning{border:1px solid currentColor;border-radius:10px;padding:8px;font-size:13px}
+.sd-due{font-size:13px;font-weight:700;margin:6px 0}
+.sd-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:10px}
+.sd-group{border:1px solid var(--border);border-radius:12px;padding:10px;min-width:0}
+.sd-group h3{font-size:14px;margin:0 0 8px}
+.sd-list{list-style:none;padding:0;margin:0}
+.sd-task{overflow-wrap:anywhere;padding:10px 0;border-bottom:1px solid var(--border)}
+.sd-task:last-child{border-bottom:0}
+.sd-class{color:var(--teal);font-size:12px}
+.sd-homework summary{cursor:pointer;color:var(--teal);font-size:13px}
+.sd-file label,.sd-file input{display:block;max-width:100%;font-size:13px}
+.sd-file input{margin:5px 0 8px}
+.sd-panel button{white-space:normal}
+@media(max-width:690px){.sd-groups{grid-template-columns:minmax(0,1fr)}}
