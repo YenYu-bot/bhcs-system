@@ -62,6 +62,40 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(setDoc(proof(owner),photo));
     await assertSucceeds(setDoc(record(owner,'two'),row({student:'另一位',action:'test',date:prev})));
     await assertSucceeds(finish(admin,'two',close('admin'),{image:'data:image/jpeg;base64,/9j/'+'A'.repeat(200000)}));
+    const voidPatch=(actor='owner',from='pending',fields={})=>({status:'voided',voidedFrom:from,voidReason:'wrongAction',
+      voidedDate:today,voidedAt:serverTimestamp(),voidedBy:actor,...fields});
+    const correct=(db,actor,source,replacement,from='pending')=>{
+      const batch=writeBatch(db);
+      batch.update(record(db,source),voidPatch(actor,from,{replacementId:key(replacement)}));
+      batch.set(record(db,replacement),row({date:prev,student:'另一位',action:'copy',createdBy:actor,replaces:key(source)}));
+      return batch.commit();
+    };
+    await assertSucceeds(setDoc(record(owner,'three'),row({date:prev,student:'另一位',action:'test'})));
+    await assertFails(updateDoc(record(other,'three'),voidPatch('other')));
+    await assertFails(updateDoc(record(expired,'three'),voidPatch('expired')));
+    await assertFails(updateDoc(record(co,'three'),voidPatch('owner')));
+    await assertFails(updateDoc(record(owner,'three'),voidPatch('owner','pending',{voidReason:'missing'})));
+    await assertFails(updateDoc(record(owner,'three'),voidPatch('owner','pending',{student:'學生選錯'})));
+    await assertFails(updateDoc(record(owner,'three'),voidPatch('owner','pending',{replacementId:key('missing')})));
+    await assertFails(setDoc(record(admin,'adminUnlinked'),row({createdBy:'admin'})));
+    await assertFails(correct(other,'other','three','four'));
+    await assertSucceeds(correct(co,'co','three','four'));
+    await assertFails(correct(co,'co','three','five'));
+    let old=(await assertSucceeds(getDoc(record(admin,'three')))).data();
+    let replacement=(await assertSucceeds(getDoc(record(admin,'four')))).data();
+    assert.equal(old.status,'voided');
+    assert.equal(old.voidedBy,'co');
+    assert.equal(old.action,'test');
+    assert.equal(replacement.status,'pending');
+    assert.equal(replacement.replaces,key('three'));
+    assert.equal(replacement.action,'copy');
+    await assertFails(updateDoc(record(owner,'three'),close()));
+    await assertSucceeds(correct(admin,'admin','two','six','closed'));
+    old=(await assertSucceeds(getDoc(record(admin,'two')))).data();
+    assert.equal(old.voidedFrom,'closed');
+    assert.equal((await assertSucceeds(getDoc(proof(admin,'two')))).exists(),true);
+    await assertFails(updateDoc(record(owner,'four'),close()));
+    await assertSucceeds(updateDoc(record(owner,'four'),voidPatch()));
     console.log('Homework rules: scoped roster, private photos, atomic closure and historical retention PASS.');
   } finally { await env.cleanup(); }
 })().catch(e=>{console.error(e);process.exit(1)});

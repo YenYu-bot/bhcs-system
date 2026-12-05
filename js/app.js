@@ -6,7 +6,7 @@ import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFrom
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-daily-duty';
-import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework';
+import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-correction';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-cleaning-all';
 
 // ── Firebase（bhcs-system）──
