@@ -27,7 +27,7 @@ const {launch}=require('./helpers');
   }
   const t=await launch({viewport:{width:390,height:850}}),{page}=t;
   try {
-    await t.setupAdmin();await t.addTeacher('合成老師','quiz_teacher');
+    await t.setupAdmin();await t.addTeacher('合成老師','quiz_teacher');await t.addTeacher('僅免排班老師','quiz_exempt_teacher');
     await t.seed(()=>{
       const teacherId='quiz_teacher';
       window.__store.classes={
@@ -35,6 +35,9 @@ const {launch}=require('./helpers');
         other:{teacherId,name:'應安排班',students:['合成生甲']},
         closed:{teacherId,name:'停課班',students:['合成生甲']},
         wu:{teacherId,name:'巫老師',students:['合成生甲']},
+        liu:{teacherId,name:'劉老師',students:['合成生甲']},
+        hs:{teacherId:'quiz_exempt_teacher',name:'薛老師',students:['合成生甲']},
+        named:{teacherId,name:'巫老師英文',students:['合成生甲']},
         cn:{teacherId,name:'合成國文班',students:['合成生甲']},
         ss:{teacherId,name:'合成社會班',students:['合成生甲']}
       };
@@ -92,17 +95,24 @@ const {launch}=require('./helpers');
     assert.equal(await score('乙').inputValue(),'');
     await save.click();
     await teacher.getByText('已排日期，尚未登記成績',{exact:true}).waitFor();
-    await teacher.getByLabel('班級',{exact:true}).selectOption('wu');
-    await teacher.getByText(/本班免排每週小考/).waitFor();
-    assert.equal(await save.count(),0);
+    const listed=await teacher.getByLabel('班級',{exact:true}).locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));
+    assert.deepEqual([...listed].sort(),['','closed','math','named','other']);
+    assert.equal(await teacher.getByText(/免排/).count(),0);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=390));
+    await t.logout();await t.login('quiz_exempt_teacher','teach123');
+    await page.locator('#teacherQuizTab').click();
+    await teacher.getByText('目前沒有需要安排每週小考的班級。').waitFor();
+    assert.equal(await teacher.locator('select').count(),0);
     await t.logout();await t.login('admin','admin123');
     await page.locator('#adminPage .tab').getByText('每週小考').click();
     const admin=page.locator('#adminWeeklyQuiz');
     await admin.getByLabel('選擇週內任一天').fill('2026-12-04');
     await admin.getByText('應安排班｜尚未安排',{exact:true}).waitFor();
     await admin.getByText('停課班｜課表無上課（含停課）',{exact:true}).waitFor();
-    await admin.getByText('合成國文班｜免排｜國文／社會科免排',{exact:true}).waitFor();
+    await admin.getByText(/^巫老師英文｜/).waitFor();
+    for(const name of ['巫老師','劉老師','薛老師','合成國文班','合成社會班'])
+      assert.equal(await admin.getByText(new RegExp('^'+name+'｜')).count(),0);
+    assert.equal(await admin.getByText(/免排/).count(),0);
     await admin.getByText(/合成數學班｜已完成小考登記.*待跟進 2 人/).click();
     await admin.getByText(/合成生甲.*加發試卷練習（已完成）/).waitFor();
     await admin.getByText(/合成生乙.*安排輔導 2026-12-04 18:30/).waitFor();
@@ -110,6 +120,6 @@ const {launch}=require('./helpers');
     await page.setViewportSize({width:1280,height:800});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=1280));
     assert.equal(t.errors.length,0);
-    t.log('test OK: 390/1280, weekly planning/results, thresholds, follow-up, dated class schedule and planned exemptions');
+    t.log('test OK: 390/1280, weekly planning/results, thresholds, follow-up, dated class schedule and hidden exemptions');
   }finally{await t.finish();}
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -16,16 +16,23 @@ const states={missing:'尚未安排',planned:'已排日期，尚未登記成績'
 const actionLabels={worksheet:'加發試卷練習',tutoring:'安排輔導'};
 const numberOrNull=(node)=>node.value===''?null:node.valueAsNumber;
 const versions=new WeakMap();
+const quizClasses=classes=>classes.filter(cls=>!cls.archived&&!quizExemption(cls));
 
 export function renderTeacherQuiz(root, options) {
-  const {classes, today, active, read, previous, write, initial, pullExam}=options;
+  const {today, active, read, previous, write, initial, pullExam}=options;
+  const classes=quizClasses(options.classes);
   const mount={}; versions.set(root,mount);
   const mounted=()=>versions.get(root)===mount && active();
   const body=el('div');
   const base=card('每週小考');
+  if(!classes.length){
+    base.append(msg('目前沒有需要安排每週小考的班級。'));
+    root.replaceChildren(base);
+    return;
+  }
   base.append(msg('每個有課的適用班級，每週至少一次。先安排日期，考後登記分數；未達標要選後續處理。週一至週日算同一週。'));
   const clsSel=select(), day=input('date');
-  clsSel.replaceChildren(new Option('選擇班級',''),...classes.map(c=>new Option(c.name+(quizExemption(c)?'（免排）':''),c._id)));
+  clsSel.replaceChildren(new Option('選擇班級',''),...classes.map(c=>new Option(c.name,c._id)));
   if (initial && classes.some(c=>c._id===initial.classId)) clsSel.value=initial.classId;
   else if(classes.length===1) clsSel.value=classes[0]._id;
   day.value=validQuizDate(initial?.day)?initial.day:today;
@@ -40,8 +47,6 @@ export function renderTeacherQuiz(root, options) {
     const seq=++request, isCurrent=()=>mounted()&&seq===request;
     const cls=classes.find(c=>c._id===clsSel.value), week=quizWeek(day.value), days=quizWeekDays(day.value);
     if(!cls||!week){body.replaceChildren(msg('請先選班級和日期。'));return;}
-    const exempt=quizExemption(cls);
-    if(exempt){body.replaceChildren(msg('本班免排每週小考：'+exempt));return;}
     body.replaceChildren(msg('正在讀取這一週…'));
     try {
       const record=await read(cls._id,week);
@@ -179,22 +184,20 @@ export function renderAdminQuiz(root,{today,classes,active,read,schedule}) {
     if(!week){out.replaceChildren(msg('請選擇日期。'));return;}
     root.dataset.weekDay=day.value;
     out.replaceChildren(msg('正在查詢各班…'));
-    const results=await Promise.all(classes.filter(c=>!c.archived).map(async cls=>{
-      const exempt=quizExemption(cls);
-      if(exempt)return {cls,exempt};
+    const results=await Promise.all(quizClasses(classes).map(async cls=>{
       try{return {cls,plan:schedule(cls,days),record:await read(cls._id,week)};}
       catch{return {cls,error:true};}
     }));
     if(!alive())return;
     out.replaceChildren(el('h3',`${week} ～ ${days[6]}`));
-    if(!results.length){out.append(msg('沒有可列出的班級；請確認班級資料已載入。'));return;}
+    if(!results.length){out.append(msg(classes.length?'目前沒有需要安排每週小考的班級。':'沒有可列出的班級；請確認班級資料已載入。'));return;}
     results.sort((a,b)=>{
-      const weight=r=>r.exempt?4:r.error?0:r.record?(quizProgress(r.record).scores?3:1):r.plan===true?1:2;
+      const weight=r=>r.error?0:r.record?(quizProgress(r.record).scores?3:1):r.plan===true?1:2;
       return weight(a)-weight(b);
     });
     for(const item of results) {
-      const {cls,exempt,record,plan,error}=item, p=quizProgress(record);
-      const status=exempt?'免排｜'+exempt:error?'無法查詢':
+      const {cls,record,plan,error}=item, p=quizProgress(record);
+      const status=error?'無法查詢':
         !record?(plan===false?'課表無上課（含停課）':plan==null?'尚未安排｜本週課表未完整':'尚未安排'):states[p.state];
       const heading=`${cls.name}｜${status}`;
       if(!record){out.append(el('div',heading,{class:'wq-summary'}));continue;}

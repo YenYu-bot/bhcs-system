@@ -7,7 +7,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-duty-overview';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
-import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-tutoring';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
 import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-overview';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
@@ -263,9 +263,15 @@ window.logout = async function() {
   resetHomeworkFollowup();
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
+  quizFromJournal=null;
+  if (document.getElementById('tab-quiz').style.display==='block') {
+    document.getElementById('journalForm').style.display='none';
+    document.getElementById('journalClassSelect').value='';
+    window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
+  }
   const environmentPanel = document.getElementById('adminEnvironmentPanel');
   if (environmentPanel) environmentPanel.open = false;
-  if (['duty','homework'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
+  if (['duty','homework','quiz'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
     const firstTab = document.getElementById('adminTab0');
     if (firstTab) adminSwitchTab('overview', firstTab);
   }
