@@ -120,7 +120,20 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
       const priorStudents=cleanList(old?.students), priorTeachers=cleanList(old?.teachers);
       const allowedTeachers=[...teacherNames.keys()].filter(id=>positions.has(id));
       const hasRemoved=priorStudents.some(id=>!studentIds.includes(id))||priorTeachers.some(id=>!positions.has(id));
-      if(hasRemoved)card.insertBefore(el('p','原值日生名單含不在本班的人員，已從選項移除。儲存前請確認本班名單。','duty-note'),options);
+      let forceReplace=false;
+      if(hasRemoved){
+        const preserve=status('舊名單含目前不可選的人員。只修改日誌內容時，原值日生不會變動。');
+        const change=button('改用目前勾選的名單');
+        change.setAttribute('aria-pressed','false');
+        change.onclick=()=>{
+          forceReplace=!forceReplace;
+          change.setAttribute('aria-pressed',String(forceReplace));
+          change.textContent=forceReplace?'取消指定更新名單':'改用目前勾選的名單';
+          preserve.textContent=forceReplace?'儲存時會以目前勾選的名單更新。請至少選一位。':'舊名單含目前不可選的人員。只修改日誌內容時，原值日生不會變動。';
+        };
+        card.insertBefore(preserve,options);
+        card.insertBefore(change,options);
+      }
       addGroup('班級學生',studentIds,priorStudents,'students',id=>id);
       addGroup('本班老師',allowedTeachers,priorTeachers,'teachers',id=>rosterLabel(teacherNames,id));
       const pick=()=>{
@@ -128,6 +141,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
         const teachers=checks.filter(x=>x.type==='teachers'&&x.check.checked).map(x=>x.id);
         return {students,teachers,...(teachers.length?{teacherPositions:teachers.map(id=>positions.get(id))}:{})};
       };
+      const initial=JSON.stringify(pick());
       const update=()=>{
         const picked=pick(), total=picked.students.length+picked.teachers.length;
         for(const x of checks) x.check.disabled=!x.check.checked&&(!x.active||total>=MAX_TOTAL||(x.type==='students'?picked.students.length>=MAX_STUDENTS:picked.teachers.length>=MAX_TEACHERS));
@@ -137,6 +151,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
       update();
       m.current=()=>{
         const value=pick();
+        if(old&&!forceReplace&&JSON.stringify(value)===initial)return {existing};
         const n=value.students.length+value.teachers.length;
         if (!n) { options.querySelector('input:not(:disabled)')?.focus(); return {error:'請至少選一位本班學生或老師當值日生。'}; }
         return {value,existing};
