@@ -45,6 +45,8 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertSucceeds(getDocs(query(collection(owner,'homeworkFollowups'),where('classId','==','c1'))));
     await assertSucceeds(getDocs(query(collection(co,'homeworkFollowups'),where('classId','==','c1'))));
     await assertFails(getDocs(collection(owner,'homeworkFollowups')));
+    await assertFails(getDocs(query(collection(owner,'homeworkFollowups'),where('status','==','pending'))));
+    await assertSucceeds(getDocs(query(collection(admin,'homeworkFollowups'),where('status','==','pending'))));
     await assertFails(updateDoc(record(owner),close()));
     await assertFails(setDoc(proof(owner),photo));
     await assertFails(finish(owner,'one',close(),{image:'data:image/png;base64,abcd'}));

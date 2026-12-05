@@ -12,10 +12,12 @@ const {launch}=require('./helpers');
     await t.seed(()=>{
       window.__store.classes={
         class_hw_1:{name:'合成英文班',teacherId:'homework_a',students:['合成生甲','合成生乙']},
-        class_hw_2:{name:'合成數學班',teacherId:'homework_b',students:['不相干學生']}
+        class_hw_2:{name:'合成數學班',teacherId:'homework_b',students:['不相干學生']},
+        class_hw_archived:{name:'合成封存班',teacherId:'homework_b',students:['封存學生'],archived:true}
       };
       window.__store.homeworkFollowups={
-        unrelated:{classId:'class_hw_2',student:'不相干學生',date:'2026-12-31',action:'test',status:'pending'}
+        unrelated:{classId:'class_hw_2',student:'不相干學生',date:'2026-12-31',action:'test',status:'pending'},
+        archived:{classId:'class_hw_archived',student:'封存學生',date:'2026-12-15',action:'test',status:'pending'}
       };
     });
     await t.logout();await t.login('homework_a','teach123');
@@ -33,7 +35,7 @@ const {launch}=require('./helpers');
     await enroll('合成生甲','copy');
     await ui.getByText('已登記欠交作業。',{exact:true}).waitFor();
     let store=await t.store();
-    const id=Object.keys(store.homeworkFollowups).find(id=>id!=='unrelated');
+    const id=Object.keys(store.homeworkFollowups).find(id=>!['unrelated','archived'].includes(id));
     assert.match(id,/^[a-f0-9]{64}$/);
     assert.equal(store.homeworkFollowups[id].date,'2026-12-31');
     assert.equal(store.homeworkFollowups[id].createdBy,'homework_a');
@@ -41,7 +43,7 @@ const {launch}=require('./helpers');
     assert.equal(store.homeworkFollowups[id].action,'copy');
     await enroll('合成生甲','test');
     await ui.getByText('這名學生在這天已有欠交紀錄，不會重複登記。',{exact:true}).waitFor();
-    assert.equal(Object.keys((await t.store()).homeworkFollowups).length,2);
+    assert.equal(Object.keys((await t.store()).homeworkFollowups).length,3);
     assert.equal((await t.store()).homeworkFollowups[id].action,'copy');
     await date.fill('2027-01-01');
     await ui.getByText('2026-12-31 · 留班罰寫').waitFor();
@@ -105,8 +107,23 @@ const {launch}=require('./helpers');
     assert.equal(await ui.getByRole('heading',{name:/合成生/}).count(),0);
     await t.logout();await t.login('admin','admin123');
     await page.getByRole('button',{name:/未繳交作業/}).click();
-    await page.locator('#adminHomeworkClass').selectOption('class_hw_1');
     const manager=page.locator('#adminHomeworkFollowup');
+    await manager.getByRole('heading',{name:'尚未補交（3 筆）'}).waitFor();
+    assert.equal(await page.locator('#adminHomeworkClass').inputValue(),'');
+    assert.equal(await page.locator('#adminHomeworkDate').isVisible(),false);
+    assert.equal(await manager.getByRole('heading',{name:'合成生甲',exact:true}).count(),0);
+    await manager.getByRole('heading',{name:'合成英文班｜1 筆',exact:true}).waitFor();
+    await manager.getByRole('heading',{name:'合成數學班｜1 筆',exact:true}).waitFor();
+    await manager.getByRole('heading',{name:'合成封存班（已封存）｜1 筆',exact:true}).waitFor();
+    const allArchived=manager.locator('article').filter({has:page.getByRole('heading',{name:'封存學生',exact:true})});
+    assert.equal(await allArchived.getByText('已補交？上傳照片結案').count(),0);
+    const allFix=await openFix(manager,'不相干學生');
+    await allFix.getByLabel('更正原因').selectOption('duplicate');
+    await allFix.getByRole('button',{name:'確認更正／作廢'}).click();
+    await manager.getByRole('heading',{name:'尚未補交（2 筆）'}).waitFor();
+    await page.locator('#adminHomeworkClass').selectOption('class_hw_1');
+    assert.equal(await page.locator('#adminHomeworkDate').isVisible(),true);
+    assert.equal(await manager.getByRole('heading',{name:'封存學生',exact:true}).count(),0);
     await manager.getByRole('heading',{name:'合成生乙'}).waitFor();
     assert.equal(await manager.getByRole('button',{name:'登記未繳交'}).count(),0);
     await manager.getByText('所選日期的已補交紀錄（1 筆）').click();
@@ -117,7 +134,10 @@ const {launch}=require('./helpers');
     await managerFix.getByRole('button',{name:'確認更正／作廢'}).click();
     await manager.getByText('已作廢，不會再通報。',{exact:true}).waitFor();
     await manager.getByRole('heading',{name:'尚未補交（0 筆）'}).waitFor();
-    assert.equal(Object.values((await t.store()).homeworkFollowups).find(x=>x.voidedBy==='admin').status,'voided');
+    assert.equal(Object.values((await t.store()).homeworkFollowups).find(x=>x.voidedBy==='admin'&&x.student==='合成生乙').status,'voided');
+    await page.locator('#adminHomeworkClass').selectOption('');
+    await manager.getByRole('heading',{name:'尚未補交（1 筆）'}).waitFor();
+    await manager.getByRole('heading',{name:'封存學生',exact:true}).waitFor();
     await t.logout();await t.login('homework_a','teach123');
     await page.locator('#journalClassSelect').selectOption('class_hw_1');
     await enroll('合成生乙','test');

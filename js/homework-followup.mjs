@@ -87,7 +87,7 @@ export function resetHomeworkFollowup() {
   mounts.clear();
 }
 
-export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) {
+export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUser}={}) {
   if (!root) return;
   const ticket={}; mounts.set(root,ticket); root.replaceChildren();
   if (!user) return;
@@ -96,15 +96,19 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
   card.append(el('h3','未繳交作業','card-title'));
   root.append(card);
   const classId=classData?._id;
-  if (!classId || !validDay(day)) {
+  const manager=Boolean(user.isAdmin);
+  const allPending=manager&&!classId&&Array.isArray(classes);
+  const classesById=new Map((classes??[]).map(cls=>[cls._id,cls]));
+  const contextClass=id=>classId===id?classData:classesById.get(id);
+  const classWritable=cls=>Boolean(cls&&!cls.archived&&user.id);
+  const studentsOf=cls=>[...new Set((Array.isArray(cls?.students)?cls.students:[]).filter(s=>typeof s==='string'&&s.trim()))];
+  if (!allPending&&(!classId || !validDay(day))) {
     card.append(el('p','請先選擇班級與完整日期。','hw-help')); return;
   }
-  card.append(el('p','先登記欠交學生和留班方式。補交後，上傳作業照片才能結案。','hw-help'));
-  if (classData.archived) card.append(el('p','班級已封存，仍可作廢誤登；若要補交或改登，請先解封班級。','hw-help'));
-  const roster=[...new Set((Array.isArray(classData.students)?classData.students:[]).filter(s=>typeof s==='string'&&s.trim()))];
-  const manager=Boolean(user.isAdmin);
-  const writable=!classData.archived && Boolean(user.id);
-  const canRegister=writable && !manager && day<=taipeiDay();
+  card.append(el('p',allPending?'一次列出所有班級的待補交紀錄，不限日期。':'補交後，上傳作業照片才能結案。','hw-help'));
+  if (classData?.archived) card.append(el('p','班級已封存，仍可作廢誤登；若要補交或改登，請先解封班級。','hw-help'));
+  const roster=studentsOf(classData);
+  const canRegister=classWritable(classData) && !manager && day<=taipeiDay();
   const form=el('div',null,'hw-actions');
   const student=el('select',null,'select-input');
   student.append(option(roster.length?'請選擇學生':'班級沒有學生名單',''));
@@ -117,11 +121,13 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
   let reading=false, writing=false, listReady=false, revision=0;
   let classRecords=[];
   let classRecordIds=new Set();
-  const activeMatch=(date,name,except='')=>classRecords.some(x=>x.id!==except&&x.date===date&&x.student===name&&['pending','closed'].includes(x.status));
-  async function vacantId(date,name){
+  const activeMatch=(date,name,except='',records=classRecords)=>records.some(x=>x.id!==except&&x.date===date&&x.student===name&&['pending','closed'].includes(x.status));
+  const scopedQuery=id=>query(collection(db,C),where('classId','==',id));
+  const decode=snapshot=>snapshot.docs.map(d=>({...d.data(),id:d.id}));
+  async function vacantId(scopeId,date,name,ids=classRecordIds){
     for(let n=0;n<100;n++){
-      const id=await rowId(classId,date,name,n);
-      if(!classRecordIds.has(id))return id;
+      const id=await rowId(scopeId,date,name,n);
+      if(!ids.has(id))return id;
     }
     throw Error('CASE_LIMIT');
   }
@@ -138,6 +144,10 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
   refresh.onclick=()=>void load();
 
   function correctionFor(row,id){
+    const classId=row.classId;
+    const recordClass=contextClass(classId);
+    const roster=studentsOf(recordClass);
+    const writable=classWritable(recordClass);
     const box=el('details',null,'hw-completion hw-correction');
     box.append(el('summary','更正／作廢誤登'));
     const mode=el('select',null,'select-input');
@@ -172,14 +182,20 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
       if(!alive()||writing||reading||apply.disabled)return;
       const replace=mode.value==='replace', name=studentPick.value, choice=actionPick.value, why=reason.value;
       if(!Object.hasOwn(FIX_REASONS,why))return;
-      if(replace&&activeMatch(row.date,name,id)){
-        message(help,'正確學生這天已有紀錄，不會重複新增。可以改選「只作廢誤登」。',true);
-        return;
-      }
       writing=true;apply.disabled=mode.disabled=studentPick.disabled=actionPick.disabled=reason.disabled=true;
       formButtons();message(help,'正在儲存…');
       try{
-        const replacementId=replace?await vacantId(row.date,name):'';
+        let replacementId='';
+        if(replace){
+          // The overview only queried pending rows. Recheck this class alone for duplicate or completed cases.
+          const records=allPending?decode(await getDocsFromServer(scopedQuery(classId))):classRecords;
+          if(!alive())return;
+          if(activeMatch(row.date,name,id,records)){
+            message(help,'正確學生這天已有紀錄，不會重複新增。可以改選「只作廢誤登」。',true);
+            return;
+          }
+          replacementId=await vacantId(classId,row.date,name,allPending?new Set(records.map(x=>x.id)):classRecordIds);
+        }
         if(!alive())return;
         const voidedDate=taipeiDay();
         await runTransaction(db,async tx=>{
@@ -206,6 +222,8 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
   }
 
   function cardFor(row,id,isClosed) {
+    const classId=row.classId;
+    const writable=classWritable(contextClass(classId));
     const item=el('article',null,'hw-item');
     item.append(el('h4',row.student),el('p',row.date+' · '+ACTIONS[row.action],'hw-help'));
     if (isClosed) {
@@ -281,17 +299,34 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
     const nonce=++revision;
     reading=true; listReady=false; formButtons(); rows.replaceChildren(); message(note,'讀取欠交作業…');
     try {
-      const response=await getDocsFromServer(query(collection(db,C),where('classId','==',classId)));
+      const response=await getDocsFromServer(allPending?query(collection(db,C),where('status','==','pending')):scopedQuery(classId));
       if (!alive()||nonce!==revision) return;
       classRecordIds=new Set(response.docs.map(d=>d.id));
-      const records=response.docs.map(d=>({...d.data(),id:d.id})).filter(x=>x.classId===classId&&validDay(x.date)&&Object.hasOwn(ACTIONS,x.action)&&typeof x.student==='string');
+      const records=decode(response).filter(x=>(allPending?(x.status==='pending'&&typeof x.classId==='string'&&x.classId):x.classId===classId)&&validDay(x.date)&&Object.hasOwn(ACTIONS,x.action)&&typeof x.student==='string');
       classRecords=records;
       records.sort((a,b)=>b.date.localeCompare(a.date)||a.student.localeCompare(b.student,'zh-Hant'));
       const pending=records.filter(x=>x.status==='pending');
       const closed=records.filter(x=>x.status==='closed'&&(x.date===day||x.closedDate===day));
       rows.append(el('h4','尚未補交（'+pending.length+' 筆）'));
       if (!pending.length) rows.append(el('p','目前沒有待補交作業。','hw-help'));
-      for(const row of pending) rows.append(cardFor(row,row.id,false));
+      if(allPending){
+        const sections=new Map();
+        for(const row of pending){
+          if(!sections.has(row.classId))sections.set(row.classId,[]);
+          sections.get(row.classId).push(row);
+        }
+        const label=id=>{
+          const cls=classesById.get(id);
+          return cls?(cls.name||id)+(cls.archived?'（已封存）':''):'未能辨識的班級（'+id+'）';
+        };
+        for(const [id,items] of [...sections].sort(([a],[b])=>label(a).localeCompare(label(b),'zh-TW'))){
+          const group=el('section',null,'hw-class-group');
+          group.append(el('h4',label(id)+'｜'+items.length+' 筆','hw-class-title'));
+          if(classesById.get(id)?.archived)group.append(el('p','班級已封存。可作廢誤登；補交或改登前需先解封。','hw-help'));
+          for(const item of items.sort((a,b)=>a.date.localeCompare(b.date)||a.student.localeCompare(b.student,'zh-TW')))group.append(cardFor(item,item.id,false));
+          rows.append(group);
+        }
+      }else for(const row of pending)rows.append(cardFor(row,row.id,false));
       if (closed.length) {
         const archive=el('details',null,'hw-history');
         archive.append(el('summary','所選日期的已補交紀錄（'+closed.length+' 筆）'));
@@ -326,7 +361,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
         await load('這名學生在這天已有欠交紀錄，不會重複登記。');
         return;
       }
-      id=await vacantId(day,name);
+      id=await vacantId(classId,day,name);
       if(!alive())return;
       await setDoc(rowRef(db,id),{classId,student:name,date:day,action:choice,status:'pending',createdBy:user.id,createdAt:serverTimestamp()});
       if(alive()){
