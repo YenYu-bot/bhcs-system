@@ -11,9 +11,10 @@ const {launch}=require('./helpers');
  await t.addTeacher('合成老師甲','teacher_a');
  await t.addTeacher('合成協作老師','teacher_b');
  await t.addTeacher('合成其他老師','teacher_c');
+ await t.addTeacher('合成代理老師','teacher_sub');
  await t.seed(()=>{
    window.__store.classes={
-     duty_class:{teacherId:'teacher_a',name:'合成英文班',students:['合成生甲','合成生乙'],memberIds:['teacher_b'],members:[{teacherId:'teacher_b',type:'co'}]},
+     duty_class:{teacherId:'teacher_a',name:'合成英文班',students:['合成生甲','合成生乙'],memberIds:['teacher_b','teacher_sub'],members:[{teacherId:'teacher_b',type:'co'},{teacherId:'teacher_sub',type:'sub',from:'2026-12-04',to:'2026-12-04'}]},
      other_class:{teacherId:'teacher_a',name:'合成數學班',students:['合成生丙']},
      unrelated:{teacherId:'teacher_c',name:'合成別班',students:['合成生丁']}
    };
@@ -28,12 +29,12 @@ const {launch}=require('./helpers');
  const view=page.locator('#teacherClassroomDuty'), cls=page.locator('#journalClassSelect'), day=page.locator('#fDate');
  const save=page.getByRole('button',{name:'儲存日誌至雲端'});
  const student=name=>view.getByRole('group',{name:'班級學生'}).getByRole('checkbox',{name});
- const teacher=name=>view.getByRole('group',{name:'教師名冊'}).getByRole('checkbox',{name});
+ const teacher=name=>view.getByRole('group',{name:'本班老師'}).getByRole('checkbox',{name});
  async function open(classId,date,existing=false){
    await cls.selectOption(classId);await day.fill(date);
    await view.getByText(new RegExp('｜'+date+'$')).waitFor();
    if(existing) await view.getByRole('button',{name:'編輯當日日誌'}).click();
-   await view.getByRole('group',{name:'教師名冊'}).waitFor();
+   await view.getByRole('group',{name:'本班老師'}).waitFor();
  }
  async function submit(){
    await save.click();
@@ -44,28 +45,31 @@ const {launch}=require('./helpers');
  assert.equal(await page.locator('#appPage .tab').getByText('教室值日生').count(),0);
  assert.equal(await view.getByRole('button',{name:/儲存/}).count(),0);
  assert.equal(await student('合成生丙').count(),0);
- await save.click();await page.getByText('請至少選一位值日生：班級學生或教師都可以。').waitFor();
+ await save.click();await page.getByText('請至少選一位本班學生或老師當值日生。').waitFor();
  assert.equal(await daily(a1),undefined);
- await student('合成生甲').check();await teacher('合成其他老師').check();
+ assert.equal(await teacher('合成其他老師').count(),0);
+ await student('合成生甲').check();await teacher('合成代理老師').check();
  await page.locator('#fProgress').fill('同一筆日誌一併儲存');
  await submit();
- assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生甲'],teachers:['teacher_c']});
+ assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生甲'],teachers:['teacher_sub'],teacherPositions:[1]});
  assert.equal((await daily(a1)).todayProgress,'同一筆日誌一併儲存');
  await open('duty_class',day1,true);
  assert.equal(await page.locator('#fProgress').inputValue(),'同一筆日誌一併儲存');
  assert.equal(await student('合成生甲').isChecked(),true);
- assert.equal(await teacher('合成其他老師').isChecked(),true);
- await student('合成生甲').uncheck();await teacher('合成其他老師').uncheck();await student('合成生乙').check();
+ assert.equal(await teacher('合成代理老師').isChecked(),true);
+ await student('合成生甲').uncheck();await teacher('合成代理老師').uncheck();await student('合成生乙').check();
  await submit();
  assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生乙'],teachers:[]});
  await open('duty_class',day2);
  assert.equal(await student('合成生乙').isChecked(),false,'same month/day next year is not prior selection');
+ assert.equal(await teacher('合成代理老師').count(),0,'one-day substitute does not carry into another date');
  await teacher('合成協作老師').check();await submit();
- assert.deepEqual((await daily(a2)).classroomDuty,{students:[],teachers:['teacher_b']});
+ assert.deepEqual((await daily(a2)).classroomDuty,{students:[],teachers:['teacher_b'],teacherPositions:[0]});
  await open('duty_class',day1,true);
  await teacher('合成老師甲').check();
  await open('other_class',day1);
  assert.equal(await teacher('合成老師甲').isChecked(),false);
+ assert.equal(await teacher('合成協作老師').count(),0,'class switch does not retain the prior class co-teacher');
  await student('合成生丙').check();await submit();
  assert.deepEqual((await daily(b1)).classroomDuty,{students:['合成生丙'],teachers:[]});
  await open('duty_class',day1,true);

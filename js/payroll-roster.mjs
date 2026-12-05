@@ -1,6 +1,6 @@
 import { getAuth } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js';
 import { collection, getDocsFromServer } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { currentUser, db } from './app.js?v=20261205-homework-correction';
+import { currentUser, db } from './app.js?v=20261205-duty-class-roster';
 
 const nonce=new URLSearchParams(location.hash.slice(1)).get('payroll-roster');
 const pane=document.getElementById('payrollRosterTransfer');
