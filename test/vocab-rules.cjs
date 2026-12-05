@@ -57,6 +57,16 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(setDoc(doc(stuA,'vm_class_settings','國中-國一'),{newWordsPerDay:1}));
     await assertFails(getDoc(doc(stuA,'vm_settings','account_counter')));
 
+    // 打包後的教材：學生唯讀，老師可寫，未登入與失效登入讀不到
+    await assertSucceeds(setDoc(doc(teacher,'vm_bundles','w_c1'),{cid:'c1',ver:1,words:{w1:{en:'apple',zh:'蘋果',cid:'c1'}}}));
+    await assertSucceeds(setDoc(doc(teacher,'vm_bundles','_index'),{c:1,w:{c1:1}}));
+    await assertSucceeds(getDoc(doc(stuA,'vm_bundles','_index')));
+    await assertSucceeds(getDoc(doc(stuA,'vm_bundles','w_c1')));
+    await assertFails(setDoc(doc(stuA,'vm_bundles','w_c1'),{cid:'c1',ver:2,words:{}}));
+    await assertFails(setDoc(doc(stuA,'vm_bundles','_index'),{c:2,w:{}}));
+    await assertFails(getDoc(doc(guest,'vm_bundles','_index')));
+    await assertFails(getDoc(doc(orphan,'vm_bundles','w_c1')));
+
     // 學生：排名摘要只能寫自己的，姓名與班級要和帳號一致
     await assertSucceeds(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10)));
     await assertSucceeds(getDocs(collection(stuB,'vm_rank')));

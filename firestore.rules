@@ -593,6 +593,8 @@ service cloud.firestore {
     }
 
     // 教材與班級設定：登入的學生與職員可讀，職員可改
+    // vm_bundles：課程與單字打包後的文件（_index、courses、w_{課程id}），取代一個單字一份文件的 vm_words／vm_courses
+    match /vm_bundles/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_classes/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_courses/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_words/{id}             { allow read: if isVmUser(); allow write: if isStaff(); }
