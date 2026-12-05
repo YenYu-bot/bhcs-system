@@ -12,7 +12,8 @@ const {launch}=require('./helpers');
     await t.addTeacher('合成甲','synthec1');
     await t.addTeacher('合成乙','synthec2');
     await t.addTeacher('無指定分工','synthec3');
-    await t.addTeacher('免清掃','bhcst0001');
+    const exempt=['bhcst0001','bhcst0011','bhcst0012','bhcst0013'];
+    for(const id of exempt)await t.addTeacher('免清掃 '+id,id);
     const admin=page.locator('#adminEnvironmentPanel');
     const teacher=page.locator('#teacherEnvironment');
     const openAdmin=async()=>{await page.locator('#adminTab0').click();await admin.locator(':scope>summary').click();await admin.getByText('設定清潔分工',{exact:true}).click();};
@@ -57,9 +58,11 @@ const {launch}=require('./helpers');
     await teacher.getByText('一樓玄關',{exact:true}).waitFor();
     assert.equal(await teacher.getByText('二樓走廊',{exact:true}).count(),0);
     await t.logout();
-    await t.login('bhcst0001','teach123');
-    assert.equal(await teacher.innerText(),'');
-    await t.logout();
+    for(const id of exempt){
+      await t.login(id,'teach123');
+      assert.equal(await teacher.innerText(),'');
+      await t.logout();
+    }
     await t.login('synthec3','teach123');
     await teacher.getByRole('heading',{name:'請記得打掃負責的環境區域'}).waitFor();
     await teacher.getByRole('button',{name:'還沒完成'}).click();

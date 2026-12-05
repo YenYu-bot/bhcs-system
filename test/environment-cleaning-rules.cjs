@@ -7,7 +7,7 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
  if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
  const env=await initializeTestEnvironment({projectId:'demo-bhcs-cleaning',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
  try{
-  await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();await setDoc(doc(db,'teachers','uid1'),{userId:'alpha'});await setDoc(doc(db,'teachers','uid2'),{userId:'beta'});await setDoc(doc(db,'teachers','uid3'),{userId:'bhcst0001'});await setDoc(doc(db,'teachers','uid4'),{userId:'gamma'});});
+  await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();await setDoc(doc(db,'teachers','uid1'),{userId:'alpha'});await setDoc(doc(db,'teachers','uid2'),{userId:'beta'});for(const id of ['bhcst0001','bhcst0011','bhcst0012','bhcst0013'])await setDoc(doc(db,'teachers','exempt-'+id),{userId:id});await setDoc(doc(db,'teachers','uid4'),{userId:'gamma'});});
   const admin=env.authenticatedContext('manager',{email:'admin@bhcs.local'}).firestore();
   const alpha=env.authenticatedContext('uid1',{email:'alpha@bhcs.local'}).firestore();
   const beta=env.authenticatedContext('uid2',{email:'beta@bhcs.local'}).firestore();
@@ -40,10 +40,12 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   await assertFails(setDoc(t(alpha),data({completed:['洗手台']})));
   await assertFails(setDoc(t(alpha),data()));
   await assertFails(setDoc(t(alpha),data({areas:['新分工'],completed:['新分工']})));
-  const exempt=env.authenticatedContext('uid3',{email:'bhcst0001@bhcs.local'}).firestore();
   const gamma=env.authenticatedContext('uid4',{email:'gamma@bhcs.local'}).firestore();
   const generic=id=>data({teacherId:id,areas:[],completed:[]});
-  await assertFails(setDoc(t(exempt,'bhcst0001'),generic('bhcst0001')));
+  for(const id of ['bhcst0001','bhcst0011','bhcst0012','bhcst0013']){
+    const exempt=env.authenticatedContext('exempt-'+id,{email:id+'@bhcs.local'}).firestore();
+    await assertFails(setDoc(t(exempt,id),generic(id)));
+  }
   await assertFails(setDoc(t(admin,'admin'),generic('admin')));
   await assertFails(setDoc(t(guest,'beta'),generic('beta')));
   await assertFails(setDoc(t(beta,'beta',prev),{...generic('beta'),date:prev}));

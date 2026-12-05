@@ -341,9 +341,10 @@ function environmentSameAreas_(left, right) {
 
 function environmentSummary_(iso, teachers) {
   var names = Object.create(null);
+  var exempt = ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013'];
   teachers.forEach(function (t) {
     var id = t.userId;
-    if (typeof id === 'string' && /^[a-z0-9._-]{2,30}$/.test(id) && id !== 'admin' && id !== 'bhcst0001') {
+    if (typeof id === 'string' && /^[a-z0-9._-]{2,30}$/.test(id) && exempt.indexOf(id) === -1) {
       names[id] = t.name || id;
     }
   });

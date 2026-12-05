@@ -198,7 +198,7 @@ service cloud.firestore {
 
     // 教師環境整潔：分工選填；教師僅能讀自己的分工和紀錄，寫入限台灣當天。
     function cleanTeacher(id) {
-      return id.matches('^[a-z0-9._-]{2,30}$') && !(id in ['admin','bhcst0001']) && isTeacher() && me() == id;
+      return id.matches('^[a-z0-9._-]{2,30}$') && !(id in ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']) && isTeacher() && me() == id;
     }
     function cleanLabel(s) { return s is string && s.size() <= 60 && s.matches('.*[^[:space:]].*'); }
     function cleanAreas(a) {

@@ -2,7 +2,8 @@
 import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 
 const MAX_AREAS=6;
-const needsCleaning=id=>typeof id==='string'&&/^[a-z0-9._-]{2,30}$/.test(id)&&id!=='admin'&&id!=='bhcst0001';
+const CLEANING_EXEMPT=new Set(['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']);
+const needsCleaning=id=>typeof id==='string'&&/^[a-z0-9._-]{2,30}$/.test(id)&&!CLEANING_EXEMPT.has(id);
 const own=new Map();
 let teacherTimer;
 const unique=a=>[...new Set(a)];

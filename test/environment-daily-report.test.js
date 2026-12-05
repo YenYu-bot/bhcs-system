@@ -6,7 +6,7 @@ const ctx=vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../gas/Code.gs'),'utf8'),ctx);
 const at='2027-01-01', prev='2026-12-31';
 const names=['完成','未到期','待掃','待確認','未分配'];
-const roster=names.map((name,i)=>({userId:'id'+i,name})).concat([{userId:'id5',name:'未設定區域'},{userId:'bhcst0001',name:'免清掃甲'},{userId:'admin',name:'免清掃乙'}]);
+const roster=names.map((name,i)=>({userId:'id'+i,name})).concat([{userId:'id5',name:'未設定區域'},{userId:'bhcst0001',name:'免清掃甲'},{userId:'admin',name:'免清掃乙'},{userId:'bhcst0011',name:'免清掃丙'},{userId:'bhcst0012',name:'免清掃丁'},{userId:'bhcst0013',name:'免清掃戊'}]);
 const config=(i,areas=['走廊','玄關'])=>({_id:'id'+i,teacherId:'id'+i,areas});
 const record=(i,date,completed=['走廊','玄關'],areas=['走廊','玄關'])=>({...config(i,areas),date,completed});
 const records={
