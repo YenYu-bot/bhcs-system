@@ -24,17 +24,19 @@ const assert = require('node:assert/strict');
     await t.logout();
     await t.login('t1','teach123');
     await page.locator('#journalForm').waitFor({state:'visible'});
-    const save = async (date, message) => {
+    const save = async (date, message, editing=false) => {
       await page.selectOption('#journalClassSelect','synth');
       await page.fill('#fDate',date);
+      if(editing)await page.locator('#teacherClassroomDuty').getByRole('button',{name:'編輯當日日誌'}).click();
       assert.equal(await page.inputValue('#fWeekday'),'一');
       await page.fill('#fProgress',message);
+      await page.locator('#teacherClassroomDuty').getByRole('checkbox',{name:'合成學生',exact:true}).check();
       await page.click('#journalForm button:has-text("儲存至雲端")');
       await page.locator('#journalForm').waitFor({state:'hidden'});
     };
     const before = (await t.store()).entries.old;
     await save('2027-01-04','新年度');
-    await save('2027-01-04','同日更新');
+    await save('2027-01-04','同日更新',true);
     const records = (await t.store()).entries;
     assert.deepEqual(records.old,before);
     assert.equal(Object.values(records).filter(e=>e.date==='2027-01-04').length,1);

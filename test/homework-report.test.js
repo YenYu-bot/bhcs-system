@@ -1,0 +1,41 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const ctx=vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../gas/Code.gs'),'utf8'),ctx);
+const at='2026-12-05';
+let reads=[];
+ctx.fsQuery_=(collection,where,cap)=>{
+  assert.equal(collection,'homeworkFollowups');
+  assert.equal(cap,2000);
+  assert.equal(where.length,1);
+  reads.push([where[0].field,where[0].value]);
+  return where[0].field==='status'
+    ?[{action:'copy',status:'pending',student:'合成學生不外傳'},{action:'test',status:'pending',date:'2026-12-01'}]
+    :[{action:'test',status:'closed',closedDate:at,student:'另一位合成學生',image:'照片不外傳'}];
+};
+const summary=ctx.homeworkFollowupSummary_(at);
+assert.deepEqual(reads,[['status','pending'],['closedDate',at]]);
+assert.match(summary,/待補交 2 筆（留班罰寫 1、留班寫考卷 1）；今日拍照結案 1 筆（留班罰寫 0、留班寫考卷 1）/);
+assert.doesNotMatch(summary,/學生|照片不外傳/);
+ctx.fsQuery_=()=>[];
+assert.match(ctx.homeworkFollowupSummary_(at),/待補交 0 筆/);
+ctx.fsQuery_=()=>Array(2000).fill({});
+assert.match(ctx.homeworkFollowupSummary_(at),/超出通報上限/);
+ctx.Utilities={formatDate:(_,__,s)=>s==='u'?'6':at};
+ctx.fsList_=()=>[];
+ctx.fsQuery_=()=>{throw Error('合成讀取失敗')};
+ctx.resolveScheduleSet_=()=>({name:'合成課表',classDays:{}});
+ctx.environmentSummary_=()=> '清掃測試';
+ctx.contactSummary_=()=> '電訪測試';
+ctx.taskOverdueSummary_=()=> '';
+ctx.Logger={log(){}};
+ctx.prop_=()=> 'synthetic';
+let line='';
+ctx.UrlFetchApp={fetch(_, options){line=JSON.parse(options.payload).messages[0].text;return {getResponseCode:()=>200}}};
+ctx.dailyCheckCore_();
+assert.match(line,/未繳交作業：無法讀取/);
+assert.match(line,/清掃測試/);
+assert.match(line,/電訪測試/);
+console.log('homework-report.test OK');

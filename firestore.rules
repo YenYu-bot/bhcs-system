@@ -106,13 +106,43 @@ service cloud.firestore {
     function canTouchEntry(d) {
       return d.teacherId == me() || isClassOwner(d.classId) || isClassMember(d.classId);
     }
+    // New daily duties use the existing staff roster and stable login IDs, never Auth UIDs.
+    function validDutyTeacher(id) {
+      return id is string && id.matches('^[a-z0-9._-]{2,30}$')
+        && id != 'admin' && exists(/databases/$(db)/documents/logins/$(id));
+    }
+    function validDutyTeachers(ids) {
+      return (ids.size() < 1 || validDutyTeacher(ids[0]))
+        && (ids.size() < 2 || validDutyTeacher(ids[1]))
+        && (ids.size() < 3 || validDutyTeacher(ids[2]))
+        && (ids.size() < 4 || validDutyTeacher(ids[3]))
+        && (ids.size() < 5 || validDutyTeacher(ids[4]))
+        && (ids.size() < 6 || validDutyTeacher(ids[5]));
+    }
+    function validDailyDuty(d) {
+      let duty = d.get('classroomDuty', null);
+      return d.date is string && journalDateKey(d.date) && journalDateValue(d.date) is timestamp
+        && duty is map && duty.keys().hasAll(['students','teachers']) && duty.keys().hasOnly(['students','teachers'])
+        && duty.students is list && duty.teachers is list
+        && duty.students.size()+duty.teachers.size() >= 1
+        && duty.students.size()+duty.teachers.size() <= 10
+        && duty.teachers.size() <= 6 && duty.teachers.toSet().size() == duty.teachers.size()
+        && duty.students.toSet().size() == duty.students.size()
+        && get(/databases/$(db)/documents/classes/$(d.classId)).data.students.hasAll(duty.students)
+        && validDutyTeachers(duty.teachers);
+    }
     match /entries/{id} {
       allow read: if isStaff();
       allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
-                      && (isClassOwner(request.resource.data.classId) || isClassMember(request.resource.data.classId)));
+                      && (isClassOwner(request.resource.data.classId) || isClassMember(request.resource.data.classId))
+                      && id == 'daily_' + request.resource.data.date + '_' + request.resource.data.classId
+                      && validDailyDuty(request.resource.data));
       allow update: if isAdmin() || (isTeacher() && canTouchEntry(resource.data)
                       && request.resource.data.teacherId == resource.data.teacherId    // 原始填寫者不變
-                      && request.resource.data.classId == resource.data.classId);
+                      && request.resource.data.classId == resource.data.classId
+                      && request.resource.data.date == resource.data.date
+                      && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['classroomDuty'])
+                          || validDailyDuty(request.resource.data)));
       allow delete: if isAdmin() || (isTeacher() && canTouchEntry(resource.data));
     }
 
@@ -250,6 +280,87 @@ service cloud.firestore {
         && cleanAssignmentAreas(id).toSet()
           == resource.data.areas.toSet();
       allow delete: if false;
+    }
+
+
+    // 欠交作業只供主管及所屬班級的任課老師；補交照片不是日誌／LINE 的一部分。
+    function homeworkClass(classId) {
+      return get(/databases/$(db)/documents/classes/$(classId)).data;
+    }
+    function homeworkMemberAt(m, i, account) {
+      let today = journalTaipeiToday();
+      return m.size() > i && m[i] is map && m[i].teacherId == account
+        && (m[i].type == 'co' || (m[i].type == 'sub'
+          && (m[i].get('from','') == '' || (journalDateKey(m[i].from) && journalDateValue(m[i].from) <= today))
+          && (m[i].get('to','') == '' || (journalDateKey(m[i].to) && journalDateValue(m[i].to) >= today))));
+    }
+    function homeworkMember(m, account) {
+      return homeworkMemberAt(m,0,account)
+        || homeworkMemberAt(m,1,account)
+        || homeworkMemberAt(m,2,account)
+        || homeworkMemberAt(m,3,account)
+        || homeworkMemberAt(m,4,account)
+        || homeworkMemberAt(m,5,account)
+        || homeworkMemberAt(m,6,account)
+        || homeworkMemberAt(m,7,account)
+        || homeworkMemberAt(m,8,account)
+        || homeworkMemberAt(m,9,account)
+        || homeworkMemberAt(m,10,account)
+        || homeworkMemberAt(m,11,account)
+        || homeworkMemberAt(m,12,account)
+        || homeworkMemberAt(m,13,account)
+        || homeworkMemberAt(m,14,account)
+        || homeworkMemberAt(m,15,account);
+    }
+    function homeworkTeacherFor(classId) {
+      let c = homeworkClass(classId);
+      let account = me();
+      return c.teacherId == account || (account in c.get('memberIds', [])
+        && homeworkMember(c.get('members', []), account));
+    }
+    function canSeeHomework(classId) {
+      return isAdmin() || (isTeacher() && homeworkTeacherFor(classId));
+    }
+    function canCloseHomework(classId, actor) {
+      return canSeeHomework(classId) && !homeworkClass(classId).get('archived',false)
+        && (isAdmin() ? actor == 'admin' : actor == me());
+    }
+    function homeworkId(id) { return id.matches('^[0-9a-f]{64}$'); }
+    function validHomeworkProof(d) {
+      return d.keys().hasOnly(['image']) && d.image is string
+        && d.image.size() <= 250000 && d.image.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$');
+    }
+    match /homeworkFollowups/{id} {
+      allow get, list: if canSeeHomework(resource.data.classId);
+      allow create: if homeworkId(id) && isTeacher()
+        && request.resource.data.keys().hasOnly(['classId','student','date','action','status','createdBy','createdAt'])
+        && request.resource.data.status == 'pending' && request.resource.data.action in ['copy','test']
+        && request.resource.data.createdBy == me() && request.resource.data.createdAt == request.time
+        && journalDateKey(request.resource.data.date) && journalDateValue(request.resource.data.date) <= journalTaipeiToday()
+        && homeworkTeacherFor(request.resource.data.classId)
+        && !homeworkClass(request.resource.data.classId).get('archived',false)
+        && request.resource.data.student is string && request.resource.data.student.size() > 0
+        && request.resource.data.student.size() <= 100
+        && request.resource.data.student in homeworkClass(request.resource.data.classId).get('students', []);
+      allow update: if homeworkId(id) && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','closedBy','closedAt','closedDate'])
+        && request.resource.data.status == 'closed' && request.resource.data.closedAt == request.time
+        && cleanToday(request.resource.data.closedDate)
+        && canCloseHomework(resource.data.classId,request.resource.data.closedBy)
+        && !exists(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work)
+        && existsAfter(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work)
+        && validHomeworkProof(getAfter(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work).data);
+      allow delete: if false;
+
+      match /evidence/work {
+        function homeworkRecord() { return /databases/$(db)/documents/homeworkFollowups/$(id); }
+        allow get: if canSeeHomework(get(homeworkRecord()).data.classId);
+        allow create: if homeworkId(id) && validHomeworkProof(request.resource.data)
+          && get(homeworkRecord()).data.status == 'pending'
+          && getAfter(homeworkRecord()).data.status == 'closed'
+          && canCloseHomework(get(homeworkRecord()).data.classId,getAfter(homeworkRecord()).data.closedBy);
+        allow list, update, delete: if false;
+      }
     }
 
     // 停課：老師只能替自己的班申請（status 由前端固定為 pending）；審核／刪除限主管

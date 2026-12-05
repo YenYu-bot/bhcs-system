@@ -1,0 +1,253 @@
+// 欠交作業：班級範圍內的追蹤，照片不與清單或通報一起讀取。
+import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, setDoc, where } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+
+const ACTIONS = Object.freeze({copy:'留班罰寫',test:'留班寫考卷'});
+const mounts = new Map();
+const MAX_PROOF = 250000;
+const MAX_INPUT = 20 * 1024 * 1024;
+const C = 'homeworkFollowups';
+
+function taipeiDay() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day;
+}
+function validDay(day) {
+  if (typeof day !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(day)) return false;
+  const n = Date.parse(day+'T00:00:00Z');
+  return Number.isFinite(n) && new Date(n).toISOString().slice(0,10) === day;
+}
+function el(tag, value, classes) {
+  const x = document.createElement(tag);
+  if (value != null) x.textContent = value;
+  if (classes) x.className = classes;
+  return x;
+}
+function button(name, variant='ghost') {
+  const x = el('button',name,'btn btn-'+variant);
+  x.type='button'; return x;
+}
+function field(text,input) {
+  const x = el('label',null,'hw-field');
+  input.setAttribute('aria-label',text);
+  x.append(el('span',text,'field-label'),input);
+  return x;
+}
+function option(text,value) {
+  const x=el('option',text); x.value=value; return x;
+}
+function status() {
+  const x=el('p',null,'hw-status');
+  x.setAttribute('role','status');
+  return x;
+}
+function message(x,text,error=false) {
+  x.textContent=text; x.dataset.error=String(error);
+}
+function validProof(image) {
+  return typeof image === 'string' && image.length <= MAX_PROOF && /^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(image);
+}
+function imageRef(db,id) { return doc(db,C,id,'evidence','work'); }
+function rowRef(db,id) { return doc(db,C,id); }
+async function rowId(classId,day,student) {
+  const bytes = new TextEncoder().encode(JSON.stringify([classId,day,student]));
+  const hash = await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(hash), x=>x.toString(16).padStart(2,'0')).join('');
+}
+async function photo(file) {
+  if (!file || file.size===0 || file.size>MAX_INPUT) throw Error('請選擇 20 MB 以內的作業照片。');
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) throw Error('請使用 JPG、PNG 或 WebP 作業照片。');
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); }
+  catch { throw Error('讀不到照片。請改用 JPG 或 PNG 重拍、上傳。'); }
+  try {
+    if (!bitmap.width || !bitmap.height) throw Error('讀不到照片。請重新拍攝。');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d',{alpha:false});
+    if (!ctx) throw Error('這台裝置無法處理照片，請換一台裝置再試。');
+    // 重新畫成 JPEG：不保留原始相機資訊、GPS 或原始檔名。
+    for (const [max,quality] of [[1600,.82],[1400,.76],[1200,.69],[1024,.63]]) {
+      const ratio = Math.min(1,max/Math.max(bitmap.width,bitmap.height));
+      canvas.width = Math.max(1,Math.round(bitmap.width*ratio));
+      canvas.height = Math.max(1,Math.round(bitmap.height*ratio));
+      ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const data = canvas.toDataURL('image/jpeg',quality);
+      if (validProof(data)) return data;
+    }
+    throw Error('照片壓縮後仍太大。請只拍作業內容，再試一次。');
+  } finally { bitmap.close(); }
+}
+function shortError(e,fallback) {
+  return e?.code==='permission-denied' ? '目前沒有權限，請確認班級與帳號。' : fallback;
+}
+
+export function resetHomeworkFollowup() {
+  for (const root of mounts.keys()) root.replaceChildren();
+  mounts.clear();
+}
+
+export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) {
+  if (!root) return;
+  const ticket={}; mounts.set(root,ticket); root.replaceChildren();
+  if (!user) return;
+  const alive=()=>root.isConnected && mounts.get(root)===ticket && (typeof getUser!=='function' || getUser()===user);
+  const card=el('section',null,'card hw-card');
+  card.append(el('h3','未繳交作業','card-title'));
+  root.append(card);
+  const classId=classData?._id;
+  if (!classId || !validDay(day)) {
+    card.append(el('p','請先選擇班級與完整日期。','hw-help')); return;
+  }
+  card.append(el('p','先登記欠交學生和留班方式。補交後，上傳作業照片才能結案。','hw-help'));
+  if (classData.archived) card.append(el('p','班級已封存，只能查看紀錄。','hw-help'));
+  const roster=[...new Set((Array.isArray(classData.students)?classData.students:[]).filter(s=>typeof s==='string'&&s.trim()))];
+  const manager=Boolean(user.isAdmin);
+  const writable=!classData.archived && Boolean(user.id);
+  const canRegister=writable && !manager && day<=taipeiDay();
+  const form=el('div',null,'hw-actions');
+  const student=el('select',null,'select-input');
+  student.append(option(roster.length?'請選擇學生':'班級沒有學生名單',''));
+  for (const name of roster) student.append(option(name,name));
+  const action=el('select',null,'select-input');
+  action.append(option('請選擇留班方式',''));
+  for (const [key,label] of Object.entries(ACTIONS)) action.append(option(label,key));
+  const add=button('登記未繳交','teal'), refresh=button('重新讀取');
+  const note=status(), rows=el('div',null,'hw-list');
+  let reading=false, writing=false, listReady=false, revision=0;
+  let classRecordIds=new Set();
+  if (canRegister) form.append(field('學生',student),field('留班處理方式',action),add);
+  form.append(refresh); card.append(form,note,rows);
+
+  function formButtons() {
+    student.disabled=action.disabled=reading||writing||!listReady;
+    add.disabled=reading||writing||!listReady||!student.value||!action.value;
+    refresh.disabled=writing||reading;
+  }
+  student.onchange=action.onchange=formButtons;
+  refresh.onclick=()=>void load();
+
+  function cardFor(row,id,isClosed) {
+    const item=el('article',null,'hw-item');
+    item.append(el('h4',row.student),el('p',row.date+' · '+ACTIONS[row.action],'hw-help'));
+    if (isClosed) {
+      item.append(el('p','已補交 · '+row.closedDate,'hw-help'));
+      const view=button('查看作業照片'), feedback=status();
+      const img=el('img',null,'hw-proof'); img.alt='補交的作業照片'; img.hidden=true;
+      view.onclick=async()=>{
+        if (!alive()||view.disabled) return;
+        if (!img.hidden) {img.hidden=true; img.removeAttribute('src'); view.textContent='查看作業照片'; return;}
+        view.disabled=true; message(feedback,'正在讀取照片…');
+        try {
+          const snap=await getDocFromServer(imageRef(db,id));
+          const image=snap.exists()?snap.data().image:null;
+          if (!validProof(image)) throw Error('Bad proof');
+          if (!alive()||!item.isConnected) return;
+          img.src=image; img.hidden=false; view.textContent='收起作業照片'; message(feedback,'');
+        } catch(e) {if(alive()&&item.isConnected)message(feedback,shortError(e,'無法讀取作業照片，請再試。'),true);}
+        finally {view.disabled=false;}
+      };
+      item.append(view,feedback,img); return item;
+    }
+    if (!writable) return item;
+    const box=el('details',null,'hw-completion');
+    box.append(el('summary','已補交？上傳照片結案'));
+    box.append(el('p','只拍清楚的作業內容，不要拍到學生的臉或其他個資。','hw-help'));
+    const picker=el('input'), camera=el('input');
+    for(const x of [picker,camera]) {x.type='file'; x.accept='image/jpeg,image/png,image/webp,image/heic,image/heif';}
+    camera.setAttribute('capture','environment');
+    const save=button('上傳照片並結案','teal'); save.disabled=true;
+    const feedback=status();
+    let file=null;
+    for(const input of [picker,camera]) input.onchange=()=>{
+      if (input.files.length) {
+        file=input.files[0];
+        (input===picker?camera:picker).value='';
+      } else if (!(input===picker?camera:picker).files.length) file=null;
+      save.disabled=!file;
+      message(feedback,file?'已選擇照片，可以上傳。':'請先選擇一張作業照片。');
+    };
+    save.onclick=async()=>{
+      if (!alive()||!file||save.disabled||writing||reading)return;
+      writing=true; formButtons(); save.disabled=picker.disabled=camera.disabled=true;
+      message(feedback,'正在處理並上傳照片…');
+      let image;
+      try { image=await photo(file); }
+      catch(e) {if(alive())message(feedback,e.message,true);}
+      try {
+        if (!image||!alive())return;
+        const closedDate=taipeiDay();
+        const outcome=await runTransaction(db,async tx=>{
+          const ref=rowRef(db,id);
+          const old=await tx.get(ref);
+          if (!alive()||closedDate!==taipeiDay()) throw Error('STALE');
+          if (!old.exists()||old.data().classId!==classId) throw Error('MISSING');
+          if (old.data().status==='closed') return 'already';
+          if (old.data().status!=='pending') throw Error('STALE');
+          tx.set(imageRef(db,id),{image});
+          tx.update(ref,{status:'closed',closedDate,closedBy:user.id,closedAt:serverTimestamp()});
+          return 'closed';
+        });
+        if (alive()) await load(outcome==='already'?'這筆作業已經結案。':'照片已上傳，這筆作業已結案。');
+      } catch(e) {if(alive())message(feedback,shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
+      finally {writing=false; if(alive()) {save.disabled=!file;picker.disabled=camera.disabled=false;formButtons();}}
+    };
+    const files=el('div',null,'hw-files');
+    files.append(field('選擇作業照片',picker),field('用相機拍攝作業',camera),save);
+    box.append(files,feedback);item.append(box);return item;
+  }
+
+  async function load(successText='') {
+    if (!alive()) return;
+    const nonce=++revision;
+    reading=true; listReady=false; formButtons(); rows.replaceChildren(); message(note,'讀取欠交作業…');
+    try {
+      const response=await getDocsFromServer(query(collection(db,C),where('classId','==',classId)));
+      if (!alive()||nonce!==revision) return;
+      classRecordIds=new Set(response.docs.map(d=>d.id));
+      const records=response.docs.map(d=>({...d.data(),id:d.id})).filter(x=>x.classId===classId&&validDay(x.date)&&Object.hasOwn(ACTIONS,x.action)&&typeof x.student==='string');
+      records.sort((a,b)=>b.date.localeCompare(a.date)||a.student.localeCompare(b.student,'zh-Hant'));
+      const pending=records.filter(x=>x.status==='pending');
+      const closed=records.filter(x=>x.status==='closed'&&(x.date===day||x.closedDate===day));
+      rows.append(el('h4','尚未補交（'+pending.length+' 筆）'));
+      if (!pending.length) rows.append(el('p','目前沒有待補交作業。','hw-help'));
+      for(const row of pending) rows.append(cardFor(row,row.id,false));
+      if (closed.length) {
+        const archive=el('details',null,'hw-history');
+        archive.append(el('summary','所選日期的已補交紀錄（'+closed.length+' 筆）'));
+        for (const row of closed) archive.append(cardFor(row,row.id,true));
+        rows.append(archive);
+      }
+      listReady=true; message(note,successText);
+    } catch(e) {if(alive()&&nonce===revision) message(note,shortError(e,'無法讀取清單，請按「重新讀取」。'),true);}
+    finally {if(alive()&&nonce===revision){reading=false;formButtons();}}
+  }
+
+  add.onclick=async()=>{
+    if(!alive()||add.disabled||!roster.includes(student.value)||!Object.hasOwn(ACTIONS,action.value))return;
+    const name=student.value, choice=action.value;
+    writing=true; formButtons(); message(note,'正在登記欠交作業…');
+    let id;
+    try {
+      id=await rowId(classId,day,name);
+      if(!alive())return;
+      if(!classRecordIds.has(id)) {
+        // On retries the rules allow creation but not an overwrite of an existing case.
+        await setDoc(rowRef(db,id),{classId,student:name,date:day,action:choice,status:'pending',createdBy:user.id,createdAt:serverTimestamp()});
+      }
+      if(alive()){
+        const existed=classRecordIds.has(id);
+        student.value=action.value='';
+        await load(existed?'這名學生在這天已有欠交紀錄，不會重複登記。':'已登記欠交作業。');
+      }
+    } catch(e){
+      if(!alive())return;
+      // After a contested insert or uncertain response, check our class only.
+      await load();
+      if(alive()&&listReady)message(note,classRecordIds.has(id)
+        ?'這名學生在這天已有欠交紀錄，不會重複登記。'
+        :shortError(e,'還沒確認登記成功，請重新讀取後再試。'),!classRecordIds.has(id));
+    }
+    finally {writing=false;if(alive())formButtons();}
+  };
+  void load();
+}

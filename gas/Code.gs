@@ -262,6 +262,14 @@ function dailyCheckCore_() {
     lines.push('🧹 教師環境整潔：無法讀取，請至主管首頁核對。');
   }
 
+  // 未繳交作業只通報統計及處理方式，不讀照片，不發學生姓名。
+  try {
+    lines.push(homeworkFollowupSummary_(iso));
+  } catch (e) {
+    Logger.log('未繳交作業讀取失敗：' + e.message);
+    lines.push('📒 未繳交作業：無法讀取，請至主管頁核對。');
+  }
+
   lines.push('🔗 ' + APP_URL, '');
 
   // 1. 教室日誌
@@ -327,6 +335,29 @@ function dailyCheckCore_() {
   var msg = lines.join('\n');
   Logger.log(msg);
   linePush_(msg);
+}
+
+function homeworkFollowupSummary_(iso) {
+  var cap = 2000;
+  // One indexed field per query; evidence lives below a different document path.
+  var pending = fsQuery_('homeworkFollowups', [{field:'status',op:'EQUAL',value:'pending'}], cap);
+  var closed = fsQuery_('homeworkFollowups', [{field:'closedDate',op:'EQUAL',value:iso}], cap);
+  if (pending.length >= cap || closed.length >= cap) {
+    return '📒 未繳交作業：資料超出通報上限，請至主管頁查看完整紀錄。';
+  }
+  function tally(rows, status) {
+    var result = {total:0,copy:0,test:0};
+    rows.forEach(function (row) {
+      if (row.status !== status) return;
+      if (row.action !== 'copy' && row.action !== 'test') throw new Error('作業處理方式不符');
+      result.total++;
+      result[row.action]++;
+    });
+    return result;
+  }
+  var p = tally(pending,'pending'), c = tally(closed,'closed');
+  return '📒 未繳交作業：待補交 ' + p.total + ' 筆（留班罰寫 ' + p.copy + '、留班寫考卷 ' + p.test +
+    '）；今日拍照結案 ' + c.total + ' 筆（留班罰寫 ' + c.copy + '、留班寫考卷 ' + c.test + '）。';
 }
 
 function environmentPreviousDay_(iso) {

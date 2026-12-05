@@ -119,3 +119,10 @@ node test/contacts-admin.test.js                          # 單一檔
 - **教師環境整潔**：主管首頁展開「教師環境整潔 → 設定清潔分工」為老師指定區域。老師登入首頁就能看自己的分工，全部打掃完直接按「打掃完成」。以台灣日期計，完成當天不再提醒、次日未到期、第二天重新提醒；沒有完成就保持待打掃，沒有分工不列入待打掃。主管首頁與每日 LINE 回報區分完成、未到期、待打掃及分工調整待確認；查詢失敗不視為零筆。同日調整分工時保留原歷史，隔天起依新分工登記。
 - **發布順序**：先在 **Firebase 專案 `bhcs-system`** 發布 `firestore.rules`，再將 `gas/Code.gs` 儲存到既有「百宏教室日誌通知」Apps Script（不改既有觸發器，也不要手動推測試通知），最後合併以更新 GitHub Pages。不要改 Auth、Functions、索引或搬遷資料，也不要將規則發布到請假或薪資專案。
 - **測試**：`npm test` 執行瀏覽器回歸測試；Firestore 規則使用合成資料，在裝好 Firebase CLI、Firebase SDK 與 `@firebase/rules-unit-testing` 後，執行 `firebase emulators:exec --config firebase.cleaning-emulator.json --project demo-bhcs-cleaning --only firestore "node test/environment-cleaning-rules.cjs"`。只用 demo 專案，不連正式資料庫。
+
+### 每日值日生與未繳交作業
+- 每班、每日只選一次值日生，不選時段。勾選該班學生或教師，隨日誌一起儲存；舊的分節名冊仍可從主管的「教室值日生」查閱。
+- 老師從日誌的「未繳交作業」選班級名冊內的學生及處理方式。補交後須拍攝或上傳作業照片，請勿拍到臉。結案後退出待補交清單，但保留紀錄供查閱。未送出證明或網路失敗，不會清除待辦。
+- 作業照片與欠交紀錄只供該班有權限的老師與主管查閱；LINE 每日通報只有處理方式及件數，不含姓名或照片。
+- 請在同一個維護時段更新「百宏教室日誌通知」Apps Script、發布 **bhcs-system** 的 Firestore 規則與發布 GitHub Pages 版本，勿向薪資／請假專案發布。由於舊前端不會隨日誌送出值日生，規則更新後請老師重新整理再填寫，不要為了測試而送出真實通知或學生資料；保留前一版規則與頁面做還原。
+- 測試：Chromium 本機使用合成資料；`test/homework-rules.cjs` 只接受 Firestore Emulator。

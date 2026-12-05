@@ -1,110 +1,106 @@
-// 教室值日生：合成班級、日誌與假 Firebase；不讀寫任何正式資料。
-const assert = require('node:assert/strict');
-const { launch } = require('./helpers');
-(async () => {
-  const { classroomDutyKey } = await import('../js/classroom-duty.mjs');
-  assert.equal(classroomDutyKey('2028-02-29','09:30'),'2028-02-29_09:30');
-  assert.equal(classroomDutyKey('2026-02-29','09:30'),'');
-  assert.equal(classroomDutyKey('2026-12-05','24:00'),'');
-  const t=await launch(), {page}=t;
-  await page.setViewportSize({width:390,height:850});
-  await t.setupAdmin();
-  await t.addTeacher('合成老師甲','teacher_a');
-  await t.addTeacher('合成協作老師','teacher_b');
-  await t.addTeacher('合成其他老師','teacher_c');
-  await t.seed(()=>{
-    window.__store.classes = {
-      duty_class:{teacherId:'teacher_a',name:'合成英文班',students:['合成生甲','合成生乙','合成生丙'],memberIds:['teacher_b'],members:[{teacherId:'teacher_b',type:'co'}]},
-      unrelated:{teacherId:'teacher_c',name:'合成別班',students:['合成生丁']}
-    };
-  });
-  await t.logout();await t.login('teacher_a','teach123');
-  const view=page.locator('#teacherClassroomDuty');
-  const journalClass=page.locator('#journalClassSelect'), journalDate=page.locator('#fDate');
-  assert.equal(await page.locator('#appPage .tab').getByText('教室值日生').count(),0);
-  await journalClass.selectOption('duty_class');
-  await view.getByLabel('本節開始時間').waitFor();
-  assert.deepEqual(await journalClass.locator('option').allTextContents(),['-- 請選擇班級 --','合成英文班（3人）']);
-  assert.equal(await view.getByRole('combobox').count(),0,'duty reuses class and date');
-  await journalDate.fill('2026-12-04');
-  await view.getByText('合成英文班｜2026-12-04',{exact:true}).waitFor();
-  assert.equal(await view.getByRole('button',{name:'開啟本節'}).isEnabled(),false);
-  async function open(time){
-    await view.getByLabel('本節開始時間',{exact:true}).fill(time);
-    await view.getByRole('button',{name:'開啟本節'}).click();
-    await view.getByRole('group',{name:/下課打掃人員/}).waitFor();
-  }
-  await open('15:00');
-  const save=view.getByRole('button',{name:'儲存值日生'});
-  assert.equal(await save.isEnabled(),false);
-  await view.getByRole('checkbox',{name:'合成生甲'}).check();
-  await view.getByRole('checkbox',{name:'合成生乙'}).check();
-  await page.getByRole('button',{name:/儲存日誌至雲端/}).click();
-  await page.getByText('值日生名單尚未儲存，請先按「儲存值日生」。').waitFor();
-  assert.equal(Object.keys((await t.store()).entries||{}).length,0);
-  await save.click();
-  await view.getByText('已儲存本節值日生，共 2 位。').waitFor();
-  await open('17:00');
-  assert.equal(await view.getByRole('checkbox',{name:'合成生甲'}).isChecked(),false);
-  await view.getByRole('checkbox',{name:'合成生丙'}).check();
-  await save.click();
-  await view.getByText('已儲存本節值日生，共 1 位。').waitFor();
-  await open('17:00');
-  await view.getByRole('heading',{name:'合成英文班｜2026-12-04 17:00'}).waitFor();
-  await view.getByRole('button',{name:'撤回本節登記'}).click();
-  await view.getByText('這筆已撤回，不再是有效的值日安排。').waitFor();
-  const withdrawn=() => t.store().then(x=>x['classes/duty_class/classroomDuty']['2026-12-04_17:00']);
-  assert.deepEqual((await withdrawn()).students,['合成生丙']);
-  assert.equal((await withdrawn()).withdrawn,true);
-  await view.getByRole('button',{name:'恢復原登記'}).click();
-  await view.getByRole('checkbox',{name:'合成生丙'}).waitFor();
-  assert.equal(await view.getByRole('checkbox',{name:'合成生丙'}).isChecked(),true);
-  assert.equal((await withdrawn()).withdrawn,false);
-  assert.equal((await withdrawn()).withdrawnBy,'teacher_a');
-  await view.getByRole('button',{name:'撤回本節登記'}).click();
-  await view.getByText('這筆已撤回，不再是有效的值日安排。').waitFor();
-  await open('15:00');
-  assert.equal(await view.getByRole('checkbox',{name:'合成生甲'}).isChecked(),true);
-  // Another teacher updated after opening. The transaction must not overwrite unseen changes.
-  await t.seed(()=>{
-    window.__store['classes/duty_class/classroomDuty']['2026-12-04_15:00'].students=['合成生乙'];
-  });
-  await view.getByRole('checkbox',{name:'合成生甲'}).uncheck();
-  await save.click();
-  await view.getByText(/這節紀錄已被別人更新/).waitFor();
-  assert.equal(Object.keys((await t.store())['classes/duty_class/classroomDuty']).length,2);
-  assert.equal(Object.keys((await t.store()).entries||{}).length,0,'duty must not create journal entries');
-  assert.equal(await view.evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth),true,'duty panel fits mobile');
-  await t.logout(); await t.login('teacher_b','teach123');
-  assert.equal(await page.locator('#tab-journal').isVisible(),true,'logout resets protected tabs');
-  await journalClass.selectOption('duty_class');
-  await view.getByLabel('本節開始時間').waitFor();
-  await journalDate.fill('2026-12-04');
-  await open('15:00');
-  assert.equal(await view.getByRole('checkbox',{name:'合成生乙'}).isChecked(),true);
-  await journalDate.fill('2027-12-04');
-  await view.getByText('合成英文班｜2027-12-04',{exact:true}).waitFor();
-  assert.equal(await view.getByRole('checkbox',{name:'合成生乙'}).count(),0,'previous slot roster is cleared');
-  assert.equal(await view.getByLabel('本節開始時間').inputValue(),'');
-  await open('15:00');
-  assert.equal(await view.getByRole('checkbox',{name:'合成生乙'}).isChecked(),false,'full date keeps same month/day separate across years');
-  await page.getByRole('button',{name:/儲存日誌至雲端/}).click();
-  await view.getByLabel('本節開始時間').waitFor({state:'hidden'});
-  assert.equal(Object.keys((await t.store()).entries||{}).length,1,'optional duty does not block journal');
-  await t.logout(); await t.login('teacher_c','teach123');
-  await journalClass.selectOption('unrelated');
-  await view.getByText(/合成別班｜/).waitFor();
-  assert.deepEqual(await journalClass.locator('option').allTextContents(),['-- 請選擇班級 --','合成別班（1人）']);
-  await t.logout(); await t.login('admin','admin123');
-  await page.setViewportSize({width:1280,height:900});
-  await page.locator('#adminPage .tab').getByText('教室值日生').click();
-  const mgr=page.locator('#adminClassroomDuty');
-  await mgr.getByRole('combobox',{name:'班級',exact:true}).selectOption('duty_class');
-  await mgr.getByLabel('上課日期',{exact:true}).fill('2026-12-04');
-  await mgr.getByLabel('本節開始時間',{exact:true}).fill('17:00');
-  await mgr.getByRole('button',{name:'查閱本節'}).click();
-  await mgr.getByText('已撤回 · 原登記名單').waitFor();
-  assert.deepEqual(await mgr.getByRole('listitem').allTextContents(),['合成生丙']);
-  assert.equal(await mgr.getByRole('button',{name:'儲存值日生'}).count(),0);
-  t.log('classroom-duty.test OK'); await t.finish();
+// Synthetic browser test: daily duty travels with the journal; old per-period documents remain untouched.
+const assert=require('node:assert/strict');
+const {launch}=require('./helpers');
+(async()=>{
+ const {classroomDutyKey,dailyJournalId}=await import('../js/classroom-duty.mjs');
+ assert.equal(classroomDutyKey('2028-02-29','09:30'),'2028-02-29_09:30');
+ assert.equal(classroomDutyKey('2026-02-29','09:30'),'');
+ assert.equal(classroomDutyKey('2026-12-05','24:00'),'');
+ const t=await launch({viewport:{width:390,height:850}}), {page}=t;
+ await t.setupAdmin();
+ await t.addTeacher('合成老師甲','teacher_a');
+ await t.addTeacher('合成協作老師','teacher_b');
+ await t.addTeacher('合成其他老師','teacher_c');
+ await t.seed(()=>{
+   window.__store.classes={
+     duty_class:{teacherId:'teacher_a',name:'合成英文班',students:['合成生甲','合成生乙'],memberIds:['teacher_b'],members:[{teacherId:'teacher_b',type:'co'}]},
+     other_class:{teacherId:'teacher_a',name:'合成數學班',students:['合成生丙']},
+     unrelated:{teacherId:'teacher_c',name:'合成別班',students:['合成生丁']}
+   };
+   window.__store.entries={old_journal:{classId:'duty_class',className:'合成英文班',teacherId:'teacher_a',teacherName:'合成老師甲',
+     date:'12/04',weekday:'五',students:['合成生甲'],savedAt:1,todayProgress:'舊日誌'}};
+   window.__store['classes/duty_class/classroomDuty']={'2026-12-04_17:00':{date:'2026-12-04',slot:'17:00',students:['合成生乙'],withdrawn:true}};
+ });
+ const day1='2026-12-04', day2='2027-12-04';
+ const a1=dailyJournalId('duty_class',day1), a2=dailyJournalId('duty_class',day2), b1=dailyJournalId('other_class',day1);
+ const daily=async id=>(await t.store()).entries[id];
+ await t.logout();await t.login('teacher_a','teach123');
+ const view=page.locator('#teacherClassroomDuty'), cls=page.locator('#journalClassSelect'), day=page.locator('#fDate');
+ const save=page.getByRole('button',{name:'儲存日誌至雲端'});
+ const student=name=>view.getByRole('group',{name:'班級學生'}).getByRole('checkbox',{name});
+ const teacher=name=>view.getByRole('group',{name:'教師名冊'}).getByRole('checkbox',{name});
+ async function open(classId,date,existing=false){
+   await cls.selectOption(classId);await day.fill(date);
+   await view.getByText(new RegExp('｜'+date+'$')).waitFor();
+   if(existing) await view.getByRole('button',{name:'編輯當日日誌'}).click();
+   await view.getByRole('group',{name:'教師名冊'}).waitFor();
+ }
+ async function submit(){
+   await save.click();
+   await page.locator('#journalForm').waitFor({state:'hidden'});
+ }
+ await open('duty_class',day1);
+ assert.equal(await view.locator('input[type=time]').count(),0);
+ assert.equal(await page.locator('#appPage .tab').getByText('教室值日生').count(),0);
+ assert.equal(await view.getByRole('button',{name:/儲存/}).count(),0);
+ assert.equal(await student('合成生丙').count(),0);
+ await save.click();await page.getByText('請至少選一位值日生：班級學生或教師都可以。').waitFor();
+ assert.equal(await daily(a1),undefined);
+ await student('合成生甲').check();await teacher('合成其他老師').check();
+ await page.locator('#fProgress').fill('同一筆日誌一併儲存');
+ await submit();
+ assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生甲'],teachers:['teacher_c']});
+ assert.equal((await daily(a1)).todayProgress,'同一筆日誌一併儲存');
+ await open('duty_class',day1,true);
+ assert.equal(await page.locator('#fProgress').inputValue(),'同一筆日誌一併儲存');
+ assert.equal(await student('合成生甲').isChecked(),true);
+ assert.equal(await teacher('合成其他老師').isChecked(),true);
+ await student('合成生甲').uncheck();await teacher('合成其他老師').uncheck();await student('合成生乙').check();
+ await submit();
+ assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生乙'],teachers:[]});
+ await open('duty_class',day2);
+ assert.equal(await student('合成生乙').isChecked(),false,'same month/day next year is not prior selection');
+ await teacher('合成協作老師').check();await submit();
+ assert.deepEqual((await daily(a2)).classroomDuty,{students:[],teachers:['teacher_b']});
+ await open('duty_class',day1,true);
+ await teacher('合成老師甲').check();
+ await open('other_class',day1);
+ assert.equal(await teacher('合成老師甲').isChecked(),false);
+ await student('合成生丙').check();await submit();
+ assert.deepEqual((await daily(b1)).classroomDuty,{students:['合成生丙'],teachers:[]});
+ await open('duty_class',day1,true);
+ await page.evaluate(id=>{ window.__store.entries[id].savedAt+=5; },a1);
+ await teacher('合成老師甲').check();
+ await save.click();
+ await page.getByText(/日誌已被更新/).waitFor();
+ assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生乙'],teachers:[]});
+ const stored=await t.store();
+ assert.equal(Object.keys(stored.entries).length,4,'one record per class and full date; one old date remains');
+ assert.equal(stored.entries.old_journal.date,'12/04');
+ assert.equal(stored.entries.old_journal.classroomDuty,undefined);
+ assert.equal(stored['classes/duty_class/classroomDuty']['2026-12-04_17:00'].withdrawn,true);
+ assert.equal(await view.evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth),true);
+ await page.locator('#appPage .tab').getByText('歷史').click();
+ const oldCard=page.locator('#historyList .entry-card').filter({hasText:'12/04（年份未記錄）'});
+ await oldCard.locator('.entry-header').click();
+ await oldCard.getByRole('button',{name:/編輯/}).click();
+ await view.getByText('這是未記錄完整年份的舊日誌，不補登值日生。').waitFor();
+ await page.locator('#fProgress').fill('保留未記錄年份，只修改進度');
+ await submit();
+ assert.equal((await daily('old_journal')).date,'12/04');
+ assert.equal((await daily('old_journal')).todayProgress,'保留未記錄年份，只修改進度');
+ assert.equal((await daily('old_journal')).classroomDuty,undefined);
+
+ await t.logout();await t.login('admin','admin123');
+ await page.setViewportSize({width:1280,height:900});
+ await page.locator('#adminPage .tab').getByText('教室值日生').click();
+ const admin=page.locator('#adminClassroomDuty');
+ await admin.getByRole('combobox',{name:'班級',exact:true}).selectOption('duty_class');
+ await admin.getByLabel('上課日期',{exact:true}).fill(day1);
+ await admin.getByText('學生：合成生乙',{exact:true}).waitFor();
+ await admin.getByText('查閱舊版按節次登記').click();
+ await admin.getByLabel('原上課開始時間').fill('17:00');
+ await admin.getByRole('button',{name:'查閱舊節次'}).click();
+ await admin.getByText('已撤回 · 原登記名單：合成生乙').waitFor();
+ t.log('classroom-duty.test OK');await t.finish();
 })().catch(e=>{console.error('FAILED',e);process.exit(1);});

@@ -1,0 +1,98 @@
+// Synthetic browser entry-point checks. No production staff, pupils or photos.
+const assert=require('node:assert/strict');
+const {launch}=require('./helpers');
+(async()=>{
+  const width=Number(process.env.HOMEWORK_VIEWPORT)||390;
+  const t=await launch({viewport:{width,height:850}}), {page}=t;
+  try {
+    await page.clock.setFixedTime(new Date('2026-12-31T16:05:00Z')); // 2027-01-01 Taipei
+    await t.setupAdmin();
+    await t.addTeacher('合成老師甲','homework_a');
+    await t.addTeacher('合成老師乙','homework_b');
+    await t.seed(()=>{
+      window.__store.classes={
+        class_hw_1:{name:'合成英文班',teacherId:'homework_a',students:['合成生甲','合成生乙']},
+        class_hw_2:{name:'合成數學班',teacherId:'homework_b',students:['不相干學生']}
+      };
+      window.__store.homeworkFollowups={
+        unrelated:{classId:'class_hw_2',student:'不相干學生',date:'2026-12-31',action:'test',status:'pending'}
+      };
+    });
+    await t.logout();await t.login('homework_a','teach123');
+    const ui=page.locator('#teacherHomeworkFollowup'), date=page.locator('#fDate');
+    await page.locator('#journalClassSelect').selectOption('class_hw_1');
+    const students=ui.getByLabel('學生',{exact:true}), actions=ui.getByLabel('留班處理方式');
+    const submit=ui.getByRole('button',{name:'登記未繳交'});
+    const enroll=async(name,act)=>{
+      await students.selectOption(name);await actions.selectOption(act);await submit.click();
+    };
+    await date.fill('2026-12-31');
+    await ui.getByText('目前沒有待補交作業。').waitFor();
+    assert.deepEqual(await students.locator('option').allTextContents(),['請選擇學生','合成生甲','合成生乙']);
+    assert.equal(await submit.isEnabled(),false);
+    await enroll('合成生甲','copy');
+    await ui.getByText('已登記欠交作業。',{exact:true}).waitFor();
+    let store=await t.store();
+    const id=Object.keys(store.homeworkFollowups).find(id=>id!=='unrelated');
+    assert.match(id,/^[a-f0-9]{64}$/);
+    assert.equal(store.homeworkFollowups[id].date,'2026-12-31');
+    assert.equal(store.homeworkFollowups[id].createdBy,'homework_a');
+    assert.equal(store.homeworkFollowups[id].status,'pending');
+    assert.equal(store.homeworkFollowups[id].action,'copy');
+    await enroll('合成生甲','test');
+    await ui.getByText('這名學生在這天已有欠交紀錄，不會重複登記。',{exact:true}).waitFor();
+    assert.equal(Object.keys((await t.store()).homeworkFollowups).length,2);
+    assert.equal((await t.store()).homeworkFollowups[id].action,'copy');
+    await date.fill('2027-01-01');
+    await ui.getByText('2026-12-31 · 留班罰寫').waitFor();
+    await enroll('合成生乙','test');
+    await ui.getByText('2027-01-01 · 留班寫考卷').waitFor();
+    assert.equal(await ui.getByText('不相干學生',{exact:true}).count(),0);
+    const item=ui.locator('article').filter({has:page.getByRole('heading',{name:'合成生甲'})});
+    await item.getByText('已補交？上傳照片結案').click();
+    assert.equal(await item.evaluate(x=>x.scrollWidth<=x.clientWidth+1),true);
+    const save=item.getByRole('button',{name:'上傳照片並結案'});
+    const upload=item.getByLabel('選擇作業照片');
+    assert.equal(await save.isEnabled(),false);
+    await upload.setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('not a photo')});
+    await save.click();
+    await item.getByText('讀不到照片。請改用 JPG 或 PNG 重拍、上傳。').waitFor();
+    assert.equal((await t.store()).homeworkFollowups[id].status,'pending');
+    const photo=await page.evaluate(()=>{
+      const c=document.createElement('canvas');c.width=96;c.height=60;
+      const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,96,60);x.fillStyle='#111';x.fillText('SYNTHETIC',9,20);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    await upload.setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
+    await save.click();
+    await ui.getByText('照片已上傳，這筆作業已結案。',{exact:true}).waitFor();
+    await ui.getByRole('heading',{name:'尚未補交（1 筆）'}).waitFor();
+    store=await t.store();
+    assert.equal(store.homeworkFollowups[id].status,'closed');
+    assert.equal(store.homeworkFollowups[id].closedDate,'2027-01-01');
+    assert.equal(store.homeworkFollowups[id].closedBy,'homework_a');
+    assert.equal(store.homeworkFollowups[id].image,undefined);
+    const proof=store['homeworkFollowups/'+id+'/evidence'].work;
+    assert.deepEqual(Object.keys(proof),['image']);
+    assert.match(proof.image,/^data:image\/jpeg;base64,/);
+    assert.ok(proof.image.length<=250000);
+    await ui.getByText('所選日期的已補交紀錄（1 筆）').click();
+    await ui.getByRole('button',{name:'查看作業照片'}).click();
+    await ui.getByRole('img',{name:'補交的作業照片'}).waitFor();
+    assert.equal(await ui.evaluate(x=>x.getBoundingClientRect().right<=window.innerWidth),true);
+    await t.logout();await t.login('homework_b','teach123');
+    await page.locator('#journalClassSelect').selectOption('class_hw_2');
+    await ui.getByRole('heading',{name:'不相干學生'}).waitFor();
+    assert.equal(await ui.getByRole('heading',{name:/合成生/}).count(),0);
+    await t.logout();await t.login('admin','admin123');
+    await page.getByRole('button',{name:/未繳交作業/}).click();
+    await page.locator('#adminHomeworkClass').selectOption('class_hw_1');
+    const manager=page.locator('#adminHomeworkFollowup');
+    await manager.getByRole('heading',{name:'合成生乙'}).waitFor();
+    assert.equal(await manager.getByRole('button',{name:'登記未繳交'}).count(),0);
+    await manager.getByText('所選日期的已補交紀錄（1 筆）').click();
+    await manager.getByRole('button',{name:'查看作業照片'}).click();
+    await manager.getByRole('img',{name:'補交的作業照片'}).waitFor();
+    t.log('homework-followup.test OK');
+  } finally {await t.finish();}
+})().catch(e=>{console.error(e);process.exit(1);});
