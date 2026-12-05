@@ -263,9 +263,15 @@ window.logout = async function() {
   resetHomeworkFollowup();
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
+  quizFromJournal=null;
+  if (document.getElementById('tab-quiz').style.display==='block') {
+    document.getElementById('journalForm').style.display='none';
+    document.getElementById('journalClassSelect').value='';
+    window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
+  }
   const environmentPanel = document.getElementById('adminEnvironmentPanel');
   if (environmentPanel) environmentPanel.open = false;
-  if (['duty','homework'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
+  if (['duty','homework','quiz'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
     const firstTab = document.getElementById('adminTab0');
     if (firstTab) adminSwitchTab('overview', firstTab);
   }
