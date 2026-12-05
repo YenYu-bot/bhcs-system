@@ -64,6 +64,17 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   await assertFails(getDoc(duty(beta,'active',prev+'_15:30')));
   await assertFails(getDocs(collection(beta,'classes','c1','classroomDuty')));
   await assertFails(deleteDoc(duty(alpha)));
+  const withdrawal={withdrawn:true,withdrawnBy:'beta',withdrawnAt:serverTimestamp()};
+  await assertFails(setDoc(duty(beta,'unassigned'),withdrawal,{merge:true}));
+  await assertFails(setDoc(duty(beta),{...withdrawal,students:[names[0]]},{merge:true}));
+  await assertFails(setDoc(duty(beta),{...withdrawal,withdrawnBy:'alpha'},{merge:true}));
+  await assertSucceeds(setDoc(duty(beta),withdrawal,{merge:true}));
+  await assertFails(setDoc(duty(beta),dutyEntry('beta'),{merge:true}));
+  const cancelled=(await assertSucceeds(getDoc(duty(admin)))).data();
+  require('node:assert/strict').deepEqual(cancelled.students,[names[1]]);
+  await assertSucceeds(setDoc(duty(beta),{withdrawn:false},{merge:true}));
+  await assertSucceeds(setDoc(duty(beta),dutyEntry('beta'),{merge:true}));
+
   console.log('PASS environment rules: supervisor assignments, own read/write, Taiwan date, snapshots immutable, private and scoped; classroom duty roster, membership, access window, and no cross-class access.');
  }finally{await env.cleanup()}
 })().catch(e=>{console.error(e);process.exit(1);});

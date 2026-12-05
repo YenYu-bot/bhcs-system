@@ -2,7 +2,7 @@
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 事件綁定走 inline onclick="fn()"，所以對外函式都掛在 window.*。
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, resetClassroomDuty } from './classroom-duty.mjs?v=20261205';
@@ -363,12 +363,14 @@ function renderDutyTab(admin) {
     classes:admin ? allClasses : myClasses,
     api:{
       read:(classId,key)=>getDocFromServer(ref(classId,key)),
-      write:(classId,key,data,expected,signature)=>runTransaction(db,async tx=>{
+      write:(classId,key,data,expected,signature,change)=>runTransaction(db,async tx=>{
         const target=ref(classId,key);
         if(signature(await tx.get(target))!==expected) {
           const err=new Error('Duty record changed'); err.code='duty-changed'; throw err;
         }
-        tx.set(target,data);
+        if(change==='withdraw')tx.update(target,{withdrawn:true,withdrawnBy:data.updatedBy,withdrawnAt:serverTimestamp()});
+        else if(change==='restore')tx.update(target,{withdrawn:false});
+        else tx.set(target,data,{merge:true});
       })
     }
   });
