@@ -144,3 +144,10 @@ node test/contacts-admin.test.js                          # 單一檔
 ### 老師的學生待辦主控面板
 
 「學生待辦」從老師目前負責班級的原始紀錄一次列出未結案欠交作業、加發試卷及輔導，跨小考週次。當天的輔導優先顯示。欠交作業須上傳作業照片，試卷／輔導則由老師確認完成；已完成時移出清單但保留來源紀錄。跨裝置的改動可重新整理查詢；部分班級讀取失敗時會標示清單不完整，不會誤報為零。沒有對家長傳送通知，不擴大帳號存取權限，不需部署 Firestore 規則。
+
+## VocabMaster（英文單字系統，另一個 repo）
+
+[`YenYu-bot/vocabmaster`](https://github.com/YenYu-bot/vocabmaster) 共用這個 Firebase 專案與主管／老師帳號，資料全部放在 `vm_` 開頭的集合，規則在 `firestore.rules` 最後一段。學生是另一種 Auth 使用者（`{學號}@stu.bhcs.local`，`logins/{學號}` 查信箱、`vm_uids/{uid}` 對回學號），沒有 `teachers/{uid}`，所以教室日誌、電訪表、靈獸後台的資料學生都讀不到。集合說明見該 repo 的 README。
+
+- 規則測試：`test/vocab-rules.cjs`（只接受 Firestore Emulator，合成資料），涵蓋學生互相隔離、排名摘要防竄改、老師與主管的權限範圍，以及學生碰不到本系統既有集合。
+- 改了 `vm_` 規則後一樣要把 `firestore.rules` 全文貼到主控台發布。
