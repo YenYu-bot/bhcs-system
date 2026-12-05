@@ -3,7 +3,8 @@
  * 每晚 22:00 檢查：
  *   1. 當天有排課但沒填日誌的班級
  *   2. 本月電訪未填（每位老師 × 配對學生）
- *   3. 停課、抽查任務逾期
+ *   3. 教師整潔完成、未到期與待打掃
+ *   4. 停課、抽查任務逾期
  * 結果推播到 LINE。
  * ────────────────────────────────────────────────────────────
  * 授權方式：本腳本綁定 Firebase 專案 bhcs-system 的 GCP 專案，
@@ -253,6 +254,16 @@ function dailyCheckCore_() {
                iso + '（週' + weekday + '） 22:00',
                '課表：' + resolved.name, ''];
 
+  // 教師環境整潔獨立讀取；若失敗不阻斷日誌、電訪或停課回報。
+  try {
+    lines.push(environmentSummary_(iso, teachers));
+  } catch (e) {
+    Logger.log('教師環境整潔讀取失敗：' + e.message);
+    lines.push('🧹 教師環境整潔：無法讀取，請至主管首頁核對。');
+  }
+
+  lines.push('🔗 ' + APP_URL, '');
+
   // 1. 教室日誌
   if (!scheduled.length) {
     lines.push(closedToday.length
@@ -313,12 +324,56 @@ function dailyCheckCore_() {
     Logger.log('任務檢查略過：' + e.message);
   }
 
-  lines.push('');
-  lines.push('🔗 ' + APP_URL);
-
   var msg = lines.join('\n');
   Logger.log(msg);
   linePush_(msg);
+}
+
+function environmentPreviousDay_(iso) {
+  return new Date(Date.parse(iso+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+}
+
+function environmentSameAreas_(left, right) {
+  return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+    left.every(function (x) { return right.indexOf(x) !== -1; }) &&
+    right.every(function (x) { return left.indexOf(x) !== -1; });
+}
+
+function environmentSummary_(iso, teachers) {
+  var names = Object.create(null);
+  teachers.forEach(function (t) { if (t.userId) names[t.userId] = t.name || t.userId; });
+  var plan = fsList_('environmentAssignments').filter(function (r) {
+    return names[r._id] && r.teacherId === r._id && Array.isArray(r.areas) && r.areas.length;
+  });
+  if (!plan.length) return '🧹 教師環境整潔：尚無清潔分工。';
+  var yesterday = environmentPreviousDay_(iso);
+  function byDay(day) {
+    var out = Object.create(null);
+    fsList_('environmentDays/' + day + '/teachers').forEach(function (r) {
+      if (r.teacherId === r._id && r.date === day) out[r._id] = r;
+    });
+    return out;
+  }
+  function done(row, areas) {
+    return row && environmentSameAreas_(row.areas,areas) && environmentSameAreas_(row.completed,areas);
+  }
+  var now = byDay(iso), prior = byDay(yesterday);
+  var finished = 0, resting = 0, missing = [], changed = [];
+  plan.forEach(function (r) {
+    var row = now[r._id];
+    if (done(row,r.areas)) { finished++; return; }
+    if (row && !environmentSameAreas_(row.areas,r.areas)) { changed.push(names[r._id]); return; }
+    if (done(prior[r._id],r.areas)) { resting++; return; }
+    missing.push(names[r._id]);
+  });
+  function nameLine(label, list) {
+    if (!list.length) return '';
+    var prefix = list.slice(0,8).map(function (n) { return String(n).slice(0,20); }).join('、');
+    return '\n' + label + '：' + prefix + (list.length > 8 ? ' 等 ' + list.length + ' 位' : '');
+  }
+  return '🧹 教師環境整潔：今日完成 ' + finished + ' 位、未到期 ' + resting + ' 位、待打掃 ' +
+    missing.length + ' 位' + (changed.length ? '、分工調整待確認 ' + changed.length + ' 位' : '') + '。' +
+    nameLine('待打掃',missing) + nameLine('分工調整待確認',changed);
 }
 
 /**

@@ -112,3 +112,10 @@ node test/contacts-admin.test.js                          # 單一檔
 - `pdf-import`：真實點名表 PDF，需要把 PDF 放到 `test/fixtures/roster.pdf`（含個資，已 gitignore）；沒有會自動略過。連不到 CDN 的環境可設 `PDFJS_DIR=<pdfjs-dist/build>` 用本機 pdf.js。
 
 **Firestore 規則沒有自動測試**（需要 Firebase 模擬器）。改規則後請用老師帳號實測：填日誌、改歷史、班級增改刪、停課申請、抽查上傳、電訪新增／編輯、新增學生。舊規則在 `firestore.rules.prev`。
+
+## 教室值日生與教師環境整潔
+
+- **教室值日生**：老師在「填寫日誌」選班級、日期後，於同一份表單的「教室值日生」選本節開始時間、開啟本節、勾選打掃的學生並儲存值日生。它沿用日誌的班級與日期；同班同日不同節各自保存。一筆日誌仍可涵蓋整天，不要求登記值日生。若時段有填錯，可撤回原時段，再登記正確的時間。主管原有查詢保留；學生名單不進每日 LINE 通知。
+- **教師環境整潔**：主管首頁展開「教師環境整潔 → 設定清潔分工」為老師指定區域。老師登入首頁就能看自己的分工，全部打掃完直接按「打掃完成」。以台灣日期計，完成當天不再提醒、次日未到期、第二天重新提醒；沒有完成就保持待打掃，沒有分工不列入待打掃。主管首頁與每日 LINE 回報區分完成、未到期、待打掃及分工調整待確認；查詢失敗不視為零筆。同日調整分工時保留原歷史，隔天起依新分工登記。
+- **發布順序**：先在 **Firebase 專案 `bhcs-system`** 發布 `firestore.rules`，再將 `gas/Code.gs` 儲存到既有「百宏教室日誌通知」Apps Script（不改既有觸發器，也不要手動推測試通知），最後合併以更新 GitHub Pages。不要改 Auth、Functions、索引或搬遷資料，也不要將規則發布到請假或薪資專案。
+- **測試**：`npm test` 執行瀏覽器回歸測試；Firestore 規則使用合成資料，在裝好 Firebase CLI、Firebase SDK 與 `@firebase/rules-unit-testing` 後，執行 `firebase emulators:exec --config firebase.cleaning-emulator.json --project demo-bhcs-cleaning --only firestore "node test/environment-cleaning-rules.cjs"`。只用 demo 專案，不連正式資料庫。
