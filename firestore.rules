@@ -321,27 +321,58 @@ service cloud.firestore {
     function canSeeHomework(classId) {
       return isAdmin() || (isTeacher() && homeworkTeacherFor(classId));
     }
+    function validHomeworkActor(classId, actor) {
+      return canSeeHomework(classId) && (isAdmin() ? actor == 'admin' : actor == me());
+    }
     function canCloseHomework(classId, actor) {
-      return canSeeHomework(classId) && !homeworkClass(classId).get('archived',false)
-        && (isAdmin() ? actor == 'admin' : actor == me());
+      return validHomeworkActor(classId, actor) && !homeworkClass(classId).get('archived',false);
     }
     function homeworkId(id) { return id.matches('^[0-9a-f]{64}$'); }
     function validHomeworkProof(d) {
       return d.keys().hasOnly(['image']) && d.image is string
         && d.image.size() <= 250000 && d.image.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$');
     }
+    function validHomeworkPending(d) {
+      return d.status == 'pending' && d.action in ['copy','test'] && d.createdAt == request.time
+        && journalDateKey(d.date) && journalDateValue(d.date) <= journalTaipeiToday()
+        && !homeworkClass(d.classId).get('archived',false)
+        && d.student is string && d.student.size() > 0 && d.student.size() <= 100
+        && d.student in homeworkClass(d.classId).get('students', []);
+    }
+    function validHomeworkReplacement(id,d) {
+      let from = /databases/$(db)/documents/homeworkFollowups/$(d.replaces);
+      let old = get(from).data;
+      let corrected = getAfter(from).data;
+      return homeworkId(d.replaces) && d.replaces != id && old.status in ['pending','closed']
+        && corrected.status == 'voided' && corrected.replacementId == id
+        && corrected.voidedAt == request.time && d.createdBy == corrected.voidedBy
+        && d.classId == old.classId && d.date == old.date
+        && (d.student != old.student || d.action != old.action)
+        && validHomeworkActor(d.classId,d.createdBy);
+    }
+    function linksHomeworkReplacement(id, d, old) {
+      let next = d.get('replacementId','');
+      let target = /databases/$(db)/documents/homeworkFollowups/$(next);
+      return homeworkId(next) && next != id && !exists(target) && existsAfter(target)
+        && getAfter(target).data.replaces == id && getAfter(target).data.classId == old.classId
+        && getAfter(target).data.status == 'pending' && getAfter(target).data.createdAt == request.time;
+    }
+    function validHomeworkVoid(id, d, previous) {
+      return previous.status in ['pending','closed'] && d.status == 'voided'
+        && d.diff(previous).affectedKeys().hasOnly(['status','voidedFrom','voidReason','voidedBy','voidedAt','voidedDate','replacementId'])
+        && d.voidedFrom == previous.status && d.voidReason in ['wrongStudent','wrongAction','duplicate','other']
+        && d.voidedAt == request.time && cleanToday(d.voidedDate)
+        && validHomeworkActor(previous.classId,d.voidedBy)
+        && (!d.keys().hasAny(['replacementId']) || linksHomeworkReplacement(id,d,previous));
+    }
     match /homeworkFollowups/{id} {
       allow get, list: if canSeeHomework(resource.data.classId);
-      allow create: if homeworkId(id) && isTeacher()
-        && request.resource.data.keys().hasOnly(['classId','student','date','action','status','createdBy','createdAt'])
-        && request.resource.data.status == 'pending' && request.resource.data.action in ['copy','test']
-        && request.resource.data.createdBy == me() && request.resource.data.createdAt == request.time
-        && journalDateKey(request.resource.data.date) && journalDateValue(request.resource.data.date) <= journalTaipeiToday()
-        && homeworkTeacherFor(request.resource.data.classId)
-        && !homeworkClass(request.resource.data.classId).get('archived',false)
-        && request.resource.data.student is string && request.resource.data.student.size() > 0
-        && request.resource.data.student.size() <= 100
-        && request.resource.data.student in homeworkClass(request.resource.data.classId).get('students', []);
+      allow create: if homeworkId(id)
+        && request.resource.data.keys().hasOnly(['classId','student','date','action','status','createdBy','createdAt','replaces'])
+        && validHomeworkPending(request.resource.data)
+        && (request.resource.data.keys().hasAny(['replaces']) ? validHomeworkReplacement(id,request.resource.data)
+            : (isTeacher() && request.resource.data.createdBy == me() && homeworkTeacherFor(request.resource.data.classId)));
+      allow update: if homeworkId(id) && validHomeworkVoid(id,request.resource.data,resource.data);
       allow update: if homeworkId(id) && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','closedBy','closedAt','closedDate'])
         && request.resource.data.status == 'closed' && request.resource.data.closedAt == request.time

@@ -13,3 +13,5 @@
 .hw-history .hw-item+.hw-item{margin-block-start:8px}
 .hw-proof{max-inline-size:100%;max-block-size:480px;object-fit:contain;margin-block:8px}
 .hw-proof[hidden]{display:none}
+.hw-files[hidden]{display:none}
+.hw-correction{border-block-start:1px solid var(--border);margin-block-start:7px}

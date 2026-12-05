@@ -11,6 +11,7 @@ function taipeiDay() {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
   return p.year+'-'+p.month+'-'+p.day;
 }
+const FIX_REASONS={wrongStudent:'學生選錯',wrongAction:'留班方式選錯',duplicate:'重複或誤登',other:'其他'};
 function validDay(day) {
   if (typeof day !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(day)) return false;
   const n = Date.parse(day+'T00:00:00Z');
@@ -48,8 +49,8 @@ function validProof(image) {
 }
 function imageRef(db,id) { return doc(db,C,id,'evidence','work'); }
 function rowRef(db,id) { return doc(db,C,id); }
-async function rowId(classId,day,student) {
-  const bytes = new TextEncoder().encode(JSON.stringify([classId,day,student]));
+async function rowId(classId,day,student,generation=0) {
+  const bytes = new TextEncoder().encode(JSON.stringify(generation?[classId,day,student,generation]:[classId,day,student]));
   const hash = await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(hash), x=>x.toString(16).padStart(2,'0')).join('');
 }
@@ -99,7 +100,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
     card.append(el('p','請先選擇班級與完整日期。','hw-help')); return;
   }
   card.append(el('p','先登記欠交學生和留班方式。補交後，上傳作業照片才能結案。','hw-help'));
-  if (classData.archived) card.append(el('p','班級已封存，只能查看紀錄。','hw-help'));
+  if (classData.archived) card.append(el('p','班級已封存，仍可作廢誤登；若要補交或改登，請先解封班級。','hw-help'));
   const roster=[...new Set((Array.isArray(classData.students)?classData.students:[]).filter(s=>typeof s==='string'&&s.trim()))];
   const manager=Boolean(user.isAdmin);
   const writable=!classData.archived && Boolean(user.id);
@@ -114,7 +115,17 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
   const add=button('登記未繳交','teal'), refresh=button('重新讀取');
   const note=status(), rows=el('div',null,'hw-list');
   let reading=false, writing=false, listReady=false, revision=0;
+  let classRecords=[];
   let classRecordIds=new Set();
+  const activeMatch=(date,name,except='')=>classRecords.some(x=>x.id!==except&&x.date===date&&x.student===name&&['pending','closed'].includes(x.status));
+  async function vacantId(date,name){
+    for(let n=0;n<100;n++){
+      const id=await rowId(classId,date,name,n);
+      if(!classRecordIds.has(id))return id;
+    }
+    throw Error('CASE_LIMIT');
+  }
+
   if (canRegister) form.append(field('學生',student),field('留班處理方式',action),add);
   form.append(refresh); card.append(form,note,rows);
 
@@ -125,6 +136,74 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
   }
   student.onchange=action.onchange=formButtons;
   refresh.onclick=()=>void load();
+
+  function correctionFor(row,id){
+    const box=el('details',null,'hw-completion hw-correction');
+    box.append(el('summary','更正／作廢誤登'));
+    const mode=el('select',null,'select-input');
+    mode.append(option('只作廢誤登','void'));
+    if(writable&&roster.length)mode.append(option('更正學生或留班方式','replace'));
+    const studentPick=el('select',null,'select-input');
+    studentPick.append(option('請選擇正確學生',''));
+    for(const name of roster)studentPick.append(option(name,name));
+    studentPick.value=roster.includes(row.student)?row.student:'';
+    const actionPick=el('select',null,'select-input');
+    for(const [key,label] of Object.entries(ACTIONS))actionPick.append(option(label,key));
+    actionPick.value=row.action;
+    const reason=el('select',null,'select-input');
+    reason.append(option('請選擇原因',''));
+    for(const [key,label] of Object.entries(FIX_REASONS))reason.append(option(label,key));
+    const edits=el('div',null,'hw-files'), controls=el('div',null,'hw-files');
+    const warning=el('p',null,'hw-help'), help=status(), apply=button('確認更正／作廢','teal');
+    edits.append(field('正確學生',studentPick),field('正確留班方式',actionPick));
+    controls.append(field('處理選項',mode),field('更正原因',reason),apply);
+    box.append(warning,controls,edits,help);
+    const repaint=()=>{
+      const replace=mode.value==='replace';
+      edits.hidden=!replace;
+      warning.textContent=replace
+        ?'原紀錄保留但不再通報，正確資料會重新列為待補交。補交仍須上傳照片。'
+        :'作廢的資料不再出現在待補交或每日通報，也不會算作已補交。';
+      apply.disabled=!reason.value||(replace&&(!studentPick.value||(studentPick.value===row.student&&actionPick.value===row.action)));
+    };
+    mode.onchange=studentPick.onchange=actionPick.onchange=reason.onchange=repaint;
+    repaint();
+    apply.onclick=async()=>{
+      if(!alive()||writing||reading||apply.disabled)return;
+      const replace=mode.value==='replace', name=studentPick.value, choice=actionPick.value, why=reason.value;
+      if(!Object.hasOwn(FIX_REASONS,why))return;
+      if(replace&&activeMatch(row.date,name,id)){
+        message(help,'正確學生這天已有紀錄，不會重複新增。可以改選「只作廢誤登」。',true);
+        return;
+      }
+      writing=true;apply.disabled=mode.disabled=studentPick.disabled=actionPick.disabled=reason.disabled=true;
+      formButtons();message(help,'正在儲存…');
+      try{
+        const replacementId=replace?await vacantId(row.date,name):'';
+        if(!alive())return;
+        const voidedDate=taipeiDay();
+        await runTransaction(db,async tx=>{
+          const ref=rowRef(db,id), snapshot=await tx.get(ref), old=snapshot.exists()?snapshot.data():null;
+          if(!alive()||voidedDate!==taipeiDay()||!old||old.classId!==classId||old.date!==row.date||
+             old.student!==row.student||old.action!==row.action||old.status!==row.status)throw Error('STALE');
+          if(replacementId){
+            tx.set(rowRef(db,replacementId),{classId,date:old.date,student:name,action:choice,createdBy:user.id,
+              createdAt:serverTimestamp(),status:'pending',replaces:id});
+          }
+          tx.update(ref,{status:'voided',voidedFrom:old.status,voidReason:why,voidedBy:user.id,voidedDate,
+            voidedAt:serverTimestamp(),...(replacementId?{replacementId}:{})});
+        });
+        if(alive())await load(replace?'已更正，舊紀錄已作廢。':'已作廢，不會再通報。');
+      }catch(e){
+        if(alive())message(help,shortError(e,e.message==='STALE'
+          ?'紀錄已變更，請重新讀取再試。':'未能確認更正成功，請重新讀取再試。'),true);
+      }finally{
+        writing=false;
+        if(alive()){mode.disabled=studentPick.disabled=actionPick.disabled=reason.disabled=false;repaint();formButtons();}
+      }
+    };
+    return box;
+  }
 
   function cardFor(row,id,isClosed) {
     const item=el('article',null,'hw-item');
@@ -146,8 +225,9 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
         } catch(e) {if(alive()&&item.isConnected)message(feedback,shortError(e,'無法讀取作業照片，請再試。'),true);}
         finally {view.disabled=false;}
       };
-      item.append(view,feedback,img); return item;
+      item.append(view,feedback,img,correctionFor(row,id)); return item;
     }
+    item.append(correctionFor(row,id));
     if (!writable) return item;
     const box=el('details',null,'hw-completion');
     box.append(el('summary','已補交？上傳照片結案'));
@@ -205,6 +285,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
       if (!alive()||nonce!==revision) return;
       classRecordIds=new Set(response.docs.map(d=>d.id));
       const records=response.docs.map(d=>({...d.data(),id:d.id})).filter(x=>x.classId===classId&&validDay(x.date)&&Object.hasOwn(ACTIONS,x.action)&&typeof x.student==='string');
+      classRecords=records;
       records.sort((a,b)=>b.date.localeCompare(a.date)||a.student.localeCompare(b.student,'zh-Hant'));
       const pending=records.filter(x=>x.status==='pending');
       const closed=records.filter(x=>x.status==='closed'&&(x.date===day||x.closedDate===day));
@@ -217,6 +298,18 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
         for (const row of closed) archive.append(cardFor(row,row.id,true));
         rows.append(archive);
       }
+      const voided=records.filter(x=>x.status==='voided'&&(x.date===day||x.voidedDate===day));
+      if(voided.length){
+        const audit=el('details',null,'hw-history');
+        audit.append(el('summary','所選日期的更正紀錄（'+voided.length+' 筆）'));
+        for(const row of voided){
+          const item=el('article',null,'hw-item');
+          item.append(el('h4',row.student),el('p',row.date+' · '+ACTIONS[row.action]+' · 已作廢','hw-help'),
+            el('p',(FIX_REASONS[row.voidReason]||'原因未記錄')+' · '+row.voidedDate+' · '+row.voidedBy,'hw-help'));
+          audit.append(item);
+        }
+        rows.append(audit);
+      }
       listReady=true; message(note,successText);
     } catch(e) {if(alive()&&nonce===revision) message(note,shortError(e,'無法讀取清單，請按「重新讀取」。'),true);}
     finally {if(alive()&&nonce===revision){reading=false;formButtons();}}
@@ -228,24 +321,25 @@ export function renderHomeworkFollowup(root,{db,user,classData,day,getUser}={}) 
     writing=true; formButtons(); message(note,'正在登記欠交作業…');
     let id;
     try {
-      id=await rowId(classId,day,name);
-      if(!alive())return;
-      if(!classRecordIds.has(id)) {
-        // On retries the rules allow creation but not an overwrite of an existing case.
-        await setDoc(rowRef(db,id),{classId,student:name,date:day,action:choice,status:'pending',createdBy:user.id,createdAt:serverTimestamp()});
-      }
-      if(alive()){
-        const existed=classRecordIds.has(id);
+      if(activeMatch(day,name)){
         student.value=action.value='';
-        await load(existed?'這名學生在這天已有欠交紀錄，不會重複登記。':'已登記欠交作業。');
+        await load('這名學生在這天已有欠交紀錄，不會重複登記。');
+        return;
+      }
+      id=await vacantId(day,name);
+      if(!alive())return;
+      await setDoc(rowRef(db,id),{classId,student:name,date:day,action:choice,status:'pending',createdBy:user.id,createdAt:serverTimestamp()});
+      if(alive()){
+        student.value=action.value='';
+        await load('已登記欠交作業。');
       }
     } catch(e){
       if(!alive())return;
       // After a contested insert or uncertain response, check our class only.
       await load();
-      if(alive()&&listReady)message(note,classRecordIds.has(id)
+      if(alive()&&listReady)message(note,activeMatch(day,name)
         ?'這名學生在這天已有欠交紀錄，不會重複登記。'
-        :shortError(e,'還沒確認登記成功，請重新讀取後再試。'),!classRecordIds.has(id));
+        :shortError(e,'還沒確認登記成功，請重新讀取後再試。'),!activeMatch(day,name));
     }
     finally {writing=false;if(alive())formButtons();}
   };
