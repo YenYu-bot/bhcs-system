@@ -150,14 +150,16 @@ export function renderAdminEnvironment(root,o){
       const today=day===schoolDate();
       const [records,assigns]=await Promise.all([getDocs(collection(db,'environmentDays',day,'teachers')),today?getDocs(collection(db,'environmentAssignments')):null]);
       if(!alive()||rev!==reportRev)return;
-      const map=new Map();
+      const map=new Map(), currentAreas=new Map();
       for(const doc of assigns?.docs??[]){
         if(!roster.has(doc.id))continue;
-        const a=readAreas(doc.data().areas);if(a.length)map.set(doc.id,{a,c:[],registered:false});
+        const a=readAreas(doc.data().areas);currentAreas.set(doc.id,a);if(a.length)map.set(doc.id,{a,c:[],registered:false});
       }
       for(const row of records.docs){
         const d=row.data();if(d.teacherId!==row.id||d.date!==day)throw Error('紀錄不相符');
-        map.set(row.id,{...recordData(d),registered:true,updatedAt:d.updatedAt});
+        const record=recordData(d), active=currentAreas.get(row.id)??[];
+        const changed=today&&(record.a.length!==active.length||record.a.some(area=>!active.includes(area)));
+        map.set(row.id,{...record,registered:true,changed,updatedAt:d.updatedAt});
       }
       let total=0,complete=0;
       const sorted=[...map].sort(([x],[y])=>(roster.get(x)||x).localeCompare(roster.get(y)||y,'zh-TW'));
@@ -166,11 +168,12 @@ export function renderAdminEnvironment(root,o){
         const last=typeof x.updatedAt?.toDate==='function'?x.updatedAt.toDate():Number.isFinite(x.updatedAt)?new Date(x.updatedAt):null;
         const time=last&&Number.isFinite(+last)?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(last):'';
         article.append(node('h4',roster.get(key)||key),node('p',(x.registered?'已登記'+(time?' '+time:''):'未登記')+' · '+x.c.length+'／'+x.a.length+' 個區域完成','ec-help'));
+        if(x.changed)article.append(node('p','分工已調整；此卡保留登記當時的分工。','ec-help'));
         const list=node('ul');
         for(const area of x.a)list.append(node('li',area+'：'+(x.c.includes(area)?'已完成':x.registered?'未勾選':'未登記')));
         article.append(list);rows.append(article);total+=x.a.length;complete+=x.c.length;
       }
-      say(msg,map.size?map.size+' 位老師，'+complete+'／'+total+' 個區域已完成。':today?'今天沒有教師整潔分工或登記。':'這天沒有整潔紀錄。');
+      say(msg,map.size?map.size+' 位老師，'+complete+'／'+total+' 項教師分工已完成。':today?'今天沒有教師整潔分工或登記。':'這天沒有整潔紀錄。');
     }catch(e){if(alive()&&rev===reportRev)say(msg,friendly(e,'無法讀取完成狀態，請按「重新讀取」。'),true);}
   };
   teacher.onchange=select;date.onchange=refresh.onclick=reportLoad;
