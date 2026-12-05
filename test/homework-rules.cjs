@@ -1,0 +1,67 @@
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
+const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serverTimestamp,writeBatch}=require('firebase/firestore');
+const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+const prev=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date(Date.now()-86400000));
+const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date(Date.now()+86400000));
+(async()=>{
+  if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
+  const env=await initializeTestEnvironment({projectId:'demo-bhcs-cleaning',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
+  try {
+    await env.withSecurityRulesDisabled(async c=>{
+      const db=c.firestore();
+      for(const id of ['owner','co','other','expired'])await setDoc(doc(db,'teachers',id),{userId:id});
+      await setDoc(doc(db,'classes','c1'),{teacherId:'owner',students:['合成學生','另一位'],memberIds:['co','expired'],members:[{teacherId:'co',type:'co'},{teacherId:'expired',type:'sub',to:prev}]});
+      await setDoc(doc(db,'classes','c2'),{teacherId:'other',students:['合成學生'],memberIds:[]});
+      await setDoc(doc(db,'classes','c3'),{teacherId:'owner',students:['合成學生'],archived:true});
+    });
+    const as=id=>env.authenticatedContext(id,{email:id+'@bhcs.local'}).firestore();
+    const [owner,co,other,expired,admin]=['owner','co','other','expired','admin'].map(as),guest=env.unauthenticatedContext().firestore();
+    const key=s=>createHash('sha256').update(s).digest('hex');
+    const record=(db,n='one')=>doc(db,'homeworkFollowups',key(n));
+    const proof=(db,n='one')=>doc(db,'homeworkFollowups',key(n),'evidence','work');
+    const row=(changes={})=>({classId:'c1',date:today,student:'合成學生',action:'copy',status:'pending',createdBy:'owner',createdAt:serverTimestamp(),...changes});
+    const close=(actor='owner',date=today)=>({status:'closed',closedBy:actor,closedDate:date,closedAt:serverTimestamp()});
+    const photo={image:'data:image/jpeg;base64,/9j/2Q=='};
+    const finish=(db,n='one',data=close(),evidence=photo)=>{
+      const b=writeBatch(db);b.update(record(db,n),data);b.set(proof(db,n),evidence);return b.commit();
+    };
+    await assertFails(setDoc(record(owner,'future'),row({date:next})));
+    await assertFails(setDoc(record(owner,'archived'),row({classId:'c3'})));
+    await assertFails(setDoc(record(owner,'name'),row({student:'不在名單'})));
+    await assertFails(setDoc(record(owner,'action'),row({action:'unknown'})));
+    await assertFails(setDoc(record(other,'forged'),row({createdBy:'other'})));
+    await assertFails(setDoc(record(expired,'expired'),row({createdBy:'expired'})));
+    await assertSucceeds(setDoc(record(owner),row()));
+    await assertFails(setDoc(record(owner),row()));
+    await assertSucceeds(getDoc(record(owner)));
+    await assertSucceeds(getDoc(record(co)));
+    await assertSucceeds(getDoc(record(admin)));
+    await assertFails(getDoc(record(other)));
+    await assertFails(getDoc(record(expired)));
+    await assertFails(getDoc(record(guest)));
+    await assertSucceeds(getDocs(query(collection(owner,'homeworkFollowups'),where('classId','==','c1'))));
+    await assertSucceeds(getDocs(query(collection(co,'homeworkFollowups'),where('classId','==','c1'))));
+    await assertFails(getDocs(collection(owner,'homeworkFollowups')));
+    await assertFails(updateDoc(record(owner),close()));
+    await assertFails(setDoc(proof(owner),photo));
+    await assertFails(finish(owner,'one',close(),{image:'data:image/png;base64,abcd'}));
+    await assertFails(finish(owner,'one',close(),{image:'data:image/jpeg;base64,'+'a'.repeat(250000)}));
+    await assertFails(finish(owner,'one',close('owner',prev)));
+    await assertFails(finish(owner,'one',{...close(),action:'test'}));
+    await assertFails(finish(other,'one',close('other')));
+    await assertSucceeds(finish(co,'one',close('co')));
+    assert.equal((await assertSucceeds(getDoc(record(owner)))).data().status,'closed');
+    assert.deepEqual((await assertSucceeds(getDoc(proof(admin)))).data(),photo);
+    await assertFails(getDoc(proof(other)));
+    await assertFails(getDoc(proof(guest)));
+    await assertFails(deleteDoc(record(owner)));
+    await assertFails(deleteDoc(proof(admin)));
+    await assertFails(setDoc(proof(owner),photo));
+    await assertSucceeds(setDoc(record(owner,'two'),row({student:'另一位',action:'test',date:prev})));
+    await assertSucceeds(finish(admin,'two',close('admin'),{image:'data:image/jpeg;base64,/9j/'+'A'.repeat(200000)}));
+    console.log('Homework rules: scoped roster, private photos, atomic closure and historical retention PASS.');
+  } finally { await env.cleanup(); }
+})().catch(e=>{console.error(e);process.exit(1)});

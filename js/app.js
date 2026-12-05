@@ -2,10 +2,11 @@
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 事件綁定走 inline onclick="fn()"，所以對外函式都掛在 window.*。
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, resetClassroomDuty, classroomDutyHasUnsavedChanges } from './classroom-duty.mjs?v=20261205-inline-duty';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-daily-duty';
+import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-cleaning-all';
 
 // ── Firebase（bhcs-system）──
@@ -255,9 +256,10 @@ window.logout = async function() {
   if (window.ctResetState) window.ctResetState();
   resetClassroomDuty();
   resetEnvironmentCleaning();
+  resetHomeworkFollowup();
   const environmentPanel = document.getElementById('adminEnvironmentPanel');
   if (environmentPanel) environmentPanel.open = false;
-  if (document.getElementById('admin-tab-duty')?.style.display === 'block') {
+  if (['duty','homework'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
     const firstTab = document.getElementById('adminTab0');
     if (firstTab) adminSwitchTab('overview', firstTab);
   }
@@ -356,6 +358,32 @@ window.switchTab = function(name, el) {
   if (name === 'contacts') renderTeacherContacts();
 };
 
+function renderHomeworkDiary(){
+  if(!currentUser||currentUser.isAdmin)return;
+  const classId=document.getElementById('journalClassSelect')?.value;
+  const day=document.getElementById('fDate')?.value;
+  renderHomeworkFollowup(document.getElementById('teacherHomeworkFollowup'),{
+    db,user:currentUser,classData:myClasses.find(cls=>cls._id===classId),day,getUser:()=>currentUser
+  });
+}
+function renderHomeworkAdmin(){
+  if(!currentUser?.isAdmin)return;
+  const select=document.getElementById('adminHomeworkClass');
+  const date=document.getElementById('adminHomeworkDate');
+  if(!select||!date)return;
+  date.max=journalTaipeiDate();
+  if(!date.value||date.value>date.max)date.value=date.max;
+  const previous=select.value;
+  const first=new Option('請選擇班級','');
+  select.replaceChildren(first,...allClasses.map(cls=>new Option((cls.name||cls._id)+(cls.archived?'（已封存）':''),cls._id)));
+  if(allClasses.some(cls=>cls._id===previous))select.value=previous;
+  const show=()=>renderHomeworkFollowup(document.getElementById('adminHomeworkFollowup'),{
+    db,user:currentUser,classData:allClasses.find(cls=>cls._id===select.value),day:date.value,getUser:()=>currentUser
+  });
+  select.onchange=date.onchange=show;
+  show();
+}
+
 function renderEnvironmentHome(admin) {
   const root = document.getElementById(admin?'adminEnvironment':'teacherEnvironment');
   if (!root || !currentUser || !!currentUser.isAdmin !== admin) return;
@@ -364,28 +392,25 @@ function renderEnvironmentHome(admin) {
 
 function renderDutyTab(admin) {
   if (!currentUser || !!currentUser.isAdmin !== admin) return;
-  const ref = (classId, key) => doc(db, 'classes', classId, 'classroomDuty', key);
-  const context = admin ? null : {
-    classId:document.getElementById('journalClassSelect').value,
-    date:document.getElementById('fDate').value
-  };
-  renderClassroomDuty(document.getElementById(admin ? 'adminClassroomDuty' : 'teacherClassroomDuty'), {
-    context,
-    user:currentUser,
-    getUser:()=>currentUser,
-    classes:admin ? allClasses : myClasses,
-    api:{
-      read:(classId,key)=>getDocFromServer(ref(classId,key)),
-      write:(classId,key,data,expected,signature,change)=>runTransaction(db,async tx=>{
-        const target=ref(classId,key);
-        if(signature(await tx.get(target))!==expected) {
-          const err=new Error('Duty record changed'); err.code='duty-changed'; throw err;
-        }
-        if(change==='withdraw')tx.update(target,{withdrawn:true,withdrawnBy:data.updatedBy,withdrawnAt:serverTimestamp()});
-        else if(change==='restore')tx.update(target,{withdrawn:false});
-        else tx.set(target,data,{merge:true});
-      })
-    }
+  if (admin) {
+    renderClassroomDuty(document.getElementById('adminClassroomDuty'), {
+      user:currentUser, getUser:()=>currentUser, classes:allClasses, allEntries, teachers,
+      readLegacy:(classId,key)=>getDocFromServer(doc(db,'classes',classId,'classroomDuty',key)),
+      today:journalTaipeiDate()
+    });
+    return;
+  }
+  renderHomeworkDiary();
+  const classId=document.getElementById('journalClassSelect').value;
+  const cls=myClasses.find(c=>c._id===classId);
+  const date=document.getElementById('fDate').value;
+  renderDailyClassroomDuty(document.getElementById('teacherClassroomDuty'), {
+    user:currentUser, getUser:()=>currentUser, cls, date, explicitEdit:editingJournal, openExisting:openJournalEntry,
+    readEntries:async (id,day)=>(await getDocsFromServer(query(collection(db,'entries'),where('classId','==',id),where('date','==',day))))
+      .docs.map(d=>({_id:d.id,...d.data()})),
+    readTeachers:async ()=>(await getDocsFromServer(collection(db,'teachers'))).docs.map(d=>{
+      const {userId,name}=d.data(); return {userId,name};
+    })
   });
 }
 
@@ -736,10 +761,8 @@ window.saveEntry = async function() {
   const date = explicitEdit ? explicitEdit.date : selectedDate;
   if (!cls)  { showToast('請選擇班級','error'); return; }
   if (!explicitEdit && !validJournalISO(date)) { showToast('請選擇完整上課日期','error'); return; }
-  if (classroomDutyHasUnsavedChanges(document.getElementById('teacherClassroomDuty'))) {
-    showToast('值日生名單尚未儲存，請先按「儲存值日生」。','error');
-    return;
-  }
+  const duty = validJournalISO(date) ? getDailyClassroomDuty(document.getElementById('teacherClassroomDuty'), clsId, date) : null;
+  if (duty?.error) { showToast(duty.error,'error'); return; }
 
   const entry = {
     teacherId:currentUser.id, teacherName:currentUser.name,
@@ -754,25 +777,38 @@ window.saveEntry = async function() {
     todayHomework: document.getElementById('fHomework')?.value||'',
     nextExam:      document.getElementById('fNextExam')?.value||'',
     notes:         document.getElementById('fNotes')?.value||'',
+    ...(duty ? {classroomDuty:duty.value} : {}),
     savedAt:Date.now()
   };
 
   showLoading('儲存至雲端...');
   try {
-    const existing = explicitEdit || entries.find(e => e.date === date && e.classId === clsId);
-    if (existing?._id) {
-      // 共用日誌：保留原始填寫者，另外記錄最後編輯者，避免歸屬被協作老師覆蓋
-      const patch = { ...entry };
-      if (existing.teacherId && existing.teacherId !== currentUser.id) {
-        patch.teacherId      = existing.teacherId;
-        patch.teacherName    = existing.teacherName;
-        patch.lastEditedBy   = currentUser.id;
-        patch.lastEditedName = currentUser.name;
+    const existing = explicitEdit || duty?.existing;
+    const id = existing?._id || dailyJournalId(clsId,date);
+    const ref = doc(db,'entries',id);
+    await runTransaction(db,async tx=>{
+      const snap=await tx.get(ref);
+      const previous=snap.exists()?snap.data():null;
+      // New entries use the class/date key so two teachers cannot create duplicate journals.
+      // Existing random IDs remain untouched; reject a concurrent edit instead of overwriting it.
+      if ((!existing && previous) || (existing && (!previous || previous.classId!==clsId || previous.date!==date ||
+          previous.savedAt!==existing.savedAt || previous.editedAt!==existing.editedAt || previous.teacherId!==existing.teacherId ||
+          JSON.stringify(previous.classroomDuty)!==JSON.stringify(existing.classroomDuty)))) {
+        const conflict=new Error('日誌已被更新，請重新載入後再儲存。');
+        conflict.code='daily-journal-conflict';
+        throw conflict;
       }
-      await updateDoc(doc(db,'entries',existing._id), patch);
-    } else {
-      await addDoc(collection(db,'entries'), entry);
-    }
+      if (previous) {
+        const patch={...entry};
+        if (previous.teacherId && previous.teacherId!==currentUser.id) {
+          patch.teacherId=previous.teacherId;
+          patch.teacherName=previous.teacherName;
+          patch.lastEditedBy=currentUser.id;
+          patch.lastEditedName=currentUser.name;
+        }
+        tx.update(ref,patch);
+      } else tx.set(ref,entry);
+    });
     showToast('☁️ 已儲存至雲端！');
     document.getElementById('journalClassSelect').value = '';
     _lastSelectedClassId = null;
@@ -910,8 +946,9 @@ window.toggleE = i => {
   document.getElementById('body-'+i).classList.toggle('open');
   document.getElementById('chev-'+i).classList.toggle('open');
 };
-window.editEntry = function(i) {
-  const e   = entries[i];
+window.editEntry = i => openJournalEntry(entries[i]);
+function openJournalEntry(e) {
+  if (!e) return;
   const cls = myClasses.find(c => c._id === e.classId);
   if (!cls || !e._id) { showToast('目前無法編輯這筆班級日誌','error'); return; }
   editingJournal = e;
@@ -943,7 +980,7 @@ window.editEntry = function(i) {
   renderDutyTab(false);
   document.querySelectorAll('#appPage .tab')[0].click();
   window.scrollTo(0,0);
-};
+}
 window.cancelJournalEdit = function() {
   _lastSelectedClassId = null;
   onClassSelect();
@@ -1253,7 +1290,7 @@ window.printReport = function(outputId='reportOutput') {
 
 // ── ADMIN ──
 window.adminSwitchTab = function(name, el) {
-  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
+  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','homework'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
   document.querySelectorAll('#adminPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('admin-tab-'+name).style.display='block';
   el.classList.add('active');
@@ -1275,6 +1312,7 @@ window.adminSwitchTab = function(name, el) {
   if (name==='tasks')   renderAdminTasks();
   if (name==='contacts') renderAdminContacts();
   if (name==='duty') renderDutyTab(true);
+  if (name==='homework') renderHomeworkAdmin();
 };
 
 async function adminLoadAll() {
@@ -1284,6 +1322,7 @@ async function adminLoadAll() {
   // 提醒邏輯需要班級成員資料（共同授課／職務代理）
   try { const s=await getDocs(collection(db,'classes')); allClasses=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(a.name||'').localeCompare(b.name||'')); } catch(e) { console.error(e); }
   if (document.getElementById('admin-tab-duty').style.display === 'block') renderDutyTab(true);
+  if (document.getElementById('admin-tab-homework').style.display === 'block') renderHomeworkAdmin();
   await loadSchedule();
   await loadClosures();
   // 電訪「需主管關注」未處理數（只撈旗標紀錄，很少）

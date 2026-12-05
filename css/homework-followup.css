@@ -1,0 +1,15 @@
+.hw-card{margin-block:0 16px;min-inline-size:0}
+.hw-card h3,.hw-card h4{margin:0 0 6px}
+.hw-help,.hw-status{font-size:.88rem;line-height:1.5;margin:4px 0 10px;color:var(--muted);overflow-wrap:anywhere}
+.hw-status:empty{display:none}
+.hw-card .hw-status[data-error=true]{color:var(--red)}
+.hw-actions,.hw-files{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin-block:10px}
+.hw-field{flex:1 1 150px;min-inline-size:0;display:block;max-inline-size:100%}
+.hw-field select,.hw-field input{display:block;inline-size:100%;min-inline-size:0;max-inline-size:100%;color:inherit}
+.hw-card button{min-block-size:44px}
+.hw-list{display:grid;gap:8px}
+.hw-item{padding:12px;border:1px solid var(--border);border-radius:10px;overflow-wrap:anywhere}
+.hw-completion summary,.hw-history>summary{cursor:pointer;font-size:.9rem;font-weight:700;min-block-size:44px;align-content:center}
+.hw-history .hw-item+.hw-item{margin-block-start:8px}
+.hw-proof{max-inline-size:100%;max-block-size:480px;object-fit:contain;margin-block:8px}
+.hw-proof[hidden]{display:none}
