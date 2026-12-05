@@ -387,6 +387,29 @@ function environmentPreviousDay_(iso) {
   return new Date(Date.parse(iso+'T00:00:00Z')-86400000).toISOString().slice(0,10);
 }
 
+function environmentWorkday_(iso) {
+  var day = new Date(iso+'T00:00:00Z').getUTCDay();
+  return day >= 1 && day <= 5;
+}
+
+function environmentAfterWorkdays_(iso, count) {
+  while (count > 0) {
+    iso = new Date(Date.parse(iso+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+    if (environmentWorkday_(iso)) count--;
+  }
+  return iso;
+}
+
+function environmentHistoryDays_(iso) {
+  var out = [], count = 2;
+  while (count > 0) {
+    iso = environmentPreviousDay_(iso);
+    out.push(iso);
+    if (environmentWorkday_(iso)) count--;
+  }
+  return out;
+}
+
 function environmentSameAreas_(left, right) {
   return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
     left.every(function (x) { return right.indexOf(x) !== -1; }) &&
@@ -394,12 +417,17 @@ function environmentSameAreas_(left, right) {
 }
 
 function environmentSummary_(iso, teachers) {
-  var names = Object.create(null);
+  if (!environmentWorkday_(iso)) return '🧹 教師環境整潔：週六、週日不計入清掃期限，不發逾期提醒。';
+  var baseline = '2026-12-04'; // Same start date as the teacher home page; no retroactive overdue flags.
+  var names = Object.create(null), starts = Object.create(null);
   var exempt = ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013'];
   teachers.forEach(function (t) {
     var id = t.userId;
     if (typeof id === 'string' && /^[a-z0-9._-]{2,30}$/.test(id) && exempt.indexOf(id) === -1) {
       names[id] = t.name || id;
+      if (typeof t.createdAt === 'number' && isFinite(t.createdAt) && t.createdAt > 0) {
+        starts[id] = environmentPreviousDay_(new Date(t.createdAt+8*3600000).toISOString().slice(0,10));
+      }
     }
   });
   if (!Object.keys(names).length) return '🧹 教師環境整潔：沒有需登記的教師帳號。';
@@ -408,7 +436,7 @@ function environmentSummary_(iso, teachers) {
     if (names[r._id] && r.teacherId === r._id && Array.isArray(r.areas)) areasById[r._id] = r.areas;
   });
   var plan = Object.keys(names).map(function (id) { return {_id:id, areas:areasById[id] || []}; });
-  var yesterday = environmentPreviousDay_(iso);
+  var historyDays = environmentHistoryDays_(iso);
   function byDay(day) {
     var out = Object.create(null);
     fsList_('environmentDays/' + day + '/teachers').forEach(function (r) {
@@ -419,23 +447,46 @@ function environmentSummary_(iso, teachers) {
   function done(row, areas) {
     return row && environmentSameAreas_(row.areas,areas) && environmentSameAreas_(row.completed,areas);
   }
-  var now = byDay(iso), prior = byDay(yesterday);
-  var finished = 0, resting = 0, missing = [], changed = [];
+  var now = byDay(iso), prior = historyDays.map(byDay);
+  var finished = 0, resting = 0, missing = [], changed = [], overdue = [];
   plan.forEach(function (r) {
     var row = now[r._id];
     if (done(row,r.areas)) { finished++; return; }
     if (row && !environmentSameAreas_(row.areas,r.areas)) { changed.push(names[r._id]); return; }
-    if (done(prior[r._id],r.areas)) { resting++; return; }
-    missing.push(names[r._id]);
+    var anchor = starts[r._id] > baseline ? starts[r._id] : baseline;
+    for (var i = 0; i < prior.length; i++) {
+      if (done(prior[i][r._id],r.areas)) {
+        if (historyDays[i] > anchor) anchor = historyDays[i];
+        break;
+      }
+    }
+    var dueOn = environmentAfterWorkdays_(anchor,2);
+    if (iso < dueOn) resting++;
+    else if (iso === dueOn) missing.push(names[r._id]);
+    else overdue.push(names[r._id]);
   });
   function nameLine(label, list) {
     if (!list.length) return '';
     var prefix = list.slice(0,8).map(function (n) { return String(n).slice(0,20); }).join('、');
     return '\n' + label + '：' + prefix + (list.length > 8 ? ' 等 ' + list.length + ' 位' : '');
   }
+  function overdueLine(list) {
+    if (!list.length) return '';
+    var room = 800, shown = [];
+    for (var i = 0; i < list.length; i++) {
+      var label = String(list[i]).replace(/\s+/g,' ').trim().slice(0,30);
+      if (label.length+1 > room) break;
+      room -= label.length+1;
+      shown.push(label);
+    }
+    var extra = list.length - shown.length;
+    return '\n⚠️ 超過 2 個工作日未清掃，今天務必完成：' + shown.join('、') +
+      (extra ? '；另有 ' + extra + ' 位，請至主管頁看完整名單' : '');
+  }
   return '🧹 教師環境整潔：今日完成 ' + finished + ' 位、未到期 ' + resting + ' 位、待打掃 ' +
-    missing.length + ' 位' + (changed.length ? '、分工調整待確認 ' + changed.length + ' 位' : '') + '。' +
-    nameLine('待打掃',missing) + nameLine('分工調整待確認',changed);
+    missing.length + ' 位、逾期 ' + overdue.length + ' 位' +
+    (changed.length ? '、分工調整待確認 ' + changed.length + ' 位' : '') + '。' +
+    overdueLine(overdue) + nameLine('待打掃',missing) + nameLine('分工調整待確認',changed);
 }
 
 /**
