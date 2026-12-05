@@ -110,7 +110,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
         for (const id of available) {
           const row=el('label'), check=el('input');
           check.type='checkbox';
-          check.checked=previous.includes(id);
+          check.defaultChecked=previous.includes(id);
           const active=available.includes(id);
           row.append(check,el('span',label(id,active)));
           grid.append(row);

@@ -161,9 +161,10 @@
       <div id="teacherEnvironment" class="ec-home"></div>
       <div class="card">
         <div class="card-title">① 選擇班級</div>
-        <select class="select-input" id="journalClassSelect" onchange="onClassSelect()" onfocus="_lastSelectedClassId=null">
+        <select class="select-input" id="journalClassSelect" onchange="onClassSelect()" aria-describedby="journalRosterNote">
           <option value="">-- 請選擇班級 --</option>
         </select>
+        <p id="journalRosterNote" role="status" style="font-size:13px;color:var(--muted)">正在讀取班級…</p>
         <div id="selectedClassInfo" style="margin-top:10px;display:none;font-size:13px;color:var(--muted);"></div>
         <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <span style="font-size:12px;color:var(--muted)">今天停課？登記後就不會被催填日誌</span>
@@ -174,7 +175,7 @@
 
       <div id="journalForm" style="display:none;">
         <div class="field-row">
-          <div><label class="field-label">日期</label><input class="field-input" type="date" id="fDate" onchange="updateJournalWeekday()" aria-describedby="journalDateNote"><small id="journalDateNote"></small> <button type="button" class="btn btn-ghost btn-sm" id="cancelJournalEdit" hidden onclick="cancelJournalEdit()">取消編輯</button></div>
+          <div><label class="field-label">日期</label><input class="field-input" type="date" id="fDate" onchange="changeJournalDate()" aria-describedby="journalDateNote"><small id="journalDateNote"></small> <button type="button" class="btn btn-ghost btn-sm" id="cancelJournalEdit" hidden onclick="cancelJournalEdit()">取消編輯</button></div>
           <div><label class="field-label">星期</label>
             <select class="select-input" id="fWeekday" disabled>
               <option value="">選擇</option>
@@ -242,7 +243,7 @@
           <div class="field-wrap" style="margin-bottom:0"><label class="field-label">其他備註</label><input class="field-input" id="fNotes"></div>
         </div>
 
-        <div id="teacherClassroomDuty"></div>
+        <div id="teacherClassroomDuty" tabindex="-1"></div>
         <div id="teacherHomeworkFollowup"></div>
         <button class="save-btn" onclick="saveEntry()" aria-label="儲存日誌至雲端">☁️ 儲存至雲端</button>
       </div>
@@ -337,8 +338,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261205-student-dashboard"></script>
-<script type="module" src="js/contacts.js?v=20261205-student-dashboard"></script>
+<script type="module" src="js/app.js?v=20261205-teacher-onboarding"></script>
+<script type="module" src="js/contacts.js?v=20261205-teacher-onboarding"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -992,6 +993,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261205-student-dashboard"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261205-teacher-onboarding"></script>
 </body>
 </html>

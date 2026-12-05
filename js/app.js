@@ -5,11 +5,11 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-duty-overview';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261205-student-dashboard';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-student-dashboard';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
 // ── Firebase（bhcs-system）──
@@ -139,6 +139,27 @@ let homework        = {}; // 'good'|'partial'|'missing'
 let classRating     = {};
 let _lastSelectedClassId = null;
 let editingJournal = null;
+let cleanJournal = null;
+let enteredDay = '';
+let rosterLoadState = 'loading';
+const journalFields = ['fProgress','fHomework','fNextExam','fNotes'];
+function journalSnapshot() {
+  const form=document.getElementById('journalForm');
+  return JSON.stringify([attendance,homework,classRating,exams,journalFields.map(id=>document.getElementById(id).value),
+    [...form.querySelectorAll('#examsContainer input, #examsContainer select')].map(e=>e.value)]);
+}
+function journalHasDraft() {
+  if(cleanJournal===null)return false;
+  const dutyRoot=document.getElementById('teacherClassroomDuty');
+  const changedDuty=dutyRoot.querySelector('[aria-pressed="true"]')||[...dutyRoot.querySelectorAll('input[type="checkbox"]')].some(x=>x.checked!==x.defaultChecked);
+  return Boolean(changedDuty)||cleanJournal!==journalSnapshot();
+}
+function journalCanDiscard() {
+  return !journalHasDraft()||window.confirm('這份教室日誌尚未儲存。確定捨棄未儲存的內容？');
+}
+window.addEventListener('beforeunload', event=>{
+  if(journalHasDraft()){event.preventDefault();event.returnValue='';}
+});
 
 // admin state
 let allEntries      = [];
@@ -254,7 +275,17 @@ onAuthStateChanged(auth, user => {
 });
 
 window.logout = async function() {
+  if(!journalCanDiscard())return;
   try { await signOut(auth); } catch(e) { console.error(e); }
+  cleanJournal=null;enteredDay='';rosterLoadState='loading';
+  document.getElementById('journalForm').style.display='none';
+  document.getElementById('journalClassSelect').replaceChildren(new Option('-- 請選擇班級 --',''));
+  document.getElementById('selectedClassInfo').textContent='';
+  document.getElementById('selectedClassInfo').style.display='none';
+  for(const id of ['attendanceGrid','homeworkGrid','ratingGrid','examsContainer'])document.getElementById(id).replaceChildren();
+  journalFields.forEach(id=>{document.getElementById(id).value='';});
+  currentStudents=[];attendance={};homework={};classRating={};exams=[];
+  showJournalRosterState();
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
   closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
   if (window.ctResetState) window.ctResetState();
@@ -461,7 +492,7 @@ async function loadStudentTasks(user,today,alive) {
       }
     }catch{failures++;}
   });
-  return {items,failures};
+  return {items,failures,classCount:classes.length};
 }
 function dashboardStale(){
   const e=new Error('STALE');e.code='STALE';return e;
@@ -612,14 +643,24 @@ function hasClassAccess(cls, userId, iso) {
   return (!m.from || m.from <= d) && (!m.to || d <= m.to);
 }
 
+function showJournalRosterState() {
+  const note=document.getElementById('journalRosterNote');
+  if(!note)return;
+  note.textContent=rosterLoadState==='error'?'目前讀不到班級，請用上方的重新整理再試。':
+    rosterLoadState==='loading'?'正在讀取班級…':!myClasses.length?'尚未分配班級，請聯絡主管。':'';
+  note.hidden=!note.textContent;
+}
 async function loadClasses() {
+  const user=currentUser;
+  if(!user||user.isAdmin)return;
+  rosterLoadState='loading';showJournalRosterState();
   try {
     // 兩個查詢：我主導的 + 我是成員的（Firestore 沒有 OR，只能分開撈再合併）
     const [ownSnap, memberSnap] = await Promise.all([
-      getDocs(query(collection(db,'classes'), where('teacherId','==',currentUser.id))),
-      getDocs(query(collection(db,'classes'), where('memberIds','array-contains',currentUser.id)))
-        .catch(() => ({ docs: [] }))
+      getDocsFromServer(query(collection(db,'classes'), where('teacherId','==',user.id))),
+      getDocsFromServer(query(collection(db,'classes'), where('memberIds','array-contains',user.id)))
     ]);
+    if(currentUser!==user)return;
     const byId = {};
     [...ownSnap.docs, ...memberSnap.docs].forEach(d => { byId[d.id] = {_id:d.id, ...d.data()}; });
 
@@ -627,8 +668,13 @@ async function loadClasses() {
       .filter(c => !c.archived)
       .filter(c => hasClassAccess(c, currentUser.id))
       .sort((a,b) => (a.createdAt||0)-(b.createdAt||0));
+    rosterLoadState='ready';showJournalRosterState();
     refreshClassSelect();
-  } catch(e) { console.error('loadClasses:', e); }
+    if(document.getElementById('tab-classes').style.display==='block')renderClassList();
+  } catch(e) {
+    if(currentUser===user){rosterLoadState='error';showJournalRosterState();if(document.getElementById('tab-classes').style.display==='block')renderClassList();}
+    console.error('loadClasses:', e);
+  }
 }
 
 function refreshClassSelect() {
@@ -640,10 +686,14 @@ function refreshClassSelect() {
   if (previousId && myClasses.some(c => c._id === previousId)) {
     sel.value = previousId;
     if (_lastSelectedClassId !== previousId) onClassSelect();
-    else renderDutyTab(false);
+    else if(!journalHasDraft())renderDutyTab(false);
     return;
   }
-  if (previousId) onClassSelect();
+  if (previousId) {
+    const lost=journalHasDraft();
+    cleanJournal=null;onClassSelect();
+    if(lost)showToast('這個班級已無法編輯，未儲存內容不能寫入。','error');
+  }
   // Auto-select one class without a delayed callback that could reset an entered date.
   if (myClasses.length === 1) {
     sel.value = myClasses[0]._id;
@@ -654,7 +704,7 @@ function refreshClassSelect() {
 function renderClassList() {
   const el = document.getElementById('classList');
   if (!myClasses.length) {
-    el.innerHTML = '<div class="empty"><div class="empty-icon">🏫</div><div>還沒有班級</div></div>';
+    el.textContent=rosterLoadState==='error'?'目前讀不到班級，請重新整理。':rosterLoadState==='loading'?'正在讀取班級…':'尚未分配班級，請聯絡主管。';
     return;
   }
   el.innerHTML = myClasses.map(c => `
@@ -732,10 +782,17 @@ window.deleteClass = async function(id, name) {
 };
 
 // ── JOURNAL FORM ──
-window.onClassSelect = function() {
-  const id  = document.getElementById('journalClassSelect').value;
-  if (!id) { document.getElementById('journalForm').style.display='none'; _lastSelectedClassId=null; editingJournal=null; renderDutyTab(false); return; }
-  if (id === _lastSelectedClassId) return; // already loaded
+window.onClassSelect = function(force=false, day=null) {
+  const select=document.getElementById('journalClassSelect');
+  const id=select.value;
+  if(!force&&id===_lastSelectedClassId)return;
+  if(!force&&!journalCanDiscard()){select.value=_lastSelectedClassId||'';return;}
+  cleanJournal=null;
+  if(!id){
+    document.getElementById('journalForm').style.display='none';
+    document.getElementById('selectedClassInfo').style.display='none';
+    _lastSelectedClassId=null;editingJournal=null;enteredDay='';renderDutyTab(false);return;
+  }
   _lastSelectedClassId = id;
   editingJournal = null;
   const cls = myClasses.find(c => c._id === id);
@@ -748,7 +805,8 @@ window.onClassSelect = function() {
   examIdCounter=1;
 
   document.getElementById('fDate').disabled = false;
-  document.getElementById('fDate').value = journalTaipeiDate();
+  enteredDay=day??journalTaipeiDate();
+  document.getElementById('fDate').value = enteredDay;
   document.getElementById('journalDateNote').textContent = '';
   document.getElementById('cancelJournalEdit').hidden = true;
   updateJournalWeekday();
@@ -763,6 +821,7 @@ window.onClassSelect = function() {
   if (journalForm) journalForm.style.display = 'block';
 
   renderAttendance(); renderHomework(); renderRatingGrid(); renderExams();
+  cleanJournal=journalSnapshot();
 };
 
 // ── MULTI-EXAM SYSTEM ──
@@ -948,7 +1007,13 @@ window.saveEntry = async function() {
   if (!cls)  { showToast('請選擇班級','error'); return; }
   if (!explicitEdit && !validJournalISO(date)) { showToast('請選擇完整上課日期','error'); return; }
   const duty = validJournalISO(date) ? getDailyClassroomDuty(document.getElementById('teacherClassroomDuty'), clsId, date) : null;
-  if (duty?.error) { showToast(duty.error,'error'); return; }
+  if (duty?.error) {
+    showToast(duty.error,'error');
+    const root=document.getElementById('teacherClassroomDuty');
+    root.scrollIntoView({block:'center'});
+    (root.querySelector('input:not(:disabled),button:not([hidden]):not(:disabled)')||root).focus({preventScroll:true});
+    return;
+  }
 
   const entry = {
     teacherId:currentUser.id, teacherName:currentUser.name,
@@ -995,6 +1060,7 @@ window.saveEntry = async function() {
         tx.update(ref,patch);
       } else tx.set(ref,entry);
     });
+    cleanJournal=null;enteredDay='';
     showToast('☁️ 已儲存至雲端！');
     document.getElementById('journalClassSelect').value = '';
     _lastSelectedClassId = null;
@@ -1137,6 +1203,7 @@ function openJournalEntry(e) {
   if (!e) return;
   const cls = myClasses.find(c => c._id === e.classId);
   if (!cls || !e._id) { showToast('目前無法編輯這筆班級日誌','error'); return; }
+  if(!journalCanDiscard())return;
   editingJournal = e;
   document.getElementById('journalClassSelect').value = e.classId||'';
   _lastSelectedClassId = e.classId;
@@ -1163,13 +1230,14 @@ function openJournalEntry(e) {
   setVal('fHomework',   e.todayHomework);
   setVal('fNextExam',   e.nextExam);
   setVal('fNotes',      e.notes);
+  enteredDay=document.getElementById('fDate').value;
+  cleanJournal=journalSnapshot();
   renderDutyTab(false);
   document.querySelectorAll('#appPage .tab')[0].click();
   window.scrollTo(0,0);
 }
 window.cancelJournalEdit = function() {
-  _lastSelectedClassId = null;
-  onClassSelect();
+  if(journalCanDiscard())onClassSelect(true);
 };
 window.delEntry = async function(i) {
   if (!confirm('確定刪除此日誌？')) return;
@@ -1231,6 +1299,13 @@ function journalTaipeiDate(now = Date.now()) {
 function journalWeekday(date) {
   return validJournalISO(date) ? '日一二三四五六'[new Date(date + 'T00:00:00Z').getUTCDay()] : '';
 }
+window.changeJournalDate=function(){
+  const field=document.getElementById('fDate');
+  const next=field.value;
+  if(next===enteredDay)return;
+  if(!journalCanDiscard()){field.value=enteredDay;return;}
+  onClassSelect(true,next);
+};
 window.updateJournalWeekday = function() {
   const field = document.getElementById('fWeekday');
   if (field) field.value = journalWeekday(document.getElementById('fDate').value);
