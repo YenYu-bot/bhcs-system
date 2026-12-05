@@ -6,7 +6,7 @@ import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDoc, get
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, resetClassroomDuty, classroomDutyHasUnsavedChanges } from './classroom-duty.mjs?v=20261205-inline-duty';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-reminder';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-cleaning-all';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。

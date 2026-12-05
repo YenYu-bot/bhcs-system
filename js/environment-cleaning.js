@@ -2,12 +2,13 @@
 import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 
 const MAX_AREAS=6;
+const needsCleaning=id=>typeof id==='string'&&/^[a-z0-9._-]{2,30}$/.test(id)&&id!=='admin'&&id!=='bhcst0001';
 const own=new Map();
 let teacherTimer;
 const unique=a=>[...new Set(a)];
 const equalAreas=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 const offsetDay=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
-const finished=(row,areas)=>row&&areas.length>0&&equalAreas(row.a,areas)&&equalAreas(row.c,areas);
+const finished=(row,areas)=>row&&equalAreas(row.a,areas)&&equalAreas(row.c,areas);
 function cleanState(areas,today,yesterday){
   return finished(today,areas)?'done':(today&&!equalAreas(today.a,areas))?'changed':finished(yesterday,areas)?'tomorrow':'due';
 }
@@ -40,7 +41,7 @@ function readAreas(x){
 }
 function recordData(d){
   const a=readAreas(d.areas), c=readAreas(d.completed);
-  if(!a.length||c.some(v=>!a.includes(v)))throw Error('完成紀錄與分工不符，請聯絡主管。');
+  if(c.some(v=>!a.includes(v)))throw Error('完成紀錄與分工不符，請聯絡主管。');
   return {a,c};
 }
 function context(root,o,admin){
@@ -61,6 +62,7 @@ const friendly=(e,fallback)=>e?.code==='permission-denied'?'目前沒有權限�
 export function renderTeacherEnvironment(root,o){
   const alive=context(root,o,false);if(!alive)return;
   const {db,user}=o, id=user.id;
+  if(!needsCleaning(id))return;
   const panel=card('請記得打掃負責的環境區域');
   const content=node('div',undefined,'ec-home-body'), feedback=status(panel);
   panel.append(content);root.append(panel);
@@ -78,7 +80,6 @@ export function renderTeacherEnvironment(root,o){
       const config=await getDocFromServer(assigned(db,id));
       if(!fresh())return;
       const areas=config.exists()?readAreas(config.data().areas):[];
-      if(!areas.length){say(feedback,'目前沒有分配給你的清潔區域。');return;}
       const docs=await Promise.all([getDocFromServer(workDay(db,day,id)),getDocFromServer(workDay(db,previous,id))]);
       if(!fresh())return;
       if(day!==schoolDate()){void load();return;}
@@ -91,7 +92,7 @@ export function renderTeacherEnvironment(root,o){
       panel.dataset.state=state;
       const list=node('ul',undefined,'ec-areas');
       for(const area of areas)list.append(node('li',area));
-      content.append(list);
+      if(areas.length)content.append(list);
       if(state==='done'){say(feedback,'今天已完成，下次提醒：'+offsetDay(day,2)+'。');return;}
       if(state==='changed'){say(feedback,'今天已留有舊分工紀錄，主管已調整區域。原紀錄保留，請從明天起按新分工登記。');return;}
       say(feedback,state==='tomorrow'?'昨天已完成，下次提醒：'+offsetDay(day,1)+'。':'今天需要清掃。請選擇是否已完成所有負責區域。');
@@ -101,9 +102,7 @@ export function renderTeacherEnvironment(root,o){
       later.onclick=()=>{
         if(!fresh())return;
         if(day!==schoolDate()){void load();return;}
-        say(feedback,state==='tomorrow'
-          ?'這次不登記。昨天已完成，下次提醒：'+offsetDay(day,1)+'。'
-          :'這次不登記。掃完後再按「已經完成清掃」。');
+        say(feedback,'至少每兩天要打掃一次唷！');
       };
       actions.append(save,later,refresh);content.append(actions);
       save.onclick=async()=>{
@@ -142,7 +141,7 @@ export function renderTeacherEnvironment(root,o){
 export function renderAdminEnvironment(root,o){
   const alive=context(root,o,true);if(!alive)return;
   const {db}=o;
-  const settings=card('設定教師整潔分工','選擇老師，每行填一個區域（最多 6 個）。已登記的日期保留當時分工；若同日更改區域，隔天起依新分工登記。');
+  const settings=card('設定教師整潔分工（選填）','不設定也能登記清掃。若想列出區域，請選擇老師，每行填一個區域（最多 6 個）。已登記的日期保留當時分工；若同日更改區域，隔天起依新分工登記。');
   const teacher=node('select',undefined,'select-input');teacher.disabled=true;
   const editor=node('textarea',undefined,'field-input');editor.rows=4;editor.maxLength=365;editor.placeholder='例如：二樓走廊\n三樓洗手台';editor.disabled=true;
   const save=btn('儲存分工','teal');save.disabled=true;const saveNote=status(settings);
@@ -181,11 +180,15 @@ export function renderAdminEnvironment(root,o){
       if(!alive()||rev!==reportRev)return;
       const map=new Map(), currentAreas=new Map(), past=new Map();
       for(const doc of prior?.docs??[]){const d=doc.data();if(d.teacherId===doc.id&&d.date===offsetDay(day,-1))past.set(doc.id,recordData(d));}
+      if(today)for(const id of roster.keys())currentAreas.set(id,[]);
       for(const doc of assigns?.docs??[]){
-        if(!roster.has(doc.id))continue;
-        const a=readAreas(doc.data().areas);currentAreas.set(doc.id,a);if(a.length)map.set(doc.id,{a,c:[],registered:false,state:cleanState(a,null,past.get(doc.id))});
+        if(currentAreas.has(doc.id))currentAreas.set(doc.id,readAreas(doc.data().areas));
+      }
+      for(const [id,a] of currentAreas){
+        map.set(id,{a,c:[],registered:false,state:cleanState(a,null,past.get(id))});
       }
       for(const row of records.docs){
+        if(!needsCleaning(row.id))continue;
         const d=row.data();if(d.teacherId!==row.id||d.date!==day)throw Error('紀錄不相符');
         const record=recordData(d), active=currentAreas.get(row.id)??[];
         const changed=today&&!equalAreas(record.a,active);
@@ -199,15 +202,15 @@ export function renderAdminEnvironment(root,o){
         const last=typeof x.updatedAt?.toDate==='function'?x.updatedAt.toDate():Number.isFinite(x.updatedAt)?new Date(x.updatedAt):null;
         const time=last&&Number.isFinite(+last)?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(last):'';
         const badge={done:'今天已完成',tomorrow:'未到期（昨天已完成）',due:'待打掃',changed:'分工調整待確認'};
-        article.append(node('h4',roster.get(key)||key),node('p',(badge[x.state]||(x.registered?'已登記':'未登記'))+(x.registered&&time?' '+time:'')+' · '+x.c.length+'／'+x.a.length+' 個區域完成','ec-help'));
-        if(currentAreas.get(key)?.length){if(x.state==='done')done++;else if(x.state==='tomorrow')tomorrow++;else due++;}
+        article.append(node('h4',roster.get(key)||key),node('p',(badge[x.state]||(x.registered?'已登記':'未登記'))+(x.registered&&time?' '+time:'')+(x.a.length?' · '+x.c.length+'／'+x.a.length+' 個區域完成':''),'ec-help'));
+        if(currentAreas.has(key)){if(x.state==='done')done++;else if(x.state==='tomorrow')tomorrow++;else due++;}
         if(x.changed)article.append(node('p','分工已調整；此卡保留登記當時的分工。','ec-help'));
         const list=node('ul');
         for(const area of x.a)list.append(node('li',area+'：'+(x.c.includes(area)?'已完成':x.registered?'未勾選':'未登記')));
         article.append(list);rows.append(article);total+=x.a.length;complete+=x.c.length;
       }
       say(msg,today?'今日完成 '+done+' 位、未到期 '+tomorrow+' 位、待打掃或待確認 '+due+' 位。'
-        :map.size?map.size+' 位老師，'+complete+'／'+total+' 項教師分工已完成。':'這天沒有整潔紀錄。');
+        :map.size?map.size+' 位老師已登記'+(total?'，'+complete+'／'+total+' 項教師分工已完成。':'。'):'這天沒有整潔紀錄。');
     }catch(e){if(alive()&&rev===reportRev)say(msg,friendly(e,'無法讀取完成狀態，請按「重新讀取」。'),true);}
   };
   teacher.onchange=select;date.onchange=refresh.onclick=reportLoad;
@@ -229,7 +232,7 @@ export function renderAdminEnvironment(root,o){
     say(saveNote,'讀取教室日誌教師名冊…');
     try{
       const teachers=await getDocsFromServer(collection(db,'teachers'));if(!alive())return;
-      roster=new Map(teachers.docs.map(x=>x.data()).filter(x=>typeof x.userId==='string'&&x.userId).map(x=>[x.userId,x.name||x.userId]));
+      roster=new Map(teachers.docs.map(x=>x.data()).filter(x=>needsCleaning(x.userId)).map(x=>[x.userId,x.name||x.userId]));
       const first=node('option','請選擇老師');first.value='';teacher.append(first);
       for(const [id,name] of [...roster].sort((a,b)=>a[1].localeCompare(b[1],'zh-TW'))){
         const option=node('option',name+'（'+id+'）');option.value=id;teacher.append(option);
