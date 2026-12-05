@@ -6,7 +6,7 @@ import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFrom
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-clean-workdays';
-import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-correction';
+import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-overview';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
 // ── Firebase（bhcs-system）──
@@ -374,12 +374,15 @@ function renderHomeworkAdmin(){
   date.max=journalTaipeiDate();
   if(!date.value||date.value>date.max)date.value=date.max;
   const previous=select.value;
-  const first=new Option('請選擇班級','');
+  const first=new Option('所有班級｜未結案','');
   select.replaceChildren(first,...allClasses.map(cls=>new Option((cls.name||cls._id)+(cls.archived?'（已封存）':''),cls._id)));
   if(allClasses.some(cls=>cls._id===previous))select.value=previous;
-  const show=()=>renderHomeworkFollowup(document.getElementById('adminHomeworkFollowup'),{
-    db,user:currentUser,classData:allClasses.find(cls=>cls._id===select.value),day:date.value,getUser:()=>currentUser
-  });
+  const show=()=>{
+    document.getElementById('adminHomeworkHistoryFilter').hidden=!select.value;
+    renderHomeworkFollowup(document.getElementById('adminHomeworkFollowup'),{
+      db,user:currentUser,classes:allClasses,classData:allClasses.find(cls=>cls._id===select.value),day:date.value,getUser:()=>currentUser
+    });
+  };
   select.onchange=date.onchange=show;
   show();
 }
