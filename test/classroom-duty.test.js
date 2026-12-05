@@ -16,8 +16,20 @@ const {launch}=require('./helpers');
    window.__store.classes={
      duty_class:{teacherId:'teacher_a',name:'合成英文班',students:['合成生甲','合成生乙'],memberIds:['teacher_b','teacher_sub'],members:[{teacherId:'teacher_b',type:'co'},{teacherId:'teacher_sub',type:'sub',from:'2026-12-04',to:'2026-12-04'}]},
      other_class:{teacherId:'teacher_a',name:'合成數學班',students:['合成生丙']},
-     unrelated:{teacherId:'teacher_c',name:'合成別班',students:['合成生丁']}
+     unrelated:{teacherId:'teacher_c',name:'合成別班',students:['合成生丁']},
+     skip_wu:{teacherId:'teacher_a',name:'巫老師',students:['合成生']},
+     skip_liu:{teacherId:'teacher_a',name:'劉老師',students:['合成生']},
+     skip_hsueh:{teacherId:'teacher_a',name:'薛老師',students:['合成生']},
+     closed_class:{teacherId:'teacher_a',name:'合成停課班',students:[]},
+     no_duty_yet:{teacherId:'teacher_a',name:'合成尚未排班',students:[]}
    };
+   window.__store.scheduleSets={
+     normal:{name:'合成常態',classDays:{other_class:['一']}},
+     matching:{name:'合成指定課表',startDate:'2026-12-01',endDate:'2026-12-10',classDays:{
+       duty_class:['五'],skip_wu:['五'],skip_liu:['五'],skip_hsueh:['五'],closed_class:['五'],no_duty_yet:['五']
+     }}
+   };
+   window.__store.closures={closed:{scope:'classes',classIds:['closed_class'],date:'2026-12-04',status:'approved'}};
    window.__store.entries={old_journal:{classId:'duty_class',className:'合成英文班',teacherId:'teacher_a',teacherName:'合成老師甲',
      date:'12/04',weekday:'五',students:['合成生甲'],savedAt:1,todayProgress:'舊日誌'}};
    window.__store['classes/duty_class/classroomDuty']={'2026-12-04_17:00':{date:'2026-12-04',slot:'17:00',students:['合成生乙'],withdrawn:true}};
@@ -111,10 +123,28 @@ const {launch}=require('./helpers');
  assert.equal((await daily('old_journal')).todayProgress,'保留未記錄年份，只修改進度');
  assert.equal((await daily('old_journal')).classroomDuty,undefined);
 
+ // Only the named classes bypass the duty prompt, not the teacher account on other classes.
+ await cls.selectOption('skip_wu');
+ await day.fill(day1);
+ await view.getByText('本班免排值日生，既有登記保留。',{exact:true}).waitFor();
+ assert.equal(await view.getByRole('checkbox').count(),0);
+ await page.locator('#fNotes').fill('免排仍可儲存');
+ await submit();
+ const skipRecord=await daily(dailyJournalId('skip_wu',day1));
+ assert.equal(skipRecord.notes,'免排仍可儲存');
+ assert.equal(skipRecord.classroomDuty,undefined);
  await t.logout();await t.login('admin','admin123');
  await page.setViewportSize({width:1280,height:900});
  await page.locator('#adminPage .tab').getByText('教室值日生').click();
  const admin=page.locator('#adminClassroomDuty');
+ await admin.getByLabel('上課日期',{exact:true}).fill(day1);
+ await admin.getByText('當日課表：合成指定課表。有課 6 班：已排 2、未排 1、免排 3。',{exact:true}).waitFor();
+ assert.equal(await admin.getByRole('combobox',{name:'班級',exact:true}).inputValue(),'');
+ const board=admin.locator('.duty-overview-grid');
+ await board.getByRole('heading',{name:'合成尚未排班',exact:true}).waitFor();
+ await board.getByText('已排值日生 · 有當日日誌（未列入當日課表）',{exact:true}).waitFor();
+ assert.equal(await board.getByRole('heading',{name:'合成停課班',exact:true}).count(),0);
+ await admin.getByText('當日停課（不列入未排）：合成停課班。',{exact:true}).waitFor();
  await admin.getByRole('combobox',{name:'班級',exact:true}).selectOption('duty_class');
  await admin.getByLabel('上課日期',{exact:true}).fill(day1);
  await admin.getByText('學生：合成生乙',{exact:true}).waitFor();

@@ -38,6 +38,7 @@ function rosterLabel(groups,id) {
   const name=groups.get(id);
   return !name ? id+'（不在目前教師名冊）' : [...groups.values()].filter(x=>x===name).length > 1 ? name+'（'+id+'）' : name;
 }
+const noDailyDuty=cls=>/^(巫老師|劉老師|薛老師)$/.test((cls?.name||'').trim());
 export function resetClassroomDuty() {
   for (const node of mounts.keys()) node.replaceChildren();
   mounts.clear();
@@ -52,20 +53,21 @@ export function getDailyClassroomDuty(root,classId,date) {
 export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdit,readEntries,readTeachers,openExisting}) {
   if (!root || !user) return;
   if (!cls) { mounts.delete(root); root.replaceChildren(); return; }
-  const key=JSON.stringify([user.uid,cls._id,date,explicitEdit?._id,cls.students,cls.teacherId,cls.memberIds,cls.members]);
+  const key=JSON.stringify([user.uid,cls._id,date,explicitEdit?._id,cls.name,cls.students,cls.teacherId,cls.memberIds,cls.members]);
   if (mounts.get(root)?.key===key) return;
   const m={key,classId:cls._id,date,current:null};
   mounts.set(root,m);
   const alive=()=>mounts.get(root)===m && getUser()?.uid===user.uid;
+  const exempt=noDailyDuty(cls);
   const card=el('section',null,'card duty-card');
-  card.append(el('h2','教室值日生（必填）','card-title'));
+  card.append(el('h2',exempt?'教室值日生（本班免排）':'教室值日生（必填）','card-title'));
   root.replaceChildren(card);
   if (!validDate(date)) {
     card.append(status(explicitEdit?'這是未記錄完整年份的舊日誌，不補登值日生。':'請先在上方選擇上課日期。'));
     return;
   }
   card.append(el('p',cls.name+'｜'+date,'duty-context'),
-    el('p','請從本班學生或本班老師至少選一位。可複選，會與當日日誌一起儲存。','duty-note'));
+    el('p',exempt?'本班不需排值日生，可直接儲存日誌。':'請從本班學生或本班老師至少選一位。可複選，會與當日日誌一起儲存。','duty-note'));
   const message=status('正在載入名冊及當日日誌…');
   const options=el('div');
   const retry=button('重新載入名冊');
@@ -75,7 +77,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
     retry.hidden=true;
     message.textContent='正在載入名冊及當日日誌…';
     try {
-      const [records,roster]=await Promise.all([explicitEdit?Promise.resolve([explicitEdit]):readEntries(cls._id,date),readTeachers()]);
+      const [records,roster]=await Promise.all([explicitEdit?Promise.resolve([explicitEdit]):readEntries(cls._id,date),exempt?[]:readTeachers()]);
       if (!alive()) return;
       if (records.length>1) throw new Error('duplicate-entries');
       const existing=records[0]||null;
@@ -87,6 +89,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
         m.current=()=>({error:'請按「編輯當日日誌」，從原紀錄修改，避免覆寫。'});
         return;
       }
+      if(exempt){message.textContent='本班免排值日生，既有登記保留。';m.current=()=>({existing});return;}
       const old=existing?.classroomDuty;
       const studentIds=cleanList(cls.students);
       const teacherNames=rosterIndex(roster);
@@ -167,7 +170,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
   load();
 }
 
-export function renderClassroomDuty(root,{user,getUser,classes,allEntries,teachers,readLegacy,today}) {
+export function renderClassroomDuty(root,{user,getUser,classes,allEntries,teachers,readLegacy,today,dataState,scheduleFor}) {
   if (!root || !user?.isAdmin) return;
   const before=mounts.get(root);
   const same=before?.uid===user.uid;
@@ -176,7 +179,7 @@ export function renderClassroomDuty(root,{user,getUser,classes,allEntries,teache
   const alive=()=>mounts.get(root)===m&&getUser()?.uid===user.uid;
   const card=el('section',null,'card duty-card'), controls=el('div',null,'duty-fields');
   const cls=el('select',null,'select-input'), date=el('input',null,'field-input');
-  const placeholder=el('option','請選擇班級'); placeholder.value=''; cls.append(placeholder);
+  const placeholder=el('option','所有當日有課班級'); placeholder.value=''; cls.append(placeholder);
   for(const c of classes) { const o=el('option',c.name+(c.archived?'（已封存）':'')); o.value=c._id; cls.append(o); }
   if(same) cls.value=before.cls.value;
   date.type='date';date.min='1000-01-01';date.max='9999-12-31';date.value=same?before.date.value:today;
@@ -191,17 +194,69 @@ export function renderClassroomDuty(root,{user,getUser,classes,allEntries,teache
   let generation=0;
   function refresh() {
     generation++; daily.replaceChildren(); message.textContent='';
-    const ready=!!cls.value&&validDate(date.value);
-    read.disabled=!ready||!classroomDutyKey(date.value,slot.value);
-    if(!ready){ daily.append(status('請選擇班級和日期。')); return; }
-    const entries=allEntries.filter(e=>e.classId===cls.value&&e.date===date.value&&e.classroomDuty);
-    if(!entries.length){ daily.append(status('這一天尚無隨日誌儲存的值日生名單。')); return; }
-    for(const e of entries) {
-      const duty=e.classroomDuty, list=el('ul');
-      for(const name of cleanList(duty.students)) list.append(el('li','學生：'+name));
-      for(const id of cleanList(duty.teachers)) list.append(el('li','教師：'+rosterLabel(teacherNames,id)));
-      daily.append(el('h3','當日打掃人員','card-title'),list);
+    const day=date.value;
+    read.disabled=!cls.value||!classroomDutyKey(day,slot.value);
+    if(!validDate(day)){daily.append(status('請選擇有效的上課日期。'));return;}
+    if(dataState!=='ready'){daily.append(status(dataState==='error'?'無法確認當日課表或日誌，請按「更新」再試。':'正在讀取課表、停課和日誌…'));return;}
+    const agenda=scheduleFor(day);
+    const entriesByClass=new Map();
+    for(const entry of allEntries){
+      if(entry.date!==day||!entry.classId)continue;
+      if(!entriesByClass.has(entry.classId))entriesByClass.set(entry.classId,[]);
+      entriesByClass.get(entry.classId).push(entry);
     }
+    const catalog=new Map(classes.map(c=>[c._id,c]));
+    function view(cls){
+      const entries=(entriesByClass.get(cls._id)||[]).filter(e=>cleanList(e.classroomDuty?.students).length||cleanList(e.classroomDuty?.teachers).length);
+      return {cls,entries,exempt:noDailyDuty(cls)};
+    }
+    function classCard(row){
+      const item=el('article',null,'duty-overview-item');
+      const title=row.cls.name||row.cls._id;
+      const state=row.exempt?'本班免排值日生':row.entries.length?'已排值日生':'尚未排值日生';
+      item.dataset.state=row.exempt?'exempt':row.entries.length?'assigned':'missing';
+      item.append(el('h3',title,'card-title'),el('p',state+(row.extra?' · 有當日日誌（未列入當日課表）':''),'duty-note'));
+      const names=new Set();
+      for(const entry of row.entries){
+        for(const name of cleanList(entry.classroomDuty.students))names.add('學生：'+name);
+        for(const id of cleanList(entry.classroomDuty.teachers))names.add('教師：'+rosterLabel(teacherNames,id));
+      }
+      if(names.size){
+        if(row.exempt)item.append(el('p','既有登記（保留）','duty-note'));
+        const list=el('ul');
+        for(const name of names)list.append(el('li',name));
+        item.append(list);
+      }
+      return item;
+    }
+    if(cls.value){
+      const selected=catalog.get(cls.value);
+      if(!selected){daily.append(status('找不到選擇的班級。'));return;}
+      if(agenda.isClosed(selected._id))daily.append(status('這個班級當日停課，不列入未排。'));
+      const selection=view(selected);
+      if(selection.exempt||selection.entries.length||agenda.open.some(c=>c._id===selected._id))daily.append(classCard(selection));
+      else daily.append(status('這一天尚無隨日誌儲存的值日生名單。'));
+      return;
+    }
+    const rows=agenda.open.map(view);
+    const scheduledIds=new Set(rows.map(x=>x.cls._id));
+    for(const [id,entries] of entriesByClass){
+      if(!scheduledIds.has(id)&&!agenda.isClosed(id)){
+        const name=entries.find(x=>x.className)?.className;
+        rows.push({...view(catalog.get(id)||{_id:id,name:name||id}),extra:true});
+      }
+    }
+    const exempt=rows.filter(x=>x.exempt).length;
+    const assigned=rows.filter(x=>!x.exempt&&x.entries.length).length;
+    const missing=rows.length-assigned-exempt;
+    daily.append(status((agenda.configured?'當日課表：'+(agenda.name||'未命名'):'當日沒有適用課表，僅列實際已登記日誌')+
+      '。有課 '+rows.length+' 班：已排 '+assigned+'、未排 '+missing+'、免排 '+exempt+'。'));
+    if(!rows.length&&agenda.configured)daily.append(el('p','沒有需列出的上課班級。','duty-note'));
+    const grid=el('div',null,'duty-overview-grid');
+    const priority=x=>x.exempt?2:x.entries.length?1:0;
+    for(const row of rows.sort((a,b)=>priority(a)-priority(b)||(a.cls.name||'').localeCompare(b.cls.name||'','zh-TW')))grid.append(classCard(row));
+    daily.append(grid);
+    if(agenda.closed.length)daily.append(status('當日停課（不列入未排）：'+agenda.closed.map(c=>c.name||c._id).join('、')+'。'));
   }
   for(const x of [cls,date,slot]) x.addEventListener('change',refresh);
   read.addEventListener('click',async()=>{
