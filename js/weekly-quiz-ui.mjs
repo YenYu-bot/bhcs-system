@@ -1,0 +1,214 @@
+import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
+
+const el = (tag, label='', attrs={}) => {
+  const node=document.createElement(tag);
+  if(label) node.textContent=label;
+  for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+  return node;
+};
+const msg = (text='', tone='')=>el('p',text,{class:'wq-msg','data-tone':tone,'aria-live':'polite'});
+const button=(text)=>el('button',text,{type:'button',class:'btn btn-teal btn-sm'});
+const field=(label,control)=>{const box=el('label');control.setAttribute('aria-label',label);box.append(el('span',label,{class:'field-label'}),control);return box;};
+const input=(type,attrs={})=>el('input','',{type,class:'field-input',...attrs});
+const select=()=>el('select','',{class:'select-input'});
+const card=(title)=>{const box=el('section','',{class:'card wq-form'});box.append(el('h2',title,{class:'card-title'}));return box;};
+const states={missing:'尚未安排',planned:'已排日期，尚未登記成績',partial:'已小考，成績未登記齊全',recorded:'已完成小考登記'};
+const actionLabels={worksheet:'加發試卷練習',tutoring:'安排輔導'};
+const numberOrNull=(node)=>node.value===''?null:node.valueAsNumber;
+const versions=new WeakMap();
+
+export function renderTeacherQuiz(root, options) {
+  const {classes, today, active, read, previous, write, initial, pullExam}=options;
+  const mount={}; versions.set(root,mount);
+  const mounted=()=>versions.get(root)===mount && active();
+  const body=el('div');
+  const base=card('每週小考');
+  base.append(msg('每個有課的適用班級，每週至少一次。先安排日期，考後登記分數；未達標要選後續處理。週一至週日算同一週。'));
+  const clsSel=select(), day=input('date');
+  clsSel.replaceChildren(new Option('選擇班級',''),...classes.map(c=>new Option(c.name+(quizExemption(c)?'（免排）':''),c._id)));
+  if (initial && classes.some(c=>c._id===initial.classId)) clsSel.value=initial.classId;
+  else if(classes.length===1) clsSel.value=classes[0]._id;
+  day.value=validQuizDate(initial?.day)?initial.day:today;
+  const toolbar=el('div','',{class:'wq-toolbar'}), run=button('查看這一週');
+  toolbar.append(field('班級',clsSel),field('選擇週內任一天',day),run);
+  base.append(toolbar,body);root.replaceChildren(base);
+  let request=0, busy=false, dirty=false, goodClass=clsSel.value, goodDay=day.value;
+  const open=async()=>{
+    if(!mounted()||busy)return;
+    if(dirty&&!window.confirm('這一週的修改還沒儲存。確定切換並捨棄修改？')) {clsSel.value=goodClass;day.value=goodDay;return;}
+    dirty=false;goodClass=clsSel.value;goodDay=day.value;
+    const seq=++request, isCurrent=()=>mounted()&&seq===request;
+    const cls=classes.find(c=>c._id===clsSel.value), week=quizWeek(day.value), days=quizWeekDays(day.value);
+    if(!cls||!week){body.replaceChildren(msg('請先選班級和日期。'));return;}
+    const exempt=quizExemption(cls);
+    if(exempt){body.replaceChildren(msg('本班免排每週小考：'+exempt));return;}
+    body.replaceChildren(msg('正在讀取這一週…'));
+    try {
+      const record=await read(cls._id,week);
+      const prior=record?null:await previous(cls._id,week);
+      if(!isCurrent())return;
+      const roster=record?.header.roster||[...new Set(cls.students||[])];
+      if(!roster.length){body.replaceChildren(msg('班級沒有學生，請先補上名冊。','warn'));return;}
+      if(roster.length>100){body.replaceChildren(msg('學生超過 100 人，請先聯絡主管確認班級名冊。','warn'));return;}
+      const history=new Map((prior?.rows||[]).filter(Boolean).map(r=>[r.student,r.target]));
+      const weekTitle=el('h3',`${week} ～ ${days[6]}`);
+      const summary=msg(states[quizProgress(record).state]);
+      const quizDay=input('date',{min:week,max:days[6],required:''});
+      quizDay.value=record?.header.date||day.value;
+      const title=input('text',{maxlength:'100',placeholder:'例如：Unit 3 單字'});
+      title.value=record?.header.title||'';
+      const top=el('div','',{class:'wq-fields'});
+      top.append(field('小考日期',quizDay),field('考試範圍（選填）',title));
+      const actions=el('div','',{class:'wq-toolbar'});
+      const targetAll=input('number',{min:'60',max:'100',step:'1',placeholder:'例如：80'});
+      const fill=button('帶入未設定的目標');
+      actions.append(field('共用目標（可再逐人調整）',targetAll),fill);
+      const rows=el('div'), note=msg(), save=button('儲存這一週');
+      body.replaceChildren(weekTitle,summary,top,actions,rows,note,save);
+      if(prior)summary.append(document.createTextNode('。已沿用前次個人目標，可調整。'));
+      const controls=roster.map((name,i)=>{
+        const old=record?.rows[i];
+        const box=el('fieldset','',{class:'wq-student'}), inputs=el('div','',{class:'wq-fields'});
+        box.append(el('legend',name));
+        const target=input('number',{min:'60',max:'100',step:'1',placeholder:'60～100'});
+        const score=input('number',{min:'0',max:'100',step:'0.01',placeholder:'百分制'});
+        const absent=input('checkbox'), action=select(), actionDate=input('date'), actionTime=input('time'), done=input('checkbox');
+        target.value=old?.target??history.get(name)??'';
+        score.value=old?.score??''; absent.checked=old?.absent===true;
+        actionDate.value=old?.actionDate||''; actionTime.value=old?.actionTime||''; done.checked=old?.done===true;
+        const actionField=field('未達標處理',action), dateField=field('安排日期（選填）',actionDate);
+        const timeField=field('輔導時間（必填，台灣時間）',actionTime);
+        const parentReminder=msg('請先與家長確認輔導日期與時間，再安排學生到班。','warn');
+        const absentField=el('label','',{class:'wq-switch'}), doneField=el('label','',{class:'wq-switch'});
+        absentField.append(absent,document.createTextNode('缺考（不算 0 分）'));
+        doneField.append(done,document.createTextNode('輔導／練習已完成'));
+        const hint=msg();
+        inputs.append(field('個人目標',target),field('小考得分',score),actionField,dateField,timeField,absentField,doneField);
+        box.append(inputs,parentReminder,hint);rows.append(box);
+        const draw=(preferred=action.value)=>{
+          const opts=quizActions(numberOrNull(target),numberOrNull(score));
+          const needs=opts.some(Boolean)&&!absent.checked;
+          action.replaceChildren(new Option(needs?'請選一項':'不適用',''),...opts.filter(Boolean).map(v=>new Option(actionLabels[v],v)));
+          action.value=opts.includes(preferred)?preferred:'';
+          actionField.hidden=!needs;
+          const tutoring=action.value==='tutoring';
+          dateField.hidden=doneField.hidden=!action.value;
+          timeField.hidden=parentReminder.hidden=!tutoring;
+          const dateLabel=tutoring?'輔導日期（必填）':'安排日期（選填）';
+          dateField.querySelector('span').textContent=dateLabel;
+          actionDate.setAttribute('aria-label',dateLabel);
+          actionDate.required=actionTime.required=tutoring;
+          if(!tutoring)actionTime.value='';
+          if(!action.value){actionDate.value='';done.checked=false;}
+          score.disabled=absent.checked;
+          box.dataset.review=String(needs);
+          hint.textContent=absent.checked?'缺考：不列入低分判定。':!opts.length?'':!needs?'已達標。':opts.length===1?'低於 60 分或距目標超過 15 分：只能安排輔導。':'距目標 15 分內且至少 60 分：可加發試卷或安排輔導。';
+        };
+        draw(old?.action||'');
+        target.oninput=score.oninput=()=>{dirty=true;done.checked=false;draw();};
+        absent.onchange=()=>{dirty=true;if(absent.checked)score.value='';done.checked=false;draw();};
+        action.onchange=()=>{dirty=true;actionDate.value='';actionTime.value='';done.checked=false;draw();};
+        actionDate.oninput=actionTime.oninput=()=>{dirty=true;done.checked=false;};
+        done.onchange=()=>{dirty=true;};
+        const value=()=>({position:i,student:name,target:numberOrNull(target),score:numberOrNull(score),absent:absent.checked,action:action.value,actionDate:actionDate.value,actionTime:actionTime.value,done:done.checked});
+        return {target,score,absent,draw,name,value,box};
+      });
+      title.oninput=quizDay.oninput=()=>{dirty=true;};
+      fill.onclick=()=>{
+        if(!validQuizTarget(numberOrNull(targetAll))){note.textContent='請輸入 60～100 分的共用目標。';targetAll.focus();return;}
+        for(const row of controls)if(row.target.value===''){row.target.value=targetAll.value;row.draw();dirty=true;}
+      };
+      const exam=pullExam?.(cls._id,quizDay.value);
+      if(exam && !record){
+        const copy=button('帶入日誌成績');
+        copy.title='採用這天日誌中第一筆有分數的考試，換算成百分制';
+        actions.append(copy);
+        copy.onclick=()=>{
+          const source=pullExam(cls._id,quizDay.value);
+          if(!source){note.textContent='這一天沒有可帶入的日誌分數。';return;}
+          if(!title.value)title.value=String(source.range||'').slice(0,100);
+          for(const row of controls)if(row.score.value===''&&!row.absent.checked&&Object.hasOwn(source.scores,row.name)){
+            row.score.value=source.scores[row.name];row.draw();dirty=true;
+          }
+        };
+      }
+      save.onclick=async()=>{
+        if(!isCurrent()||busy)return;
+        if(!validQuizDate(quizDay.value)||quizWeek(quizDay.value)!==week){note.textContent='小考日期必須在這一週內。';quizDay.focus();return;}
+        for(const row of controls){
+          const issue=quizRowError(row.value(),quizDay.value,today);
+          if(issue){note.dataset.tone='warn';note.textContent=row.name+'：'+issue;row.box.scrollIntoView({block:'nearest'});return;}
+        }
+        busy=true;save.disabled=run.disabled=clsSel.disabled=day.disabled=true;
+        const frozen=[...body.querySelectorAll('input,select,button')].filter(node=>!node.disabled);
+        const studentRows=controls.map(r=>r.value());
+        const header={week,date:quizDay.value,title:title.value.trim(),roster};
+        for(const node of frozen)node.disabled=true;
+        note.textContent='正在儲存…';note.dataset.tone='';
+        try {
+          await write(cls._id,header,studentRows,record?.header.revision||0);
+          dirty=false;busy=false;run.disabled=clsSel.disabled=day.disabled=false;
+          if(isCurrent())await open();
+        } catch(e) {
+          if(!isCurrent())return;
+          note.textContent=e?.message==='WQ_CONFLICT'?'這一週剛被其他人更新。請先記下修改，再重新讀取。':'沒有儲存成功。請確認網路或班級權限後重試。';
+          note.dataset.tone='warn';
+        } finally {busy=false;save.disabled=run.disabled=clsSel.disabled=day.disabled=false;for(const node of frozen)node.disabled=false;}
+      };
+    } catch{if(isCurrent())body.replaceChildren(msg('讀不到小考紀錄，請重試。若持續發生，請聯絡主管確認權限。','warn'));}
+  };
+  mount.canLeave=()=>!busy&&(!dirty||window.confirm('這一週的修改還沒儲存。確定離開？'));
+  run.onclick=clsSel.onchange=day.onchange=open;
+  open();
+}
+
+export function canLeaveQuiz(root){return versions.get(root)?.canLeave?.()!==false;}
+export function resetWeeklyQuiz(root){if(root){versions.delete(root);root.replaceChildren();}}
+
+export function renderAdminQuiz(root,{today,classes,active,read,schedule}) {
+  const mount={};versions.set(root,mount);
+  const base=card('每週小考｜主管總覽'), day=input('date'), out=el('div'), toolbar=el('div','',{class:'wq-toolbar'}), reload=button('查詢這一週');
+  day.value=validQuizDate(root.dataset.weekDay)?root.dataset.weekDay:today;
+  toolbar.append(field('選擇週內任一天',day),reload);
+  base.append(toolbar,out);root.replaceChildren(base);
+  let request=0;
+  const render=async()=>{
+    const seq=++request;
+    const alive=()=>seq===request&&versions.get(root)===mount&&active();
+    const week=quizWeek(day.value), days=quizWeekDays(day.value);
+    if(!week){out.replaceChildren(msg('請選擇日期。'));return;}
+    root.dataset.weekDay=day.value;
+    out.replaceChildren(msg('正在查詢各班…'));
+    const results=await Promise.all(classes.filter(c=>!c.archived).map(async cls=>{
+      const exempt=quizExemption(cls);
+      if(exempt)return {cls,exempt};
+      try{return {cls,plan:schedule(cls,days),record:await read(cls._id,week)};}
+      catch{return {cls,error:true};}
+    }));
+    if(!alive())return;
+    out.replaceChildren(el('h3',`${week} ～ ${days[6]}`));
+    if(!results.length){out.append(msg('沒有可列出的班級；請確認班級資料已載入。'));return;}
+    results.sort((a,b)=>{
+      const weight=r=>r.exempt?4:r.error?0:r.record?(quizProgress(r.record).scores?3:1):r.plan===true?1:2;
+      return weight(a)-weight(b);
+    });
+    for(const item of results) {
+      const {cls,exempt,record,plan,error}=item, p=quizProgress(record);
+      const status=exempt?'免排｜'+exempt:error?'無法查詢':
+        !record?(plan===false?'課表無上課（含停課）':plan==null?'尚未安排｜本週課表未完整':'尚未安排'):states[p.state];
+      const heading=`${cls.name}｜${status}`;
+      if(!record){out.append(el('div',heading,{class:'wq-summary'}));continue;}
+      const details=el('details','',{class:'wq-summary'});
+      details.append(el('summary',heading+`｜${record.header.date}｜待跟進 ${p.pending} 人`));
+      if(record.header.title)details.append(msg(record.header.title));
+      for(const [i,name] of record.header.roster.entries()){
+        const row=record.rows[i];
+        const label=row?`${name}：目標 ${row.target}；${row.absent?'缺考':row.score==null?'未登記成績':`得分 ${row.score}`}${row.action?'；'+actionLabels[row.action]+(row.actionDate?' '+row.actionDate:'')+(row.actionTime?' '+row.actionTime:'')+(row.done?'（已完成）':'（待跟進）'):''}`:`${name}：未登記`;
+        details.append(msg(label));
+      }
+      out.append(details);
+    }
+  };
+  reload.onclick=day.onchange=render;
+  render();
+}

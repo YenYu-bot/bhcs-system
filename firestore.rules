@@ -309,6 +309,57 @@ service cloud.firestore {
     }
 
 
+    // 每週小考是獨立的班級資料。僅本班有效任課老師與主管可查閱。
+    function quizEligible(c) {
+      return !c.get('archived',false)
+        && !c.get('name','').matches('^[[:space:]　]*(巫老師|劉老師|薛老師)[[:space:]　]*$')
+        && !c.get('name','').matches('.*(國[[:space:]　]*文|社[[:space:]　]*會).*')
+        && !c.get('subject','').matches('.*(國[[:space:]　]*文|社[[:space:]　]*會).*');
+    }
+    function canWriteQuiz(classId, actor) {
+      return validHomeworkActor(classId, actor) && quizEligible(homeworkClass(classId));
+    }
+    function quizHeader(week, d) {
+      return d.keys().hasOnly(['week','date','title','roster','revision','updatedBy','updatedAt'])
+        && d.week == week && journalDateKey(week) && journalDateKey(d.date)
+        && journalDateValue(week).dayOfWeek() == 1
+        && journalDateValue(d.date) >= journalDateValue(week)
+        && journalDateValue(d.date) < journalDateValue(week) + duration.value(7,'d')
+        && d.title is string && d.title.size() <= 100 && d.roster is list
+        && d.roster.size() > 0 && d.roster.size() <= 100 && d.roster.toSet().size() == d.roster.size()
+        && d.revision is int && d.updatedAt == request.time;
+    }
+    function quizResult(row, d, h) {
+      return d.keys().hasOnly(['position','student','target','score','absent','action','actionDate','actionTime','done','quizDate','revision','updatedBy','updatedAt'])
+        && d.position is int && d.position >= 0 && d.position < h.roster.size() && row == 'r' + string(d.position)
+        && d.student == h.roster[d.position] && d.quizDate == h.date && d.revision == h.revision && h.updatedAt == request.time
+        && d.updatedBy == h.updatedBy && d.updatedAt == request.time
+        && d.target is int && d.target >= 60 && d.target <= 100 && d.absent is bool && d.done is bool
+        && (d.score == null ? d.action == '' : (!d.absent && d.score is number && d.score >= 0 && d.score <= 100
+          && (d.score >= d.target ? d.action == '' :
+            d.action == 'tutoring' || (d.action == 'worksheet' && d.score >= 60 && d.target - d.score <= 15))))
+        && ((d.score == null && !d.absent) || journalDateValue(h.date) <= journalTaipeiToday())
+        && (d.actionDate == '' || (d.action != '' && journalDateKey(d.actionDate) && journalDateValue(d.actionDate) >= journalDateValue(h.date)))
+        && (d.action == 'tutoring' ? (d.actionDate != '' && d.actionTime is string && d.actionTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')) : d.actionTime == '')
+        && (!d.done || (d.action != '' && (d.actionDate == '' || journalDateValue(d.actionDate) <= journalTaipeiToday())));
+    }
+    match /classes/{classId}/weeklyQuizzes/{week} {
+      allow read: if canSeeHomework(classId);
+      allow create: if canWriteQuiz(classId, request.resource.data.updatedBy)
+        && quizHeader(week, request.resource.data) && request.resource.data.revision == 1
+        && request.resource.data.roster.toSet() == homeworkClass(classId).get('students',[]).toSet();
+      allow update: if canWriteQuiz(classId, request.resource.data.updatedBy)
+        && quizHeader(week, request.resource.data) && request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.roster == resource.data.roster;
+      allow delete: if false;
+      match /results/{row} {
+        allow read: if canSeeHomework(classId);
+        allow create, update: if canWriteQuiz(classId, request.resource.data.updatedBy)
+          && quizResult(row, request.resource.data, getAfter(/databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week)).data);
+        allow delete: if false;
+      }
+    }
+
     // 欠交作業只供主管及所屬班級的任課老師；補交照片不是日誌／LINE 的一部分。
     function homeworkClass(classId) {
       return get(/databases/$(db)/documents/classes/$(classId)).data;
