@@ -82,6 +82,25 @@ function shortError(e,fallback) {
   return e?.code==='permission-denied' ? '目前沒有權限，請確認班級與帳號。' : fallback;
 }
 
+// Shared by the journal and teacher dashboard; both preserve the same photo+close transaction.
+export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive}) {
+  let image;
+  try {image=await photo(file);}
+  catch(e){const issue=new Error(e.message);issue.code='PHOTO';throw issue;}
+  const closedDate=taipeiDay();
+  return runTransaction(db,async tx=>{
+    const ref=rowRef(db,id), old=await tx.get(ref);
+    if (!alive()||closedDate!==taipeiDay()||!old.exists()||old.data().classId!==classId) {
+      const issue=new Error('STALE');issue.code='STALE';throw issue;
+    }
+    if(old.data().status==='closed')return 'already';
+    if(old.data().status!=='pending'){const issue=new Error('STALE');issue.code='STALE';throw issue;}
+    tx.set(imageRef(db,id),{image});
+    tx.update(ref,{status:'closed',closedDate,closedBy:user.id,closedAt:serverTimestamp()});
+    return 'closed';
+  });
+}
+
 export function resetHomeworkFollowup() {
   for (const root of mounts.keys()) root.replaceChildren();
   mounts.clear();
@@ -268,25 +287,10 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
       if (!alive()||!file||save.disabled||writing||reading)return;
       writing=true; formButtons(); save.disabled=picker.disabled=camera.disabled=true;
       message(feedback,'正在處理並上傳照片…');
-      let image;
-      try { image=await photo(file); }
-      catch(e) {if(alive())message(feedback,e.message,true);}
       try {
-        if (!image||!alive())return;
-        const closedDate=taipeiDay();
-        const outcome=await runTransaction(db,async tx=>{
-          const ref=rowRef(db,id);
-          const old=await tx.get(ref);
-          if (!alive()||closedDate!==taipeiDay()) throw Error('STALE');
-          if (!old.exists()||old.data().classId!==classId) throw Error('MISSING');
-          if (old.data().status==='closed') return 'already';
-          if (old.data().status!=='pending') throw Error('STALE');
-          tx.set(imageRef(db,id),{image});
-          tx.update(ref,{status:'closed',closedDate,closedBy:user.id,closedAt:serverTimestamp()});
-          return 'closed';
-        });
+        const outcome=await closeHomeworkWithPhoto({db,id,classId,user,file,alive});
         if (alive()) await load(outcome==='already'?'這筆作業已經結案。':'照片已上傳，這筆作業已結案。');
-      } catch(e) {if(alive())message(feedback,shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
+      } catch(e) {if(alive())message(feedback,e?.code==='PHOTO'?e.message:shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
       finally {writing=false; if(alive()) {save.disabled=!file;picker.disabled=camera.disabled=false;formButtons();}}
     };
     const files=el('div',null,'hw-files');

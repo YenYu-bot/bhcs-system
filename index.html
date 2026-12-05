@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
+<link rel="stylesheet" href="css/student-dashboard.css?v=20261205-student-dashboard">
 <link rel="stylesheet" href="css/homework-followup.css?v=20261205-homework-overview">
 </head>
 <body>
@@ -87,6 +88,7 @@
   <div class="main">
     <div class="tabs">
       <button class="tab active" onclick="switchTab('journal',this)">📝 填寫日誌</button>
+      <button class="tab" id="teacherStudentDashboardTab" onclick="switchTab('student-dashboard',this)">📌 學生待辦</button>
       <button class="tab" id="teacherQuizTab" onclick="switchTab('quiz',this)">📝 每週小考</button>
       <button class="tab" onclick="switchTab('classes',this)">🏫 班級管理</button>
       <button class="tab" onclick="switchTab('history',this)">📋 歷史記錄</button>
@@ -103,6 +105,8 @@
       <a id="staffLeaveEntry" class="btn btn-teal btn-sm" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;min-height:44px;display:inline-flex;align-items:center">員工請假（另開分頁）</a>
     </aside>
 
+
+    <div id="tab-student-dashboard" style="display:none"><div id="teacherStudentDashboard"></div></div>
 
     <div id="tab-quiz" style="display:none"><div id="teacherWeeklyQuiz"></div></div>
 
@@ -333,8 +337,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261205-quiz-clean-list"></script>
-<script type="module" src="js/contacts.js?v=20261205-quiz-clean-list"></script>
+<script type="module" src="js/app.js?v=20261205-student-dashboard"></script>
+<script type="module" src="js/contacts.js?v=20261205-student-dashboard"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -988,6 +992,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261205-quiz-clean-list"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261205-student-dashboard"></script>
 </body>
 </html>

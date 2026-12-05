@@ -8,7 +8,8 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-duty-overview';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-overview';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261205-student-dashboard';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-student-dashboard';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
 // ── Firebase（bhcs-system）──
@@ -261,10 +262,11 @@ window.logout = async function() {
   dutyOverviewState="loading";
   resetEnvironmentCleaning();
   resetHomeworkFollowup();
+  clearStudentDashboard(document.getElementById('teacherStudentDashboard'));
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   quizFromJournal=null;
-  if (document.getElementById('tab-quiz').style.display==='block') {
+  if (['tab-quiz','tab-student-dashboard'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
     document.getElementById('journalClassSelect').value='';
     window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
@@ -359,12 +361,14 @@ function showPage(page) {
 
 // ── TEACHER TABS ──
 window.switchTab = function(name, el) {
+  if(name==='student-dashboard'&&document.getElementById('tab-student-dashboard').style.display==='block')return;
   const quizTab=document.getElementById('tab-quiz');
   if (quizTab.style.display==='block') {
     if (name==='quiz' || !canLeaveQuiz(document.getElementById('teacherWeeklyQuiz'))) return;
     resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   }
-  ['journal','classes','history','report','tasks','contacts','quiz'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
+  if(name!=='student-dashboard')clearStudentDashboard(document.getElementById('teacherStudentDashboard'));
+  ['journal','classes','history','report','tasks','contacts','quiz','student-dashboard'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
   document.querySelectorAll('#appPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-'+name).style.display = 'block';
   el.classList.add('active');
@@ -374,6 +378,7 @@ window.switchTab = function(name, el) {
   if (name === 'tasks')   renderTeacherTasks();
   if (name === 'contacts') renderTeacherContacts();
   if (name === 'quiz') showTeacherQuiz();
+  if (name === 'student-dashboard') showStudentDashboard();
 };
 
 function quizRef(classId,week) {
@@ -395,13 +400,93 @@ async function previousQuiz(classId,week) {
   const first=(await getDocsFromServer(q)).docs[0];
   return first?readQuiz(classId,first.id,first):null;
 }
-async function writeQuiz(classId,header,rows,revision,user) {
+async function writeQuiz(classId,header,rows,revision,user,alive=()=>true) {
   const ref=quizRef(classId,header.week);
   await runTransaction(db,async tx=>{
     const snap=await tx.get(ref);
-    if(currentUser!==user||(snap.exists()?snap.data().revision:0)!==revision)throw Error('WQ_CONFLICT');
+    if(!alive()||currentUser!==user||(snap.exists()?snap.data().revision:0)!==revision)throw Error('WQ_CONFLICT');
     tx.set(ref,{...header,revision:revision+1,updatedBy:user.id,updatedAt:serverTimestamp()});
     for(const row of rows)tx.set(doc(db,'classes',classId,'weeklyQuizzes',header.week,'results','r'+row.position),{...row,quizDate:header.date,revision:revision+1,updatedBy:user.id,updatedAt:serverTimestamp()});
+  });
+}
+async function visibleDashboardClasses(user,today) {
+  const c=collection(db,'classes');
+  const snapshots=await Promise.all([
+    getDocsFromServer(query(c,where('teacherId','==',user.id))),
+    getDocsFromServer(query(c,where('memberIds','array-contains',user.id)))
+  ]);
+  const visible=new Map();
+  for (const snap of snapshots)for(const d of snap.docs){
+    const cls={...d.data(),_id:d.id};
+    if(!cls.archived&&hasClassAccess(cls,user.id,today))visible.set(cls._id,cls);
+  }
+  return [...visible.values()];
+}
+async function forDashboardReads(values,alive,run) {
+  let next=0;
+  await Promise.all(Array.from({length:Math.min(4,values.length)},async()=>{
+    while(alive()&&next<values.length)await run(values[next++]);
+  }));
+}
+async function loadStudentTasks(user,today,alive) {
+  const classes=await visibleDashboardClasses(user,today);
+  const items=[], weeks=[];let failures=0;
+  await forDashboardReads(classes,alive,async cls=>{
+    try{
+      const q=query(collection(db,'homeworkFollowups'),where('classId','==',cls._id),where('status','==','pending'));
+      for(const d of (await getDocsFromServer(q)).docs){
+        const row=d.data();
+        if(row.classId!==cls._id||row.status!=='pending')continue;
+        items.push({key:'hw:'+d.id,id:d.id,classId:cls._id,className:cls.name||'未命名班級',student:row.student,
+          type:'homework',date:row.date,detail:row.action==='test'?'留班寫考卷':'留班罰寫'});
+      }
+    }catch{failures++;}
+    if(!alive())return;
+    try{
+      const headers=await getDocsFromServer(collection(db,'classes',cls._id,'weeklyQuizzes'));
+      for(const header of headers.docs)weeks.push({cls,header});
+    }catch{failures++;}
+  });
+  await forDashboardReads(weeks,alive,async({cls,header})=>{
+    try{
+      const data=header.data();
+      const q=query(collection(quizRef(cls._id,header.id),'results'),where('action','in',['worksheet','tutoring']));
+      for(const d of (await getDocsFromServer(q)).docs){
+        const row=d.data();
+        if (row.done!==false||row.revision!==data.revision||row.quizDate!==data.date||row.student!==data.roster?.[row.position]
+          ||d.id!=='r'+row.position||!['worksheet','tutoring'].includes(row.action))continue;
+        items.push({key:'quiz:'+cls._id+':'+header.id+':'+d.id,classId:cls._id,className:cls.name||'未命名班級',
+          type:row.action,week:header.id,position:row.position,revision:data.revision,student:row.student,date:data.date,
+          detail:data.title||'',actionDate:row.actionDate||'',actionTime:row.actionTime||''});
+      }
+    }catch{failures++;}
+  });
+  return {items,failures};
+}
+function dashboardStale(){
+  const e=new Error('STALE');e.code='STALE';return e;
+}
+async function finishDashboardQuiz(task,user,alive){
+  const record=await readQuiz(task.classId,task.week);
+  const row=record?.rows[task.position];
+  if(!alive()||!row||record.header.revision!==task.revision||row.student!==task.student||row.action!==task.type
+    ||row.actionDate>journalTaipeiDate()||record.rows.some(r=>!r))throw dashboardStale();
+  if(row.done)return record.header.revision;
+  const {week,date,title,roster}=record.header;
+  const rows=record.rows.map((value,i)=>i===task.position?{...value,done:true}:value);
+  try {await writeQuiz(task.classId,{week,date,title,roster},rows,task.revision,user,alive);}
+  catch(e){if(e?.message==='WQ_CONFLICT')throw dashboardStale();throw e;}
+  return task.revision+1;
+}
+function showStudentDashboard(){
+  const user=currentUser;
+  if(!user||user.isAdmin)return;
+  const today=journalTaipeiDate();
+  renderStudentDashboard(document.getElementById('teacherStudentDashboard'),{
+    today,active:()=>currentUser===user&&document.getElementById('tab-student-dashboard').style.display==='block',
+    load:alive=>loadStudentTasks(user,today,alive),
+    closeHomework:(task,file,alive)=>closeHomeworkWithPhoto({db,id:task.id,classId:task.classId,user,file,alive}),
+    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive)
   });
 }
 let quizFromJournal=null;
