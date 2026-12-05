@@ -17,6 +17,14 @@ const {launch}=require('./helpers');
   assert.equal(quizProgress({header:{roster:['a']},rows:[{score:0}]}).state,'recorded');
   assert.equal(quizProgress({header:{roster:['a']},rows:[{score:null,absent:true}]}).state,'planned');
   assert.match(quizRowError({target:80,score:0,action:'tutoring',actionDate:'',done:false},'2099-01-01','2026-12-05'),/只能/);
+  // A mismatch instantiates app.js twice and splits signed-in state with contacts / payroll bridge.
+  const fs=require('node:fs'), root=require('node:path').join(__dirname,'..');
+  const source=(p)=>fs.readFileSync(require('node:path').join(root,p),'utf8');
+  const appVersion=/src="js\/app\.js\?v=([^"]+)"/.exec(source('index.html'))[1];
+  for(const entry of ['js/contacts.js','js/payroll-roster.mjs']){
+    assert.ok(source(entry).includes('app.js?v='+appVersion));
+    assert.ok(source('index.html').includes(entry+'?v='+appVersion));
+  }
   const t=await launch({viewport:{width:390,height:850}}),{page}=t;
   try {
     await t.setupAdmin();await t.addTeacher('合成老師','quiz_teacher');
