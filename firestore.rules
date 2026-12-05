@@ -330,7 +330,7 @@ service cloud.firestore {
         && d.revision is int && d.updatedAt == request.time;
     }
     function quizResult(row, d, h) {
-      return d.keys().hasOnly(['position','student','target','score','absent','action','actionDate','done','quizDate','revision','updatedBy','updatedAt'])
+      return d.keys().hasOnly(['position','student','target','score','absent','action','actionDate','actionTime','done','quizDate','revision','updatedBy','updatedAt'])
         && d.position is int && d.position >= 0 && d.position < h.roster.size() && row == 'r' + string(d.position)
         && d.student == h.roster[d.position] && d.quizDate == h.date && d.revision == h.revision && h.updatedAt == request.time
         && d.updatedBy == h.updatedBy && d.updatedAt == request.time
@@ -340,6 +340,7 @@ service cloud.firestore {
             d.action == 'tutoring' || (d.action == 'worksheet' && d.score >= 60 && d.target - d.score <= 15))))
         && ((d.score == null && !d.absent) || journalDateValue(h.date) <= journalTaipeiToday())
         && (d.actionDate == '' || (d.action != '' && journalDateKey(d.actionDate) && journalDateValue(d.actionDate) >= journalDateValue(h.date)))
+        && (d.action == 'tutoring' ? (d.actionDate != '' && d.actionTime is string && d.actionTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')) : d.actionTime == '')
         && (!d.done || (d.action != '' && (d.actionDate == '' || journalDateValue(d.actionDate) <= journalTaipeiToday())));
     }
     match /classes/{classId}/weeklyQuizzes/{week} {

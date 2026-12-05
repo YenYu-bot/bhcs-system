@@ -1,4 +1,4 @@
-import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261205-weekly-quiz';
+import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 
 const el = (tag, label='', attrs={}) => {
   const node=document.createElement(tag);
@@ -72,24 +72,33 @@ export function renderTeacherQuiz(root, options) {
         box.append(el('legend',name));
         const target=input('number',{min:'60',max:'100',step:'1',placeholder:'60～100'});
         const score=input('number',{min:'0',max:'100',step:'0.01',placeholder:'百分制'});
-        const absent=input('checkbox'), action=select(), actionDate=input('date'), done=input('checkbox');
+        const absent=input('checkbox'), action=select(), actionDate=input('date'), actionTime=input('time'), done=input('checkbox');
         target.value=old?.target??history.get(name)??'';
         score.value=old?.score??''; absent.checked=old?.absent===true;
-        actionDate.value=old?.actionDate||''; done.checked=old?.done===true;
+        actionDate.value=old?.actionDate||''; actionTime.value=old?.actionTime||''; done.checked=old?.done===true;
         const actionField=field('未達標處理',action), dateField=field('安排日期（選填）',actionDate);
+        const timeField=field('輔導時間（必填，台灣時間）',actionTime);
+        const parentReminder=msg('請先與家長確認輔導日期與時間，再安排學生到班。','warn');
         const absentField=el('label','',{class:'wq-switch'}), doneField=el('label','',{class:'wq-switch'});
         absentField.append(absent,document.createTextNode('缺考（不算 0 分）'));
         doneField.append(done,document.createTextNode('輔導／練習已完成'));
         const hint=msg();
-        inputs.append(field('個人目標',target),field('小考得分',score),actionField,dateField,absentField,doneField);
-        box.append(inputs,hint);rows.append(box);
+        inputs.append(field('個人目標',target),field('小考得分',score),actionField,dateField,timeField,absentField,doneField);
+        box.append(inputs,parentReminder,hint);rows.append(box);
         const draw=(preferred=action.value)=>{
           const opts=quizActions(numberOrNull(target),numberOrNull(score));
           const needs=opts.some(Boolean)&&!absent.checked;
           action.replaceChildren(new Option(needs?'請選一項':'不適用',''),...opts.filter(Boolean).map(v=>new Option(actionLabels[v],v)));
           action.value=opts.includes(preferred)?preferred:'';
           actionField.hidden=!needs;
+          const tutoring=action.value==='tutoring';
           dateField.hidden=doneField.hidden=!action.value;
+          timeField.hidden=parentReminder.hidden=!tutoring;
+          const dateLabel=tutoring?'輔導日期（必填）':'安排日期（選填）';
+          dateField.querySelector('span').textContent=dateLabel;
+          actionDate.setAttribute('aria-label',dateLabel);
+          actionDate.required=actionTime.required=tutoring;
+          if(!tutoring)actionTime.value='';
           if(!action.value){actionDate.value='';done.checked=false;}
           score.disabled=absent.checked;
           box.dataset.review=String(needs);
@@ -98,9 +107,10 @@ export function renderTeacherQuiz(root, options) {
         draw(old?.action||'');
         target.oninput=score.oninput=()=>{dirty=true;done.checked=false;draw();};
         absent.onchange=()=>{dirty=true;if(absent.checked)score.value='';done.checked=false;draw();};
-        action.onchange=()=>{dirty=true;actionDate.value='';done.checked=false;draw();};
-        actionDate.onchange=done.onchange=()=>{dirty=true;};
-        const value=()=>({position:i,student:name,target:numberOrNull(target),score:numberOrNull(score),absent:absent.checked,action:action.value,actionDate:actionDate.value,done:done.checked});
+        action.onchange=()=>{dirty=true;actionDate.value='';actionTime.value='';done.checked=false;draw();};
+        actionDate.oninput=actionTime.oninput=()=>{dirty=true;done.checked=false;};
+        done.onchange=()=>{dirty=true;};
+        const value=()=>({position:i,student:name,target:numberOrNull(target),score:numberOrNull(score),absent:absent.checked,action:action.value,actionDate:actionDate.value,actionTime:actionTime.value,done:done.checked});
         return {target,score,absent,draw,name,value,box};
       });
       title.oninput=quizDay.oninput=()=>{dirty=true;};
@@ -193,7 +203,7 @@ export function renderAdminQuiz(root,{today,classes,active,read,schedule}) {
       if(record.header.title)details.append(msg(record.header.title));
       for(const [i,name] of record.header.roster.entries()){
         const row=record.rows[i];
-        const label=row?`${name}：目標 ${row.target}；${row.absent?'缺考':row.score==null?'未登記成績':`得分 ${row.score}`}${row.action?'；'+actionLabels[row.action]+(row.actionDate?' '+row.actionDate:'')+(row.done?'（已完成）':'（待跟進）'):''}`:`${name}：未登記`;
+        const label=row?`${name}：目標 ${row.target}；${row.absent?'缺考':row.score==null?'未登記成績':`得分 ${row.score}`}${row.action?'；'+actionLabels[row.action]+(row.actionDate?' '+row.actionDate:'')+(row.actionTime?' '+row.actionTime:'')+(row.done?'（已完成）':'（待跟進）'):''}`:`${name}：未登記`;
         details.append(msg(label));
       }
       out.append(details);

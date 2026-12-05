@@ -1,5 +1,6 @@
 // The weekly requirement is independent of the existing journal exam history.
 const DATE = /^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const EXEMPT_CLASSES = new Set(['巫老師', '劉老師', '薛老師']);
 const EXEMPT_SUBJECT = /國\s*文|社\s*會/u;
 export function quizExemption(cls) {
@@ -38,6 +39,8 @@ export function quizRowError(row, quizDate, today) {
   if (quizDate > today && (row.score != null || row.absent)) return '只能為今天或已過的日期登記成績／缺考';
   const choices = row.score == null ? [''] : quizActions(row.target, row.score);
   if (!choices.includes(row.action)) return choices.length === 1 && choices[0] === 'tutoring' ? '須安排輔導' : '請選擇輔導或加發試卷';
+  if (row.action === 'tutoring' && (!validQuizDate(row.actionDate) || !TIME.test(row.actionTime))) return '請填寫輔導日期與時間，並記得與家長確認';
+  if (row.action !== 'tutoring' && row.actionTime) return '只有輔導需要填寫時間';
   if (row.actionDate && (!row.action || !validQuizDate(row.actionDate) || row.actionDate < quizDate)) return '安排日期不得早於小考日期';
   if (row.done && (!row.action || quizDate > today || row.actionDate > today)) return '尚不能標為已完成';
   return '';
