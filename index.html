@@ -161,9 +161,9 @@
 
       <div id="journalForm" style="display:none;">
         <div class="field-row">
-          <div><label class="field-label">日期</label><input class="field-input" id="fDate" placeholder="05/13"></div>
+          <div><label class="field-label">日期</label><input class="field-input" type="date" id="fDate" onchange="updateJournalWeekday()" aria-describedby="journalDateNote"><small id="journalDateNote"></small> <button type="button" class="btn btn-ghost btn-sm" id="cancelJournalEdit" hidden onclick="cancelJournalEdit()">取消編輯</button></div>
           <div><label class="field-label">星期</label>
-            <select class="select-input" id="fWeekday">
+            <select class="select-input" id="fWeekday" disabled>
               <option value="">選擇</option>
               <option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option><option>日</option>
             </select>
@@ -321,8 +321,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=202611241128"></script>
-<script type="module" src="js/contacts.js?v=202612011732"></script>
+<script type="module" src="js/app.js?v=20261205-journal-date1"></script>
+<script type="module" src="js/contacts.js?v=20261205-journal-date1"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -346,11 +346,11 @@
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
       <div>
         <label class="field-label">日期</label>
-        <input class="field-input" id="adminEditDate" placeholder="05/13" style="margin-bottom:0">
+        <input class="field-input" id="adminEditDate" readonly style="margin-bottom:0">
       </div>
       <div>
         <label class="field-label">星期</label>
-        <select class="select-input" id="adminEditWeekday">
+        <select class="select-input" id="adminEditWeekday" disabled>
           <option value="">選擇</option>
           <option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option><option>日</option>
         </select>
@@ -953,6 +953,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261205-journal-date1"></script>
 </body>
 </html>

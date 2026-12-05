@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 const http = require('http'); const fs = require('fs'); const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const MOCK = path.join(__dirname, 'mocks');
-const MIME = { '.html':'text/html;charset=utf-8', '.js':'text/javascript;charset=utf-8', '.css':'text/css;charset=utf-8', '.json':'application/json', '.pdf':'application/pdf' };
+const MIME = { '.html':'text/html;charset=utf-8', '.js':'text/javascript;charset=utf-8', '.mjs':'text/javascript;charset=utf-8', '.css':'text/css;charset=utf-8', '.json':'application/json', '.pdf':'application/pdf' };
 
 // opts.path：要開的頁面（預設 index.html；百宏靈獸用 'beasts.html'）
 async function launch(opts = {}) {
@@ -16,8 +16,8 @@ async function launch(opts = {}) {
     res.end(fs.readFileSync(f));
   }).listen(0);
   const port = server.address().port;
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
+  const browser = await chromium.launch(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {});
+  const page = await browser.newPage(opts.viewport ? {viewport:opts.viewport} : {});
   const errors = [];
   page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/invalid-credential/.test(m.text())) errors.push('CONSOLE: ' + m.text()); });

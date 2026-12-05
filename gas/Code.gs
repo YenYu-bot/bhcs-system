@@ -91,7 +91,8 @@ function fsList_(collectionName) {
 /** structured query：單一欄位條件（op: EQUAL / GREATER_THAN_OR_EQUAL …）或多條件 AND */
 function fsQuery_(collectionId, filters, limit) {
   var fieldFilters = filters.map(function (f) {
-    var v = typeof f.value === 'boolean' ? { booleanValue: f.value } : { stringValue: f.value };
+    var v = Array.isArray(f.value) ? { arrayValue: { values: f.value.map(function (v) { return { stringValue: v }; }) } }
+          : typeof f.value === 'boolean' ? { booleanValue: f.value } : { stringValue: f.value };
     return { fieldFilter: { field: { fieldPath: f.field }, op: f.op, value: v } };
   });
   var where = fieldFilters.length === 1 ? fieldFilters[0]
@@ -104,8 +105,29 @@ function fsQuery_(collectionId, filters, limit) {
   return (body || []).filter(function (r) { return r.document; })
     .map(function (r) { var o = decodeFields_(r.document.fields || {}); o._id = r.document.name.split('/').pop(); return o; });
 }
-function fsEntriesByDate_(mmdd) {
-  return fsQuery_('entries', [{ field: 'date', op: 'EQUAL', value: mmdd }], 500);
+function journalDateKeys_(iso) {
+  var parts = iso.slice(5).split('-'), m = parts[0], d = parts[1];
+  var keys = [iso, m + '/' + d, Number(m) + '/' + d, m + '/' + Number(d),
+              Number(m) + '/' + Number(d), m + d, String(Number(m + d))];
+  return keys.filter(function (key, i) { return keys.indexOf(key) === i; });
+}
+function fsEntriesByDate_(iso) {
+  // Fetch yearless entries only to report uncertainty, never count them as completed.
+  return fsQuery_('entries', [{ field: 'date', op: 'IN', value: journalDateKeys_(iso) }], 500);
+}
+function journalFilingForDate_(scheduled, records, iso) {
+  var classFiled = Object.create(null), legacy = Object.create(null);
+  var keys = journalDateKeys_(iso);
+  records.forEach(function (e) {
+    if (!e.classId) return;
+    if (e.date === iso) classFiled[e.classId] = true;
+    else if (keys.indexOf(e.date) !== -1) legacy[e.classId] = true;
+  });
+  return {
+    filed: scheduled.filter(function (c) { return classFiled[c._id]; }),
+    missing: scheduled.filter(function (c) { return !classFiled[c._id] && !legacy[c._id]; }),
+    uncertain: scheduled.filter(function (c) { return !classFiled[c._id] && legacy[c._id]; })
+  };
 }
 function fsContactsBetween_(from, to) {
   return fsQuery_('contacts', [
@@ -189,7 +211,6 @@ function healthCheck() {
 
 function dailyCheckCore_() {
   var now     = new Date();
-  var mmdd    = Utilities.formatDate(now, TZ, 'MM/dd');
   var iso     = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
   var jsDay   = Number(Utilities.formatDate(now, TZ, 'u'));  // 1=Mon ... 7=Sun
   var weekday = WEEKDAYS[jsDay - 1];
@@ -238,12 +259,8 @@ function dailyCheckCore_() {
       ? '今天排課的班級全部停課，日誌無需填寫。'
       : '今天沒有班級排課，日誌無需填寫。');
   } else {
-    var todayEntries = fsEntriesByDate_(mmdd);
-    var classFiled = {};
-    todayEntries.forEach(function (e) { if (e.classId) classFiled[e.classId] = true; });
-
-    var missing = scheduled.filter(function (c) { return !classFiled[c._id]; });
-    var filed   = scheduled.filter(function (c) { return  classFiled[c._id]; });
+    var filing = journalFilingForDate_(scheduled, fsEntriesByDate_(iso), iso);
+    var missing = filing.missing, filed = filing.filed, uncertain = filing.uncertain;
 
     if (missing.length) {
       lines.push('⚠️ 尚未填寫日誌（' + missing.length + '/' + scheduled.length + ' 個班級）');
@@ -252,10 +269,13 @@ function dailyCheckCore_() {
         (c.members || []).forEach(function (m) { who.push(m.teacherName); });
         lines.push('　❌ ' + c.name + '（' + who.join('、') + '）');
       });
-    } else {
+    } else if (!uncertain.length) {
       lines.push('✅ 今日排課的 ' + scheduled.length + ' 個班級都已完成日誌。');
     }
-    if (filed.length && missing.length) {
+    if (uncertain.length) {
+      lines.push('⚠️ 同月同日有舊日誌，但年份未確認：' + uncertain.map(function (c) { return c.name; }).join('、'));
+    }
+    if (filed.length && (missing.length || uncertain.length)) {
       lines.push('');
       lines.push('已完成：' + filed.map(function (c) { return c.name; }).join('、'));
     }
@@ -488,6 +508,13 @@ function testFailureNotice() {
 }
 
 /** 只測 Firestore 連線（不推 LINE）：第一次執行會跳授權視窗 */
+// Smoke test: verify the production query shape without reading real journals or sending LINE.
+function testJournalDateQuery() {
+  var result = fsQuery_('entries', [{ field: 'date', op: 'IN', value: ['0000-00-00', '00/00'] }], 1);
+  if (result.length) throw new Error('Unexpected match for a synthetic date');
+  console.log('Journal date IN query OK (0 matches, no notification)');
+}
+
 function testFirestore() {
   var t = fsList_('teachers');
   Logger.log('✅ 讀到 ' + t.length + ' 位老師：' + t.map(function (x) { return x.name; }).join('、'));
