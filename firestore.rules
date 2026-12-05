@@ -196,9 +196,9 @@ service cloud.firestore {
       allow list, delete: if false;
     }
 
-    // 教師環境整潔：主管設定分工；教師僅能讀自己的分工和紀錄，寫入限台灣當天。
+    // 教師環境整潔：分工選填；教師僅能讀自己的分工和紀錄，寫入限台灣當天。
     function cleanTeacher(id) {
-      return id.matches('^[a-z0-9._-]{2,30}$') && isTeacher() && me() == id;
+      return id.matches('^[a-z0-9._-]{2,30}$') && !(id in ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']) && isTeacher() && me() == id;
     }
     function cleanLabel(s) { return s is string && s.size() <= 60 && s.matches('.*[^[:space:]].*'); }
     function cleanAreas(a) {
@@ -218,9 +218,13 @@ service cloud.firestore {
     function cleanToday(date) {
       return journalDateKey(date) && journalDateValue(date) == journalTaipeiToday();
     }
+    function cleanAssignmentAreas(id) {
+      let path = /databases/$(db)/documents/environmentAssignments/$(id);
+      return exists(path) ? get(path).data.areas : [];
+    }
     function cleanDayShape(d,id,date) {
       return d.keys().hasOnly(['teacherId','date','areas','completed','updatedAt'])
-        && d.teacherId == id && d.date == date && cleanAreas(d.areas) && d.areas.size() > 0
+        && d.teacherId == id && d.date == date && cleanAreas(d.areas)
         && d.completed == d.areas
         && d.updatedAt == request.time;
     }
@@ -238,12 +242,12 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if cleanTeacher(id) && cleanToday(date)
         && cleanDayShape(request.resource.data,id,date)
-        && request.resource.data.areas == get(/databases/$(db)/documents/environmentAssignments/$(id)).data.areas;
+        && request.resource.data.areas == cleanAssignmentAreas(id);
       allow update: if cleanTeacher(id) && cleanToday(date)
         && cleanDayShape(request.resource.data,id,date)
         && resource.data.completed != resource.data.areas
         && request.resource.data.areas == resource.data.areas
-        && get(/databases/$(db)/documents/environmentAssignments/$(id)).data.areas.toSet()
+        && cleanAssignmentAreas(id).toSet()
           == resource.data.areas.toSet();
       allow delete: if false;
     }

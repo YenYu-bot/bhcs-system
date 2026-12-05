@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261205-clean-reminder";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261205-cleaning-all";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)

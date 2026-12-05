@@ -341,11 +341,19 @@ function environmentSameAreas_(left, right) {
 
 function environmentSummary_(iso, teachers) {
   var names = Object.create(null);
-  teachers.forEach(function (t) { if (t.userId) names[t.userId] = t.name || t.userId; });
-  var plan = fsList_('environmentAssignments').filter(function (r) {
-    return names[r._id] && r.teacherId === r._id && Array.isArray(r.areas) && r.areas.length;
+  var exempt = ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013'];
+  teachers.forEach(function (t) {
+    var id = t.userId;
+    if (typeof id === 'string' && /^[a-z0-9._-]{2,30}$/.test(id) && exempt.indexOf(id) === -1) {
+      names[id] = t.name || id;
+    }
   });
-  if (!plan.length) return '🧹 教師環境整潔：尚無清潔分工。';
+  if (!Object.keys(names).length) return '🧹 教師環境整潔：沒有需登記的教師帳號。';
+  var areasById = Object.create(null);
+  fsList_('environmentAssignments').forEach(function (r) {
+    if (names[r._id] && r.teacherId === r._id && Array.isArray(r.areas)) areasById[r._id] = r.areas;
+  });
+  var plan = Object.keys(names).map(function (id) { return {_id:id, areas:areasById[id] || []}; });
   var yesterday = environmentPreviousDay_(iso);
   function byDay(day) {
     var out = Object.create(null);

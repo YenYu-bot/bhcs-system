@@ -7,7 +7,7 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
  if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
  const env=await initializeTestEnvironment({projectId:'demo-bhcs-cleaning',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
  try{
-  await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();await setDoc(doc(db,'teachers','uid1'),{userId:'alpha'});await setDoc(doc(db,'teachers','uid2'),{userId:'beta'});});
+  await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();await setDoc(doc(db,'teachers','uid1'),{userId:'alpha'});await setDoc(doc(db,'teachers','uid2'),{userId:'beta'});for(const id of ['bhcst0001','bhcst0011','bhcst0012','bhcst0013'])await setDoc(doc(db,'teachers','exempt-'+id),{userId:id});await setDoc(doc(db,'teachers','uid4'),{userId:'gamma'});});
   const admin=env.authenticatedContext('manager',{email:'admin@bhcs.local'}).firestore();
   const alpha=env.authenticatedContext('uid1',{email:'alpha@bhcs.local'}).firestore();
   const beta=env.authenticatedContext('uid2',{email:'beta@bhcs.local'}).firestore();
@@ -40,6 +40,23 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   await assertFails(setDoc(t(alpha),data({completed:['洗手台']})));
   await assertFails(setDoc(t(alpha),data()));
   await assertFails(setDoc(t(alpha),data({areas:['新分工'],completed:['新分工']})));
+  const gamma=env.authenticatedContext('uid4',{email:'gamma@bhcs.local'}).firestore();
+  const generic=id=>data({teacherId:id,areas:[],completed:[]});
+  for(const id of ['bhcst0001','bhcst0011','bhcst0012','bhcst0013']){
+    const exempt=env.authenticatedContext('exempt-'+id,{email:id+'@bhcs.local'}).firestore();
+    await assertFails(setDoc(t(exempt,id),generic(id)));
+  }
+  await assertFails(setDoc(t(admin,'admin'),generic('admin')));
+  await assertFails(setDoc(t(guest,'beta'),generic('beta')));
+  await assertFails(setDoc(t(beta,'beta',prev),{...generic('beta'),date:prev}));
+  await assertFails(setDoc(t(beta,'gamma'),generic('gamma')));
+  await assertFails(setDoc(t(beta,'beta'),data({teacherId:'beta'})));
+  await assertSucceeds(setDoc(t(beta,'beta'),generic('beta')));
+  await assertFails(setDoc(t(beta,'beta'),generic('beta')));
+  await assertFails(getDoc(t(alpha,'beta')));
+  await assertSucceeds(getDoc(t(admin,'beta')));
+  await assertSucceeds(setDoc(a(admin,'gamma'),{teacherId:'gamma',areas:[],updatedAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(t(gamma,'gamma'),generic('gamma')));
   const cls=(db,id)=>doc(db,'classes',id);
   const dateKey=today+'_15:30', names=['合成甲','合成乙'];
   const classData={teacherId:'alpha',memberIds:['beta'],members:[{teacherId:'beta',type:'co',teacherName:'合成協作',from:'',to:''}],students:names};
