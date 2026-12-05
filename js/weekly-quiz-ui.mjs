@@ -8,7 +8,7 @@ const el = (tag, label='', attrs={}) => {
 };
 const msg = (text='', tone='')=>el('p',text,{class:'wq-msg','data-tone':tone,'aria-live':'polite'});
 const button=(text)=>el('button',text,{type:'button',class:'btn btn-teal btn-sm'});
-const field=(label,control)=>{const box=el('label');box.append(el('span',label,{class:'field-label'}),control);return box;};
+const field=(label,control)=>{const box=el('label');control.setAttribute('aria-label',label);box.append(el('span',label,{class:'field-label'}),control);return box;};
 const input=(type,attrs={})=>el('input','',{type,class:'field-input',...attrs});
 const select=()=>el('select','',{class:'select-input'});
 const card=(title)=>{const box=el('section','',{class:'card wq-form'});box.append(el('h2',title,{class:'card-title'}));return box;};
