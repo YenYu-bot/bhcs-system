@@ -20,7 +20,6 @@
 .ec-admin-home{padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .ec-admin-home>summary,.ec-admin-settings>summary{cursor:pointer;font-size:.93rem;font-weight:700}
 .ec-admin-home[open]>summary,.ec-admin-settings[open]>summary{margin-bottom:12px}
-.ec-home-body .btn+.btn{margin-inline-start:8px}
 .ec-areas{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0 0 10px}
 .ec-areas li{background:var(--surface3);padding:4px 9px;border-radius:8px;overflow-wrap:anywhere;max-width:100%}
 .ec-card[data-state=due]{border-inline-start:3px solid var(--yellow)}

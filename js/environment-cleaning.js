@@ -61,7 +61,7 @@ const friendly=(e,fallback)=>e?.code==='permission-denied'?'目前沒有權限�
 export function renderTeacherEnvironment(root,o){
   const alive=context(root,o,false);if(!alive)return;
   const {db,user}=o, id=user.id;
-  const panel=card('教師環境整潔');
+  const panel=card('請記得打掃負責的環境區域');
   const content=node('div',undefined,'ec-home-body'), feedback=status(panel);
   panel.append(content);root.append(panel);
   let rev=0;
@@ -94,13 +94,22 @@ export function renderTeacherEnvironment(root,o){
       content.append(list);
       if(state==='done'){say(feedback,'今天已完成，下次提醒：'+offsetDay(day,2)+'。');return;}
       if(state==='changed'){say(feedback,'今天已留有舊分工紀錄，主管已調整區域。原紀錄保留，請從明天起按新分工登記。');return;}
-      say(feedback,state==='tomorrow'?'昨天已完成，下次提醒：'+offsetDay(day,1)+'。':'今天請打掃自己負責的區域，全部完成後再按下方按鈕。');
-      const save=btn('打掃完成','teal'), refresh=btn('重新讀取');
-      refresh.onclick=load;content.append(save,refresh);
+      say(feedback,state==='tomorrow'?'昨天已完成，下次提醒：'+offsetDay(day,1)+'。':'今天需要清掃。請選擇是否已完成所有負責區域。');
+      const save=btn('已經完成清掃','teal'), later=btn('還沒完成'), refresh=btn('重新讀取');
+      const actions=node('div',undefined,'ec-toolbar');
+      refresh.onclick=load;
+      later.onclick=()=>{
+        if(!fresh())return;
+        if(day!==schoolDate()){void load();return;}
+        say(feedback,state==='tomorrow'
+          ?'這次不登記。昨天已完成，下次提醒：'+offsetDay(day,1)+'。'
+          :'這次不登記。掃完後再按「已經完成清掃」。');
+      };
+      actions.append(save,later,refresh);content.append(actions);
       save.onclick=async()=>{
         if(!fresh()||save.disabled)return;
         if(day!==schoolDate()){void load();return;}
-        save.disabled=refresh.disabled=true;
+        save.disabled=later.disabled=refresh.disabled=true;
         say(feedback,'正在登記…');
         try{
           await runTransaction(db,async tx=>{
@@ -114,9 +123,12 @@ export function renderTeacherEnvironment(root,o){
             const snapshot=old?.a??active;
             tx.set(ref,{teacherId:id,date:day,areas:snapshot,completed:snapshot,updatedAt:serverTimestamp()});
           });
-          if(fresh())await load();
+          if(fresh()){
+            window.alert('主任會檢查唷！');
+            await load();
+          }
         }catch(e){if(fresh())say(feedback,e.message==='STALE'?'分工或日期已變更，請先按「重新讀取」。':friendly(e,'未能確認已登記，請先按「重新讀取」。'),true);}
-        finally{if(fresh())save.disabled=refresh.disabled=false;}
+        finally{if(fresh())save.disabled=later.disabled=refresh.disabled=false;}
       };
     }catch(e){
       if(!fresh())return;
