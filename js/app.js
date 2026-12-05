@@ -2,10 +2,12 @@
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 事件綁定走 inline onclick="fn()"，所以對外函式都掛在 window.*。
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-duty-overview';
+import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-weekly-quiz';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-weekly-quiz';
 import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-overview';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
@@ -259,6 +261,8 @@ window.logout = async function() {
   dutyOverviewState="loading";
   resetEnvironmentCleaning();
   resetHomeworkFollowup();
+  resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
+  resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   const environmentPanel = document.getElementById('adminEnvironmentPanel');
   if (environmentPanel) environmentPanel.open = false;
   if (['duty','homework'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
@@ -349,7 +353,12 @@ function showPage(page) {
 
 // ── TEACHER TABS ──
 window.switchTab = function(name, el) {
-  ['journal','classes','history','report','tasks','contacts'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
+  const quizTab=document.getElementById('tab-quiz');
+  if (quizTab.style.display==='block') {
+    if (name==='quiz' || !canLeaveQuiz(document.getElementById('teacherWeeklyQuiz'))) return;
+    resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
+  }
+  ['journal','classes','history','report','tasks','contacts','quiz'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
   document.querySelectorAll('#appPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-'+name).style.display = 'block';
   el.classList.add('active');
@@ -358,7 +367,81 @@ window.switchTab = function(name, el) {
   if (name === 'report')  { loadEntries().then(() => { renderReportClassList(); renderStudentQuickPick(); }); }
   if (name === 'tasks')   renderTeacherTasks();
   if (name === 'contacts') renderTeacherContacts();
+  if (name === 'quiz') showTeacherQuiz();
 };
+
+function quizRef(classId,week) {
+  return doc(db,'classes',classId,'weeklyQuizzes',week);
+}
+async function readQuiz(classId,week,known) {
+  const h=known||await getDocFromServer(quizRef(classId,week));
+  if(!h.exists())return null;
+  const header=h.data();
+  const results=await getDocsFromServer(collection(quizRef(classId,week),'results'));
+  const rows=header.roster.map((student,i)=>{
+    const value=results.docs.find(r=>r.id==='r'+i)?.data();
+    return value?.student===student&&value.quizDate===header.date&&value.revision===header.revision?value:null;
+  });
+  return {header,rows};
+}
+async function previousQuiz(classId,week) {
+  const q=query(collection(db,'classes',classId,'weeklyQuizzes'),where('week','<',week),orderBy('week','desc'),limit(1));
+  const first=(await getDocsFromServer(q)).docs[0];
+  return first?readQuiz(classId,first.id,first):null;
+}
+async function writeQuiz(classId,header,rows,revision,user) {
+  const ref=quizRef(classId,header.week);
+  await runTransaction(db,async tx=>{
+    const snap=await tx.get(ref);
+    if(currentUser!==user||(snap.exists()?snap.data().revision:0)!==revision)throw Error('WQ_CONFLICT');
+    tx.set(ref,{...header,revision:revision+1,updatedBy:user.id,updatedAt:serverTimestamp()});
+    for(const row of rows)tx.set(doc(db,'classes',classId,'weeklyQuizzes',header.week,'results','r'+row.position),{...row,quizDate:header.date,revision:revision+1,updatedBy:user.id,updatedAt:serverTimestamp()});
+  });
+}
+let quizFromJournal=null;
+window.openQuizFromJournal=function() {
+  const classId=document.getElementById('journalClassSelect').value;
+  const day=document.getElementById('fDate').value;
+  quizFromJournal={classId,day};
+  window.switchTab('quiz',document.getElementById('teacherQuizTab'));
+};
+function showTeacherQuiz() {
+  const user=currentUser, initial=quizFromJournal;
+  quizFromJournal=null;
+  renderTeacherQuiz(document.getElementById('teacherWeeklyQuiz'),{
+    classes:myClasses,today:journalTaipeiDate(),active:()=>currentUser===user,read:readQuiz,previous:previousQuiz,initial,
+    write:(id,header,rows,revision)=>writeQuiz(id,header,rows,revision,user),
+    pullExam:(classId,day)=>{
+      if(!initial||initial.classId!==classId||initial.day!==day)return null;
+      for(const exam of exams) {
+        if(exam.mode!=='score'||!Number.isFinite(+exam.maxScore)||+exam.maxScore<=0)continue;
+        const scores=Object.fromEntries(Object.entries(exam.scores||{}).flatMap(([student,value])=>{
+          const pct=value===''||value==null?NaN:+value/+exam.maxScore*100;
+          return validQuizScore(pct)?[[student,Math.round(pct*100)/100]]:[];
+        }));
+        if(Object.keys(scores).length) return {range:exam.range,scores};
+      }
+      return null;
+    }
+  });
+}
+function showAdminQuiz() {
+  const user=currentUser, root=document.getElementById('adminWeeklyQuiz');
+  if(!user?.isAdmin)return;
+  renderAdminQuiz(root,{
+    today:journalTaipeiDate(),classes:allClasses,read:readQuiz,active:()=>currentUser===user,
+    schedule:(cls,days)=>{
+      if(dutyOverviewState!=='ready')return null;
+      let complete=true;
+      for(const day of days) {
+        const set=resolveScheduleSet(day);
+        if(!set){complete=false;continue;}
+        if((effectiveClassDays(set)[cls._id]||[]).includes(journalWeekday(day))&&!closureFor(cls._id,day))return true;
+      }
+      return complete?false:null;
+    }
+  });
+}
 
 function renderHomeworkDiary(){
   if(!currentUser||currentUser.isAdmin)return;
@@ -415,6 +498,7 @@ function renderDutyTab(admin) {
   const classId=document.getElementById('journalClassSelect').value;
   const cls=myClasses.find(c=>c._id===classId);
   const date=document.getElementById('fDate').value;
+  document.getElementById('openWeeklyQuiz').hidden=!cls||Boolean(quizExemption(cls));
   renderDailyClassroomDuty(document.getElementById('teacherClassroomDuty'), {
     user:currentUser, getUser:()=>currentUser, cls, date, explicitEdit:editingJournal, openExisting:openJournalEntry,
     readEntries:async (id,day)=>(await getDocsFromServer(query(collection(db,'entries'),where('classId','==',id),where('date','==',day))))
@@ -1301,7 +1385,7 @@ window.printReport = function(outputId='reportOutput') {
 
 // ── ADMIN ──
 window.adminSwitchTab = function(name, el) {
-  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','homework'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
+  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','homework','quiz'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
   document.querySelectorAll('#adminPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('admin-tab-'+name).style.display='block';
   el.classList.add('active');
@@ -1324,6 +1408,7 @@ window.adminSwitchTab = function(name, el) {
   if (name==='contacts') renderAdminContacts();
   if (name==='duty') renderDutyTab(true);
   if (name==='homework') renderHomeworkAdmin();
+  if (name==='quiz') showAdminQuiz();
 };
 
 async function adminLoadAll() {
@@ -1342,6 +1427,7 @@ async function adminLoadAll() {
   if(currentUser===adminUser){
     dutyOverviewState=dutyLoadOK&&scheduleOK&&closuresOK?'ready':'error';
     redrawDuty();
+    if(document.getElementById('admin-tab-quiz').style.display==='block')showAdminQuiz();
   }
   // 電訪「需主管關注」未處理數（只撈旗標紀錄，很少）
   try {
