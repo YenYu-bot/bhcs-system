@@ -11,3 +11,9 @@
 .duty-card button:disabled { opacity: .55; cursor: not-allowed; }
 .duty-card .duty-context { margin: .75rem 0; color: var(--teal); font-weight: 700; overflow-wrap: anywhere; }
 #teacherClassroomDuty .duty-fields { max-width: 14rem; }
+
+.duty-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;margin:12px 0}
+.duty-overview-item{min-width:0;border:1px solid var(--border);border-radius:10px;padding:11px;overflow-wrap:anywhere}
+.duty-overview-item[data-state=missing]{border-inline-start:3px solid var(--yellow)}
+.duty-overview-item[data-state=assigned]{border-inline-start:3px solid var(--teal)}
+.duty-overview-item ul{margin:6px 0 0;padding-inline-start:20px}

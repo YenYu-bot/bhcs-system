@@ -5,7 +5,7 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-clean-workdays';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-duty-overview';
 import { renderHomeworkFollowup, resetHomeworkFollowup } from './homework-followup.mjs?v=20261205-homework-overview';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
@@ -139,6 +139,7 @@ let editingJournal = null;
 
 // admin state
 let allEntries      = [];
+let dutyOverviewState = "loading";
 let teachers        = [];
 let deleteTargetId  = null;
 
@@ -255,6 +256,7 @@ window.logout = async function() {
   closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
   if (window.ctResetState) window.ctResetState();
   resetClassroomDuty();
+  dutyOverviewState="loading";
   resetEnvironmentCleaning();
   resetHomeworkFollowup();
   const environmentPanel = document.getElementById('adminEnvironmentPanel');
@@ -399,7 +401,13 @@ function renderDutyTab(admin) {
     renderClassroomDuty(document.getElementById('adminClassroomDuty'), {
       user:currentUser, getUser:()=>currentUser, classes:allClasses, allEntries, teachers,
       readLegacy:(classId,key)=>getDocFromServer(doc(db,'classes',classId,'classroomDuty',key)),
-      today:journalTaipeiDate()
+      today:journalTaipeiDate(), dataState:dutyOverviewState,
+      scheduleFor:day=>{
+        const set=resolveScheduleSet(day), days=effectiveClassDays(set), weekday=journalWeekday(day);
+        const scheduled=allClasses.filter(c=>!c.archived&&(days[c._id]||[]).includes(weekday));
+        return {configured:Boolean(set),name:set?.name||'',open:scheduled.filter(c=>!closureFor(c._id,day)),
+          closed:scheduled.filter(c=>closureFor(c._id,day)),isClosed:id=>Boolean(closureFor(id,day))};
+      }
     });
     return;
   }
@@ -1319,15 +1327,22 @@ window.adminSwitchTab = function(name, el) {
 };
 
 async function adminLoadAll() {
+  const adminUser=currentUser;
+  dutyOverviewState='loading';
+  let dutyLoadOK=true;
+  const redrawDuty=()=>{if(currentUser===adminUser&&document.getElementById('admin-tab-duty').style.display==='block')renderDutyTab(true);};
+  redrawDuty();
   showLoading('載入資料...');
-  try { const s=await getDocs(collection(db,'entries')); allEntries=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0)); } catch(e) { console.error(e); allEntries=[]; }
+  try { const s=await getDocs(collection(db,'entries')); allEntries=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0)); } catch(e) { console.error(e); allEntries=[]; dutyLoadOK=false; }
   try { const s=await getDocs(collection(db,'teachers')); teachers=s.docs.map(d=>({_id:d.id,...d.data()})); } catch(e) { console.error(e); teachers=[]; }
   // 提醒邏輯需要班級成員資料（共同授課／職務代理）
-  try { const s=await getDocs(collection(db,'classes')); allClasses=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(a.name||'').localeCompare(b.name||'')); } catch(e) { console.error(e); }
-  if (document.getElementById('admin-tab-duty').style.display === 'block') renderDutyTab(true);
+  try { const s=await getDocs(collection(db,'classes')); allClasses=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(a.name||'').localeCompare(b.name||'')); } catch(e) { console.error(e); dutyLoadOK=false; }
   if (document.getElementById('admin-tab-homework').style.display === 'block') renderHomeworkAdmin();
-  await loadSchedule();
-  await loadClosures();
+  const [scheduleOK,closuresOK]=await Promise.all([loadSchedule(),loadClosures()]);
+  if(currentUser===adminUser){
+    dutyOverviewState=dutyLoadOK&&scheduleOK&&closuresOK?'ready':'error';
+    redrawDuty();
+  }
   // 電訪「需主管關注」未處理數（只撈旗標紀錄，很少）
   try {
     const fl = await getDocs(query(collection(db,'contacts'), where('flag','==',true)));
@@ -1858,7 +1873,8 @@ async function loadSchedule() {
     if (editingSetId && !scheduleSets.some(x => x._id === editingSetId)) editingSetId = null;
     if (!editingSetId) editingSetId = activeSetId || scheduleSets[0]?._id || null;
     editingDays = { ...effectiveClassDays(scheduleSets.find(x => x._id === editingSetId)) };
-  } catch(e) { console.error('loadSchedule:', e); }
+    return true;
+  } catch(e) { console.error('loadSchedule:', e); return false; }
 }
 
 function renderScheduleSetBar() {
@@ -4222,7 +4238,8 @@ async function loadClosures(force) {
     closures = snap.docs.map(d => ({_id:d.id, ...d.data()}))
       .sort((a,b) => (b.date||'').localeCompare(a.date||''));
     cacheMark('closures');
-  } catch(e) { console.error('loadClosures:', e); closures = []; }
+    return true;
+  } catch(e) { console.error('loadClosures:', e); closures = []; return false; }
 }
 
 // 這個班級在這天是否停課；回傳該筆停課記錄或 null

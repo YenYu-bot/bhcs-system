@@ -145,21 +145,30 @@ service cloud.firestore {
         && c.get('students', []).hasAll(duty.students)
         && validDutyTeachers(duty.teachers,duty.get('teacherPositions',[]),c,journalDateValue(d.date));
     }
+    // 僅這三個班級免排值日生，並保留之前已登記的名單。
+    function dutyExemptClass(classId) {
+      let name = get(/databases/$(db)/documents/classes/$(classId)).data.get('name','');
+      return name is string && name.matches('^[[:space:]]*(巫老師|劉老師|薛老師)[[:space:]]*$');
+    }
+    function dailyDutyOnWrite(d) {
+      return dutyExemptClass(d.classId) ? (journalDateKey(d.date) && journalDateValue(d.date) is timestamp
+        && !d.keys().hasAny(['classroomDuty'])) : validDailyDuty(d);
+    }
     match /entries/{id} {
       allow read: if isStaff();
-      allow create: if (isAdmin() && (!request.resource.data.keys().hasAny(['classroomDuty']) || validDailyDuty(request.resource.data)))
+      allow create: if (isAdmin() && (!request.resource.data.keys().hasAny(['classroomDuty']) || dailyDutyOnWrite(request.resource.data)))
                     || (isTeacher() && request.resource.data.teacherId == me()
                       && (isClassOwner(request.resource.data.classId) || isClassMember(request.resource.data.classId))
                       && id == 'daily_' + request.resource.data.date + '_' + request.resource.data.classId
-                      && validDailyDuty(request.resource.data));
+                      && dailyDutyOnWrite(request.resource.data));
       allow update: if (isAdmin() && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['classroomDuty'])
-                        || validDailyDuty(request.resource.data)))
+                        || dailyDutyOnWrite(request.resource.data)))
                     || (isTeacher() && canTouchEntry(resource.data)
                       && request.resource.data.teacherId == resource.data.teacherId    // 原始填寫者不變
                       && request.resource.data.classId == resource.data.classId
                       && request.resource.data.date == resource.data.date
                       && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['classroomDuty'])
-                          || validDailyDuty(request.resource.data)));
+                          || dailyDutyOnWrite(request.resource.data)));
       allow delete: if isAdmin() || (isTeacher() && canTouchEntry(resource.data));
     }
 
