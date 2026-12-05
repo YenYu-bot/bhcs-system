@@ -24,3 +24,13 @@
 .ec-areas li{background:var(--surface3);padding:4px 9px;border-radius:8px;overflow-wrap:anywhere;max-width:100%}
 .ec-card[data-state=due]{border-inline-start:3px solid var(--yellow)}
 .ec-card[data-state=done]{border-inline-start:3px solid var(--teal)}
+
+.ec-card[data-state=overdue],.ec-person[data-state=overdue]{
+  border:2px solid #fbbf24;
+  border-inline-start-width:5px;
+  background:var(--surface);
+  box-shadow:0 0 0 2px rgba(251,191,36,.22);
+}
+.ec-card[data-state=overdue] .ec-status,.ec-person[data-state=overdue] .ec-help{
+  color:#fbbf24;font-weight:800;
+}
