@@ -1,0 +1,11 @@
+.duty-card .duty-note { margin: .5rem 0 .75rem; color: var(--muted); font-size: .875rem; line-height: 1.55; }
+.duty-card .duty-error { color: var(--red); }
+.duty-card .duty-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: .625rem; }
+.duty-card .duty-field { min-width: 0; }
+.duty-card .duty-field input, .duty-card .duty-field select { min-width: 0; margin: 0; }
+.duty-card .duty-actions { margin-top: .75rem; }
+.duty-card .duty-picker { min-width: 0; margin: .65rem 0; padding: .75rem; border: 1px solid var(--border); border-radius: 8px; }
+.duty-card .duty-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr)); gap: .35rem .625rem; }
+.duty-card .duty-options label { display: flex; align-items: center; gap: .45rem; min-height: 42px; cursor: pointer; overflow-wrap: anywhere; }
+.duty-card .duty-options input { margin: 0; accent-color: var(--teal); }
+.duty-card button:disabled { opacity: .55; cursor: not-allowed; }

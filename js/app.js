@@ -2,8 +2,11 @@
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 事件綁定走 inline onclick="fn()"，所以對外函式都掛在 window.*。
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, getDoc, doc, updateDoc, deleteDoc, setDoc, query, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+
+import { renderClassroomDuty, resetClassroomDuty } from './classroom-duty.mjs?v=20261205';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -243,6 +246,17 @@ window.logout = async function() {
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
   closures = []; invalidateCache();
   if (window.ctResetState) window.ctResetState();
+  resetClassroomDuty();
+  resetEnvironmentCleaning();
+  const shouldReset = id => document.getElementById(id)?.style.display === 'block';
+  if (shouldReset('tab-duty') || shouldReset('tab-environment')) {
+    const firstTab = document.querySelector('#appPage .tabs .tab');
+    if (firstTab) switchTab('journal', firstTab);
+  }
+  if (shouldReset('admin-tab-duty') || shouldReset('admin-tab-environment')) {
+    const firstTab = document.getElementById('adminTab0');
+    if (firstTab) adminSwitchTab('overview', firstTab);
+  }
   showPage('login');
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
@@ -327,7 +341,7 @@ function showPage(page) {
 
 // ── TEACHER TABS ──
 window.switchTab = function(name, el) {
-  ['journal','classes','history','report','tasks','contacts'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
+  ['journal','classes','history','report','tasks','contacts','duty','environment'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
   document.querySelectorAll('#appPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-'+name).style.display = 'block';
   el.classList.add('active');
@@ -336,7 +350,29 @@ window.switchTab = function(name, el) {
   if (name === 'report')  { loadEntries().then(() => { renderReportClassList(); renderStudentQuickPick(); }); }
   if (name === 'tasks')   renderTeacherTasks();
   if (name === 'contacts') renderTeacherContacts();
+  if (name === 'duty') renderDutyTab(false);
+  if (name === 'environment') renderTeacherEnvironment(document.getElementById('teacherEnvironment'), {db,user:currentUser,getUser:()=>currentUser});
 };
+
+function renderDutyTab(admin) {
+  if (!currentUser || !!currentUser.isAdmin !== admin) return;
+  const ref = (classId, key) => doc(db, 'classes', classId, 'classroomDuty', key);
+  renderClassroomDuty(document.getElementById(admin ? 'adminClassroomDuty' : 'teacherClassroomDuty'), {
+    user:currentUser,
+    getUser:()=>currentUser,
+    classes:admin ? allClasses : myClasses,
+    api:{
+      read:(classId,key)=>getDocFromServer(ref(classId,key)),
+      write:(classId,key,data,expected,signature)=>runTransaction(db,async tx=>{
+        const target=ref(classId,key);
+        if(signature(await tx.get(target))!==expected) {
+          const err=new Error('Duty record changed'); err.code='duty-changed'; throw err;
+        }
+        tx.set(target,data);
+      })
+    }
+  });
+}
 
 // ── CLASS MANAGEMENT ──
 // 某位老師今天對這個班級是否有存取權
@@ -366,6 +402,7 @@ async function loadClasses() {
       .filter(c => hasClassAccess(c, currentUser.id))
       .sort((a,b) => (a.createdAt||0)-(b.createdAt||0));
     refreshClassSelect();
+    if (document.getElementById('tab-duty').style.display === 'block') renderDutyTab(false);
   } catch(e) { console.error('loadClasses:', e); }
 }
 
@@ -1143,7 +1180,7 @@ window.printReport = function(outputId='reportOutput') {
 
 // ── ADMIN ──
 window.adminSwitchTab = function(name, el) {
-  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
+  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','environment'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
   document.querySelectorAll('#adminPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('admin-tab-'+name).style.display='block';
   el.classList.add('active');
@@ -1164,6 +1201,8 @@ window.adminSwitchTab = function(name, el) {
   if (name==='promote') renderPromoteTab();
   if (name==='tasks')   renderAdminTasks();
   if (name==='contacts') renderAdminContacts();
+  if (name==='duty') renderDutyTab(true);
+  if (name==='environment') renderAdminEnvironment(document.getElementById('adminEnvironment'), {db,user:currentUser,getUser:()=>currentUser});
 };
 
 async function adminLoadAll() {
@@ -1172,6 +1211,7 @@ async function adminLoadAll() {
   try { const s=await getDocs(collection(db,'teachers')); teachers=s.docs.map(d=>({_id:d.id,...d.data()})); } catch(e) { console.error(e); teachers=[]; }
   // 提醒邏輯需要班級成員資料（共同授課／職務代理）
   try { const s=await getDocs(collection(db,'classes')); allClasses=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(a.name||'').localeCompare(b.name||'')); } catch(e) { console.error(e); }
+  if (document.getElementById('admin-tab-duty').style.display === 'block') renderDutyTab(true);
   await loadSchedule();
   await loadClosures();
   // 電訪「需主管關注」未處理數（只撈旗標紀錄，很少）

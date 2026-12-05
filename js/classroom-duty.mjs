@@ -1,0 +1,193 @@
+// Classroom duty is independent of the daily lesson journal and its shared reports.
+const MAX_DUTY_STUDENTS = 10;
+const DATE_PATTERN = /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const mounts = new Map();
+export function classroomDutyKey(date, slot) {
+  if (!DATE_PATTERN.test(date) || !TIME_PATTERN.test(slot)) return '';
+  const parsed = new Date(date + 'T00:00:00Z');
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return '';
+  return date + '_' + slot;
+}
+function todayTaipei() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return p.year + '-' + p.month + '-' + p.day;
+}
+function elem(tag, text, cls) {
+  const x = document.createElement(tag);
+  if (text != null) x.textContent = text;
+  if (cls) x.className = cls;
+  return x;
+}
+function label(text, input) {
+  const x = elem('label', null, 'duty-field');
+  x.append(elem('span', text, 'field-label'), input);
+  return x;
+}
+function button(text, cls = 'btn btn-ghost') {
+  const x = elem('button', text, cls);
+  x.type = 'button';
+  return x;
+}
+function snapshotSignature(snapshot) {
+  if (!snapshot.exists()) return '';
+  const {students, updatedAt, updatedBy} = snapshot.data();
+  return JSON.stringify([students, updatedAt, updatedBy]);
+}
+function usableClass(c) {
+  return c && typeof c._id === 'string' && c._id.length > 0 && !c._id.includes('/');
+}
+export function resetClassroomDuty() {
+  for (const node of mounts.keys()) node.replaceChildren();
+  mounts.clear();
+}
+export function renderClassroomDuty(root, {user, getUser, classes, api}) {
+  if (!root || !user) return;
+  // The dashboard normally keeps the tab mounted. Rebuild only on reentry/roster refresh.
+  const before = mounts.get(root);
+  const same = before?.uid === user.uid;
+  const generation = {};
+  const classList = classes.filter(usableClass);
+  const alive = () => mounts.get(root)?.generation === generation && getUser()?.uid === user.uid;
+  const card = elem('section', null, 'card duty-card');
+  card.append(elem('h2', '教室值日生', 'card-title'),
+    elem('p', user.isAdmin ? '選班級、上課日期及開始時間，查閱該節下課的打掃名單。' :
+      '依班級和節次登記下課後負責打掃的學生。這裡獨立儲存，不影響日誌填寫。', 'duty-note'));
+
+  const cls = elem('select', null, 'select-input');
+  const select = elem('option', classList.length ? '請選擇班級' : '沒有可用班級');
+  select.value = '';
+  cls.append(select);
+  for (const c of classList) {
+    const o = elem('option', c.name + (c.archived ? '（已封存）' : ''));
+    o.value = c._id;
+    cls.append(o);
+  }
+  const date = elem('input', null, 'field-input');
+  date.type = 'date'; date.min = '2000-01-01'; date.max = '2099-12-31';
+  date.value = same ? before.date.value : todayTaipei();
+  const slot = elem('input', null, 'field-input');
+  slot.type = 'time'; slot.step = '60';
+  slot.value = same ? before.slot.value : '';
+  cls.value = same && classList.some(c => c._id === before.cls.value) ? before.cls.value : (classList.length === 1 ? classList[0]._id : '');
+  const controls = elem('div', null, 'duty-fields');
+  controls.append(label('班級', cls), label('上課日期', date), label('本節開始時間', slot));
+  const read = button(user.isAdmin ? '查閱本節' : '開啟本節');
+  const action = elem('div', null, 'duty-actions');
+  action.append(read);
+  const message = elem('p', classList.length ?
+    '同一天有多節課時，請選各節的開始時間。' :
+    (user.isAdmin ? '目前沒有可查閱的班級。' : '目前沒有指派給你的班級。'), 'duty-note');
+  message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+  const editor = elem('div');
+  card.append(controls, action, message, editor);
+  root.replaceChildren(card);
+  mounts.set(root, {uid:user.uid, generation, cls, date, slot});
+  let revision = 0, busy = false, selected = null;
+
+  function announce(text, error = false) {
+    message.textContent = text;
+    message.classList.toggle('duty-error', error);
+  }
+  function key() { return classroomDutyKey(date.value, slot.value); }
+  function updateRead() {
+    read.disabled = busy || !cls.value || !key();
+    for (const el of [cls, date, slot]) el.disabled = busy;
+  }
+  function resetSelection() {
+    revision++; selected = null; editor.replaceChildren();
+    announce('開啟本節後，即可' + (user.isAdmin ? '查看打掃安排。' : '選取或修改打掃人員。'));
+    updateRead();
+  }
+  for (const el of [cls, date, slot]) {
+    el.addEventListener('input', resetSelection);
+    el.addEventListener('change', resetSelection);
+  }
+
+  async function openSlot() {
+    if (busy || !alive()) return;
+    const ident = key();
+    const c = classList.find(x => x._id === cls.value);
+    if (!ident || !c) return;
+    const request = ++revision;
+    const entryDate = date.value, entrySlot = slot.value;
+    busy = true; updateRead(); selected = null; editor.replaceChildren();
+    announce('讀取本節資料…');
+    try {
+      const snapshot = await api.read(c._id, ident);
+      if (!alive() || revision !== request) return;
+      const stored = snapshot.exists() && Array.isArray(snapshot.data().students) ? snapshot.data().students.filter(x => typeof x === 'string') : [];
+      selected = {classId:c._id, ident, date:entryDate, slot:entrySlot, signature:snapshotSignature(snapshot)};
+      if (user.isAdmin) {
+        const title = elem('h3', '本節打掃人員');
+        const names = elem('ul');
+        for (const name of stored) names.append(elem('li', name));
+        editor.append(title, stored.length ? names : elem('p', '尚未登記值日生。', 'duty-note'));
+        announce(stored.length ? '已讀取 '+stored.length+' 位值日生。' : '這一節還沒有值日生紀錄。');
+        return;
+      }
+      const roster = [...new Set((Array.isArray(c.students) ? c.students : []).filter(x => typeof x === 'string' && x.trim()))];
+      if (!roster.length) {
+        announce('班級名冊沒有學生，請先在班級管理確認名單。', true);
+        return;
+      }
+      const group = elem('fieldset', null, 'duty-picker');
+      group.append(elem('legend', '下課打掃人員（可複選，最多 '+MAX_DUTY_STUDENTS+' 人）'));
+      const options = elem('div', null, 'duty-options');
+      const checks = roster.map(name => {
+        const check = elem('input');
+        check.type = 'checkbox';
+        check.checked = stored.includes(name);
+        const row = elem('label');
+        row.append(check, elem('span', name));
+        options.append(row);
+        return {name, check};
+      });
+      const save = button('儲存值日生', 'btn btn-teal');
+      function chosen() { return checks.filter(x => x.check.checked).map(x => x.name); }
+      function capacity() {
+        const count = chosen().length;
+        save.disabled = busy || count === 0 || count > MAX_DUTY_STUDENTS;
+        for (const x of checks) x.check.disabled = busy || (!x.check.checked && count >= MAX_DUTY_STUDENTS);
+      }
+      for (const {check} of checks) check.addEventListener('change', capacity);
+      group.append(options);
+      const former = stored.filter(x => !roster.includes(x));
+      if (former.length) group.append(elem('p', '上次登記但已不在班級名冊：'+former.join('、')+'。若重新儲存，將以目前勾選人員為準。', 'duty-note'));
+      editor.append(group, save);
+      announce(stored.length ? '已讀取原登記，變更後請按「儲存值日生」。' : '這一節尚未登記。請勾選負責打掃的學生。');
+      save.addEventListener('click', async () => {
+        if (!alive() || busy || !selected || selected.ident !== key() || selected.classId !== cls.value) return;
+        const names = chosen();
+        if (!names.length || names.length > MAX_DUTY_STUDENTS) return;
+        const entry = selected;
+        const data = {date:entry.date, slot:entry.slot, students:names, updatedBy:user.id, updatedAt:Date.now()};
+        const expected = entry.signature;
+        busy = true; updateRead(); capacity();
+        announce('儲存中…');
+        try {
+          await api.write(entry.classId, entry.ident, data, expected, snapshotSignature);
+          if (alive()) {
+            entry.signature = JSON.stringify([data.students, data.updatedAt, data.updatedBy]);
+            announce('已儲存本節值日生，共 '+names.length+' 位。');
+          }
+        } catch (e) {
+          if (alive()) announce(e?.code === 'duty-changed' ? '這節紀錄已被別人更新。請重新開啟本節，再核對儲存。' : '無法儲存值日生。請確認班級權限、名冊及網路，再試一次。', true);
+        } finally {
+          if (alive()) { busy = false; updateRead(); capacity(); }
+        }
+      });
+      // openSlot releases the loading gate before making controls interactive.
+      busy = false;
+      capacity();
+    } catch (e) {
+      if (alive() && revision === request) announce('無法讀取本節紀錄。請確認班級權限與網路後重試。', true);
+    } finally {
+      if (alive()) { busy = false; updateRead(); }
+    }
+  }
+  updateRead();
+  read.addEventListener('click', openSlot);
+}

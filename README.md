@@ -112,3 +112,10 @@ node test/contacts-admin.test.js                          # 單一檔
 - `pdf-import`：真實點名表 PDF，需要把 PDF 放到 `test/fixtures/roster.pdf`（含個資，已 gitignore）；沒有會自動略過。連不到 CDN 的環境可設 `PDFJS_DIR=<pdfjs-dist/build>` 用本機 pdf.js。
 
 **Firestore 規則沒有自動測試**（需要 Firebase 模擬器）。改規則後請用老師帳號實測：填日誌、改歷史、班級增改刪、停課申請、抽查上傳、電訪新增／編輯、新增學生。舊規則在 `firestore.rules.prev`。
+
+## 教室值日生與教師環境整潔
+
+- **教室值日生**：老師在「教室值日生」選負責的班級、上課日期與本節開始時間，再從班級名冊勾選下課打掃的學生。班級、日期、時間相同會更新原紀錄；同一天不同節分開。主管可依班級與節次查閱，不會混進教室日誌或每日填寫回報。
+- **教師環境整潔**：主管到同名分頁，選老師後每行填一個負責區域（最多 6 個）；老師只看到自己的分工，完成後勾選並儲存。當日可修正，過往只供查閱。主管能看各區域完成與未登記的情況；已登記的日期保留當時分工，不被後續調整覆蓋。
+- **發布順序**：先在 **Firebase 專案 `bhcs-system`** 發布這份 `firestore.rules`，再讓兩個入口隨 GitHub Pages 更新。不需改 Auth、Functions 或索引，也不需搬遷既有資料。不要將本 repo 的規則發布到請假或薪資專案。
+- **測試**：`npm test` 執行瀏覽器回歸測試；Firestore 規則使用合成資料，在裝好 Firebase CLI、Firebase SDK 與 `@firebase/rules-unit-testing` 後，執行 `firebase emulators:exec --config firebase.cleaning-emulator.json --project demo-bhcs-cleaning --only firestore "node test/environment-cleaning-rules.cjs"`。只用 demo 專案，不連正式資料庫。

@@ -97,7 +97,8 @@ service cloud.firestore {
       allow update: if isAdmin() || (isTeacher()
         && (resource.data.teacherId == me() || me() in resource.data.get('memberIds', []))
         && request.resource.data.teacherId == resource.data.teacherId          // 老師不能把班級轉給別人
-        && request.resource.data.get('memberIds', []) == resource.data.get('memberIds', []));  // 也不能改協作名單
+        && request.resource.data.get('memberIds', []) == resource.data.get('memberIds', [])
+        && request.resource.data.get('members', []) == resource.data.get('members', []));  // 也不能改代理期間
       allow delete: if isAdmin() || (isTeacher() && resource.data.teacherId == me());
     }
 
@@ -113,6 +114,120 @@ service cloud.firestore {
                       && request.resource.data.teacherId == resource.data.teacherId    // 原始填寫者不變
                       && request.resource.data.classId == resource.data.classId);
       allow delete: if isAdmin() || (isTeacher() && canTouchEntry(resource.data));
+    }
+
+    // 教室值日生依班級／上課日期／開始時間獨立儲存，不屬於所有職員可讀的日誌。
+    match /classes/{classId}/classroomDuty/{lessonKey} {
+      function dutyClass() {
+        return get(/databases/$(db)/documents/classes/$(classId)).data;
+      }
+      function memberDuring(member, day) {
+        let from = member.get('from','');
+        let to = member.get('to','');
+        return (from == '' || (journalDateKey(from) && journalDateValue(from) <= day))
+          && (to == '' || (journalDateKey(to) && journalDateValue(to) >= day));
+      }
+      function dutyMemberAt(m,i,uid,now,day) {
+        return m.size() > i && m[i] is map && m[i].teacherId == uid
+          && (m[i].type == 'co' || (m[i].type == 'sub' && memberDuring(m[i],now) && memberDuring(m[i],day)));
+      }
+      function hasDutyMembership(m,uid,now,day) {
+        return dutyMemberAt(m,0,uid,now,day)
+          || dutyMemberAt(m,1,uid,now,day)
+          || dutyMemberAt(m,2,uid,now,day)
+          || dutyMemberAt(m,3,uid,now,day)
+          || dutyMemberAt(m,4,uid,now,day)
+          || dutyMemberAt(m,5,uid,now,day)
+          || dutyMemberAt(m,6,uid,now,day)
+          || dutyMemberAt(m,7,uid,now,day)
+          || dutyMemberAt(m,8,uid,now,day)
+          || dutyMemberAt(m,9,uid,now,day)
+          || dutyMemberAt(m,10,uid,now,day)
+          || dutyMemberAt(m,11,uid,now,day)
+          || dutyMemberAt(m,12,uid,now,day)
+          || dutyMemberAt(m,13,uid,now,day)
+          || dutyMemberAt(m,14,uid,now,day)
+          || dutyMemberAt(m,15,uid,now,day);
+      }
+      function dutyTeacher(date) {
+        let c = dutyClass();
+        return isTeacher() && journalDateKey(date) && (
+          c.teacherId == me() || (me() in c.get('memberIds', [])
+            && hasDutyMembership(c.get('members', []),me(),journalTaipeiToday(),journalDateValue(date))));
+      }
+      function keyDate() { return lessonKey.split('_')[0]; }
+      function validDutyNames(a) {
+        return a is list && a.size() >= 1 && a.size() <= 10 && a.toSet().size() == a.size()
+          && a[0] is string && (a.size()<2 || a[1] is string) && (a.size()<3 || a[2] is string)
+          && (a.size()<4 || a[3] is string) && (a.size()<5 || a[4] is string)
+          && (a.size()<6 || a[5] is string) && (a.size()<7 || a[6] is string)
+          && (a.size()<8 || a[7] is string) && (a.size()<9 || a[8] is string)
+          && (a.size()<10 || a[9] is string);
+      }
+      function correctDutyEntry() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['date', 'slot', 'students', 'updatedBy', 'updatedAt'])
+          && d.keys().hasOnly(['date', 'slot', 'students', 'updatedBy', 'updatedAt'])
+          && d.date is string && journalDateKey(d.date) && journalDateValue(d.date) is timestamp
+          && d.slot is string && d.slot.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+          && lessonKey == d.date + '_' + d.slot
+          && validDutyNames(d.students)
+          && d.students.hasOnly(dutyClass().get('students', []))
+          && d.updatedBy == me() && d.updatedAt is int && d.updatedAt > 0;
+      }
+      allow get: if isAdmin() || dutyTeacher(keyDate());
+      allow create, update: if dutyTeacher(keyDate()) && dutyClass().get('archived', false) == false && correctDutyEntry();
+      allow list, delete: if false;
+    }
+
+    // 教師環境整潔：主管設定分工；教師僅能讀自己的分工和紀錄，寫入限台灣當天。
+    function cleanTeacher(id) {
+      return id.matches('^[a-z0-9._-]{2,30}$') && isTeacher() && me() == id;
+    }
+    function cleanLabel(s) { return s is string && s.size() <= 60 && s.matches('.*[^[:space:]].*'); }
+    function cleanAreas(a) {
+      return a is list && a.size() <= 6 && a.toSet().size() == a.size()
+        && (a.size() < 1 || cleanLabel(a[0])) && (a.size() < 2 || cleanLabel(a[1]))
+        && (a.size() < 3 || cleanLabel(a[2])) && (a.size() < 4 || cleanLabel(a[3]))
+        && (a.size() < 5 || cleanLabel(a[4])) && (a.size() < 6 || cleanLabel(a[5]));
+    }
+    function journalDateKey(date) {
+      return date.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+    function journalDateValue(date) {
+      let parts = date.split('-');
+      return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
+    }
+    function journalTaipeiToday() { return (request.time + duration.value(8, 'h')).date(); }
+    function cleanToday(date) {
+      return journalDateKey(date) && journalDateValue(date) == journalTaipeiToday();
+    }
+    function cleanDayShape(d,id,date) {
+      return d.keys().hasOnly(['teacherId','date','areas','completed','updatedAt'])
+        && d.teacherId == id && d.date == date && cleanAreas(d.areas) && d.areas.size() > 0
+        && d.completed is list && d.completed.size() <= d.areas.size()
+        && d.completed.toSet().size() == d.completed.size() && d.completed.hasOnly(d.areas)
+        && d.updatedAt == request.time;
+    }
+    match /environmentAssignments/{id} {
+      allow get: if isAdmin() || cleanTeacher(id);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && id.matches('^[a-z0-9._-]{2,30}$')
+        && request.resource.data.keys().hasOnly(['teacherId','areas','updatedAt'])
+        && request.resource.data.teacherId == id && cleanAreas(request.resource.data.areas)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false; // 取消分工儲存空清單；不刪歷史。
+    }
+    match /environmentDays/{date}/teachers/{id} {
+      allow get: if isAdmin() || cleanTeacher(id);
+      allow list: if isAdmin();
+      allow create: if cleanTeacher(id) && cleanToday(date)
+        && cleanDayShape(request.resource.data,id,date)
+        && request.resource.data.areas == get(/databases/$(db)/documents/environmentAssignments/$(id)).data.areas;
+      allow update: if cleanTeacher(id) && cleanToday(date)
+        && cleanDayShape(request.resource.data,id,date)
+        && request.resource.data.areas == resource.data.areas;
+      allow delete: if false;
     }
 
     // 停課：老師只能替自己的班申請（status 由前端固定為 pending）；審核／刪除限主管

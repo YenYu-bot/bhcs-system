@@ -104,3 +104,6 @@ export function onSnapshot(target, onNext, onErr) {
   setTimeout(emit, 0);
   return () => listeners.delete(emit);
 }
+export function serverTimestamp() { return Date.now(); }
+export const getDocFromServer = getDoc;
+export const getDocsFromServer = getDocs;

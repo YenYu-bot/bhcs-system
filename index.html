@@ -6,6 +6,8 @@
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css?v=202611241128">
+<link rel="stylesheet" href="css/classroom-duty.css?v=20261205">
+<link rel="stylesheet" href="css/environment-cleaning.css?v=20261205">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -88,6 +90,8 @@
       <button class="tab" onclick="switchTab('report',this)">📊 報表</button>
       <button class="tab" onclick="switchTab('tasks',this)">📸 抽查任務</button>
       <button class="tab" onclick="switchTab('contacts',this)">📞 電訪表</button>
+      <button class="tab" onclick="switchTab('duty',this)">🧹 教室值日生</button>
+      <button class="tab" onclick="switchTab('environment',this)">✅ 教師環境整潔</button>
     </div>
 
     <aside class="card" aria-label="員工請假入口" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px">
@@ -97,6 +101,9 @@
       </div>
       <a id="staffLeaveEntry" class="btn btn-teal btn-sm" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;min-height:44px;display:inline-flex;align-items:center">員工請假（另開分頁）</a>
     </aside>
+
+    <div id="tab-duty" style="display:none"><div id="teacherClassroomDuty"></div></div>
+    <div id="tab-environment" style="display:none"><div id="teacherEnvironment"></div></div>
 
     <!-- CONTACTS (teacher) -->
     <div id="tab-contacts" style="display:none;">
@@ -321,8 +328,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=202611241128"></script>
-<script type="module" src="js/contacts.js?v=202612011732"></script>
+<script type="module" src="js/app.js?v=20261205-cleaning1"></script>
+<script type="module" src="js/contacts.js?v=20261205-cleaning1"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -478,7 +485,12 @@
       <button class="tab" onclick="adminSwitchTab('tasks',this)">📸 任務派遣</button>
       <button class="tab" id="adminTabContacts" onclick="adminSwitchTab('contacts',this)">📞 電訪管理 <span id="ctFlagBadge" class="tag tag-red" title="點一下直接看待處理事項" style="display:none;margin-left:4px;cursor:pointer" onclick="event.stopPropagation();ctGoFlagged()"></span></button>
       <button class="tab" onclick="adminSwitchTab('accounts',this)">⚙️ 帳號管理</button>
+      <button class="tab" onclick="adminSwitchTab('duty',this)">🧹 教室值日生</button>
+      <button class="tab" onclick="adminSwitchTab('environment',this)">✅ 教師環境整潔</button>
     </div>
+
+    <div id="admin-tab-duty" style="display:none"><div id="adminClassroomDuty"></div></div>
+    <div id="admin-tab-environment" style="display:none"><div id="adminEnvironment"></div></div>
 
     <!-- CONTACTS (admin) -->
     <div id="admin-tab-contacts" style="display:none;">
@@ -953,6 +965,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261205-cleaning1"></script>
 </body>
 </html>
