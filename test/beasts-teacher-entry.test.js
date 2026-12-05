@@ -63,6 +63,36 @@ const { launch } = require('./helpers');
     await copy.click(); await preview.getByRole('button',{name:'確認儲存至聯絡簿'}).click();
     await preview.waitFor({state:'hidden'});
     assert.equal((await t.store()).beastClass.normal.board.text,'2027-01-01\n📝 作業：已訂正本日作業');
+    // Another teacher updates the live document, but our simulated listener has not delivered it yet.
+    // Only a transactional check against Firestore (not classState) can reject this stale preview.
+    await copy.click();await preview.waitFor();
+    await t.seed(()=>{window.__store.beastClass.normal.board={text:'其他老師的較新通知',at:123,by:'other',byName:'另一位合成老師'};});
+    await preview.getByRole('button',{name:'確認儲存至聯絡簿'}).click();
+    await p.locator('#toast').getByText('聯絡簿已有其他更新，沒有覆蓋。請重新預覽。',{exact:true}).waitFor();
+    await preview.waitFor({state:'hidden'});
+    assert.equal((await t.store()).beastClass.normal.board.text,'其他老師的較新通知');
+    await p.evaluate(()=>window.__notify());
+    await p.waitForFunction(()=>document.getElementById('boardText').textContent==='其他老師的較新通知');
+    await copy.click();await preview.waitFor();
+    await t.seed(()=>{window.__store.beastClass.normal.stats={marker:'同班其他欄位'};});
+    await preview.getByRole('button',{name:'確認儲存至聯絡簿'}).click();
+    await preview.waitFor({state:'hidden'});
+    assert.equal((await t.store()).beastClass.normal.board.text,'2027-01-01\n📝 作業：已訂正本日作業');
+    assert.equal((await t.store()).beastClass.normal.stats.marker,'同班其他欄位');
+
+    // Bringing a preview into the edit box is still subject to optimistic locking on final save.
+    await board.locator('#boardEditBtn').click();
+    await copy.click(); await preview.getByRole('button',{name:'帶入聯絡簿草稿'}).click();
+    await t.seed(()=>{window.__store.beastClass.normal.board={text:'另一筆未看見的通知',at:124,by:'other'};});
+    await board.locator('#boardEditBtn').click();
+    await p.locator('#toast').getByText(/沒有覆蓋。請先複製草稿/).waitFor();
+    assert.equal(await board.locator('#boardEdit').inputValue(),'2027-01-01\n📝 作業：已訂正本日作業');
+    assert.equal((await t.store()).beastClass.normal.board.text,'另一筆未看見的通知');
+    await board.getByRole('button',{name:'✕',exact:true}).click();
+    await p.getByRole('button',{name:'📋 聯絡簿',exact:true}).click();
+    await p.evaluate(()=>window.__notify());
+    await copy.click();await preview.getByRole('button',{name:'確認儲存至聯絡簿'}).click();
+    await preview.waitFor({state:'hidden'});
     await t.seed(()=>{delete window.__store.entries.today;});
     await copy.click();await p.locator('#toast').getByText('今天沒有這個班的教室日誌，未更改聯絡簿。',{exact:true}).waitFor();
     assert.equal(await preview.isVisible(),false);

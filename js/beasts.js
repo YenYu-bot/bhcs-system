@@ -36,6 +36,7 @@ const AUTH_DOMAIN_SUFFIX = '@bhcs.local', ADMIN_USER = 'admin', ADMIN_EMAIL = 'a
 let me = null;                 // { id, name, uid, isAdmin }
 let viewRevision = 0;          // Ignore results arriving after a class or account switch.
 let boardPreview = null;
+let boardEditReview = null;
 let boardRead = 0;
 let cfg = mergeConfig(null);
 let allClasses = [];           // 全校班級（算課程數用）
@@ -231,7 +232,7 @@ window.selectClass = function (id) {
       renderGrid(); if (openBeastId) renderStudent(false);
     }, e => { if (revision !== viewRevision) return; console.error(e); showToast('讀取靈獸失敗：' + authErrMsg(e), 'error'); }));
   }
-  unsubs.push(onSnapshot(doc(db, 'beastClass', cls._id), snap => { if (revision !== viewRevision) return; classState = snap.exists() ? snap.data() : {}; renderClassBar(); renderGrid(); renderStewardRemote(); }));
+  unsubs.push(onSnapshot(doc(db, 'beastClass', cls._id), snap => { if (revision !== viewRevision) return; classState = snap.exists() ? snap.data() : {}; renderClassBar(); renderGrid(); renderStewardRemote(); if ($('boardOv').classList.contains('show')) renderBoard(); }));
   unsubs.push(onSnapshot(query(collection(db, 'beastTasks'), where('classId', '==', cls._id)), snap => { if (revision !== viewRevision) return; tasks = snap.docs.map(d => ({ _id: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt); renderTasks(); }));
   renderGrid(); renderTaskPick(); setTimeout(oqFlush, 1500);
 };
@@ -1495,7 +1496,7 @@ window.addCountdown = async function () {
   try { await saveCountdowns([...(classState.countdowns || []).filter(c => daysTo(c.date) >= -7), { id: randomId().slice(0, 8), label, date }]); $('cdLabel').value = ''; showToast('已加入倒數'); } catch (e) { showToast('失敗：' + authErrMsg(e), 'error'); }
 };
 window.delCountdown = async function (id) { try { await saveCountdowns((classState.countdowns || []).filter(c => c.id !== id)); } catch (e) { showToast('失敗：' + authErrMsg(e), 'error'); } };
-window.closeTool = function (id) { $(id)?.classList.remove('show'); if (id === 'drawOv') clearTimeout(drawT); if (id === 'boardOv') resetBoardPreview(); };
+window.closeTool = function (id) { $(id)?.classList.remove('show'); if (id === 'drawOv') clearTimeout(drawT); if (id === 'boardOv') { boardEditReview = null; resetBoardPreview(); } };
 
 // ══════════════════════════════════════════════════════════════
 // 抽籤：靈獸卡輪流閃，停在一位；可直接 +1
@@ -1534,7 +1535,7 @@ function drawDing() { try { const c = actx(); [[784, 0], [1046.5, .12], [1318.5,
 // ══════════════════════════════════════════════════════════════
 function boardPref() { try { return JSON.parse(localStorage.getItem('beast.board') || '{}'); } catch (e) { return {}; } }
 function setBoardPref(p) { try { localStorage.setItem('beast.board', JSON.stringify({ ...boardPref(), ...p })); } catch (e) { } }
-window.openBoard = function () { resetBoardPreview(); if (!cls) { showToast('請先選班級', 'error'); return; } $('boardEditWrap').style.display = 'none'; $('boardEditBtn').textContent = '✎ 編輯'; renderBoard(); $('boardOv').classList.add('show'); };
+window.openBoard = function () { boardEditReview = null; resetBoardPreview(); if (!cls) { showToast('請先選班級', 'error'); return; } $('boardEditWrap').style.display = 'none'; $('boardEditBtn').textContent = '✎ 編輯'; $('boardEditBtn').disabled = false; renderBoard(); $('boardOv').classList.add('show'); };
 function renderBoard() {
   const bd = classState.board || {}, pf = boardPref();
   $('boardText').textContent = bd.text || '（還沒有內容：按「✎ 編輯」輸入，或「帶入今天的教室日誌」）';
@@ -1544,22 +1545,47 @@ function renderBoard() {
 }
 window.boardFont = function (d) { setBoardPref({ fs: Math.max(18, Math.min(80, (boardPref().fs || 34) + d)) }); renderBoard(); };
 window.boardVert = function () { setBoardPref({ vert: !boardPref().vert }); renderBoard(); };
+// Compare only the board fields reviewed by the teacher, not timers or class points.
+function boardVersion(b) {
+  return b ? JSON.stringify([b.text ?? null, b.at ?? null, b.by ?? null, b.byName ?? null]) : null;
+}
+const boardConflict = '聯絡簿已有其他更新，沒有覆蓋。';
 window.boardEditToggle = async function () {
   resetBoardPreview();
-  const w = $('boardEditWrap');
-  if (w.style.display === 'none') { $('boardEdit').value = (classState.board || {}).text || ''; w.style.display = ''; $('boardEditBtn').textContent = '💾 儲存'; $('boardEdit').focus(); return; }
-  if (await saveBoard($('boardEdit').value.trim())) { w.style.display = 'none'; $('boardEditBtn').textContent = '✎ 編輯'; }
-};
-async function saveBoard(text) {
-  if (!cls || !me) return false;
-  const id = cls._id, revision = viewRevision;
-  const board = { text: text.slice(0, 2000), at: Date.now(), by: me.id, byName: me.name };
+  const w = $('boardEditWrap'), button = $('boardEditBtn');
+  if (!cls || !me) return;
+  if (w.style.display === 'none') {
+    boardEditReview = { expected: boardVersion(classState.board) };
+    $('boardEdit').value = (classState.board || {}).text || '';
+    w.style.display = ''; button.textContent = '💾 儲存'; $('boardEdit').focus(); return;
+  }
+  const review = boardEditReview;
+  if (!review || button.disabled) return;
+  button.disabled = true;
   try {
-    await setDoc(doc(db, 'beastClass', id), { board, updatedAt: Date.now() }, { merge: true });
-    if (revision !== viewRevision) return false;
-    classState.board = board; renderBoard(); showToast('聯絡簿已更新');
-    return true;
-  } catch (e) { if (revision === viewRevision) showToast('儲存失敗：' + authErrMsg(e), 'error'); return false; }
+    const result = await saveBoard($('boardEdit').value.trim(), review.expected, () => boardEditReview === review);
+    if (boardEditReview !== review) return;
+    if (result === 'saved') { boardEditReview = null; w.style.display = 'none'; button.textContent = '✎ 編輯'; }
+    if (result === 'conflict') showToast(boardConflict + '請先複製草稿，再重新開啟聯絡簿確認。', 'error');
+  } finally { if (boardEditReview === review || !boardEditReview) button.disabled = false; }
+};
+async function saveBoard(text, expected, stillCurrent) {
+  if (!cls || !me) return 'stale';
+  const id = cls._id, revision = viewRevision;
+  const isCurrent = () => revision === viewRevision && stillCurrent() && $('boardOv').classList.contains('show');
+  const board = { text: text.slice(0, 2000), at: Date.now(), by: me.id, byName: me.name };
+  const ref = doc(db, 'beastClass', id);
+  try {
+    const result = await runTransaction(db, async tx => {
+      const current = await tx.get(ref);
+      if (!isCurrent()) return 'stale';
+      if (boardVersion(current.exists() ? current.data().board : null) !== expected) return 'conflict';
+      tx.set(ref, { board, updatedAt: board.at }, { merge: true });
+      return 'saved';
+    });
+    if (result === 'saved' && isCurrent()) showToast('聯絡簿已更新');
+    return result;
+  } catch (e) { if (isCurrent()) showToast('儲存失敗：' + authErrMsg(e), 'error'); return 'failed'; }
 }
 function resetBoardPreview() {
   ++boardRead;
@@ -1572,6 +1598,7 @@ window.boardFromJournal = async function () {
   if (!cls || !me) return;
   resetBoardPreview();
   const day = todayStr(), id = cls._id, revision = viewRevision, request = boardRead;
+  const expected = boardVersion(classState.board);
   const sameView = () => revision === viewRevision && request === boardRead &&
     $('boardOv').classList.contains('show');
   $('boardFromJournalBtn').disabled = true;
@@ -1585,7 +1612,7 @@ window.boardFromJournal = async function () {
     const lines = [e.todayHomework && `📝 作業：${e.todayHomework}`, e.nextExam && `📌 下次考試：${e.nextExam}`].filter(Boolean);
     if (!lines.length) { showToast('今天的日誌沒有填作業或考試，未更改聯絡簿。', 'error'); return; }
     const text = (`${e.date}${e.weekday ? `（${e.weekday}）` : ''}\n` + lines.join('\n')).slice(0, 2000);
-    boardPreview = { text, revision, day };
+    boardPreview = { text, revision, day, expected };
     $('boardPreviewText').textContent = text;
     $('boardPreviewSave').textContent = $('boardEditWrap').style.display === 'none' ? '確認儲存至聯絡簿' : '帶入聯絡簿草稿';
     $('boardPreview').hidden = false;
@@ -1596,10 +1623,16 @@ window.confirmBoardPreview = async function () {
   const pending = boardPreview;
   if (!pending || !me || !cls || pending.revision !== viewRevision || !$('boardOv').classList.contains('show')) return;
   if (pending.day !== todayStr()) { resetBoardPreview(); showToast('日期已變更，請重新讀取今天的日誌。', 'error'); return; }
+  if (boardVersion(classState.board) !== pending.expected) {
+    resetBoardPreview(); showToast(boardConflict + '請重新預覽。', 'error'); return;
+  }
   if ($('boardEditWrap').style.display !== 'none') { $('boardEdit').value = pending.text; resetBoardPreview(); return; }
   $('boardPreviewSave').disabled = true;
-  if (await saveBoard(pending.text)) { if (boardPreview === pending) resetBoardPreview(); }
-  else if (boardPreview === pending) $('boardPreviewSave').disabled = false;
+  const result = await saveBoard(pending.text, pending.expected, () => boardPreview === pending && pending.day === todayStr());
+  if (boardPreview !== pending) return;
+  if (result === 'saved') resetBoardPreview();
+  else if (result === 'conflict') { resetBoardPreview(); showToast(boardConflict + '請重新預覽。', 'error'); }
+  else $('boardPreviewSave').disabled = false;
 };
 
 // ══════════════════════════════════════════════════════════════
