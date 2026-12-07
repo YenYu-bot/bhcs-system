@@ -998,6 +998,14 @@ function updateScoreModeUI(){}
 window.updateScorePct=window.updateScoreDisplay=function(){};
 
 // ── SAVE ENTRY ──
+function journalDutyVersion(value) {
+  // Query and transaction reads can decode an identical Firestore map in a
+  // different key order. Keep the arrays intact (teacher IDs pair with slots).
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    value = Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  }
+  return JSON.stringify(value);
+}
 window.saveEntry = async function() {
   const clsId = document.getElementById('journalClassSelect').value;
   const cls   = myClasses.find(c => c._id === clsId);
@@ -1044,7 +1052,7 @@ window.saveEntry = async function() {
       // Existing random IDs remain untouched; reject a concurrent edit instead of overwriting it.
       if ((!existing && previous) || (existing && (!previous || previous.classId!==clsId || previous.date!==date ||
           previous.savedAt!==existing.savedAt || previous.editedAt!==existing.editedAt || previous.teacherId!==existing.teacherId ||
-          JSON.stringify(previous.classroomDuty)!==JSON.stringify(existing.classroomDuty)))) {
+          journalDutyVersion(previous.classroomDuty)!==journalDutyVersion(existing.classroomDuty)))) {
         const conflict=new Error('日誌已被更新，請重新載入後再儲存。');
         conflict.code='daily-journal-conflict';
         throw conflict;
