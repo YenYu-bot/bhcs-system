@@ -6,6 +6,7 @@
  *   3. 教師整潔完成、未到期與待打掃
  *   4. 停課、抽查任務逾期
  * 結果推播到 LINE。
+ * 每月 9 日 10:00 另推一份「電訪未完成名單」（老師 × 班別 × 學生，完整列出）。
  * ────────────────────────────────────────────────────────────
  * 授權方式：本腳本綁定 Firebase 專案 bhcs-system 的 GCP 專案，
  * 以執行者（專案擁有者）的 Google 帳號呼叫 Firestore REST；
@@ -657,17 +658,132 @@ function taskOverdueSummary_(iso, teachers) {
   return out.length > 1 ? out.join('\n') : '';
 }
 
+// ── 每月 9 日：電訪未完成名單（老師 × 學生，完整列出）────────────
+//   本期截止日是 10 日，9 日上午推一次完整名單，讓老師還有兩天補。
+//   名單太長會自動拆成多則 LINE 訊息，不會被截斷。
+var CT_MONTHLY_REPORT_DAY  = 9;
+var CT_MONTHLY_REPORT_HOUR = 10;
+
+function monthlyContactReport() {
+  var iso = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  try {
+    var msgs = contactMissingReport_(iso);
+    msgs.forEach(function (m) { Logger.log(m); });
+    linePushMany_(msgs);
+  } catch (e) {
+    Logger.log('monthlyContactReport 失敗：' + e.stack);
+    notifyFailure_('每月電訪未完成名單失敗 ' + iso, '錯誤：' + e.message + '\n\n' + (e.stack || ''));
+    throw e;
+  }
+}
+
+/** 回傳要推播的訊息陣列（每則 ≤ 4800 字） */
+function contactMissingReport_(iso) {
+  var period = ctPeriodOf_(iso);
+  var teachers = fsList_('teachers');
+  var nameOf = {};
+  teachers.forEach(function (t) { nameOf[t.userId] = t.name; });
+
+  var students = fsList_('ctStudents').filter(function (s) { return s.active !== false; });
+  var contacts = fsContactsBetween_(period.from, period.to);
+  var done = {};
+  contacts.forEach(function (c) {
+    if (!CT_COUNT_NOANSWER && c.method === 'noanswer') return;
+    done[c.teacherId + '|' + c.studentId] = true;
+  });
+
+  // 老師 → 班別 → 未填學生
+  var byT = {};
+  students.forEach(function (s) {
+    (s.teacherIds || []).forEach(function (tid) {
+      var b = byT[tid] || (byT[tid] = { total: 0, miss: 0, classes: {} });
+      b.total++;
+      if (done[tid + '|' + s._id]) return;
+      b.miss++;
+      var ct = s.classTeachers || {}, cls = '';
+      Object.keys(ct).forEach(function (k) { if (!cls && ct[k] === tid) cls = k; });
+      if (!cls) cls = (s.sourceClasses || [])[0] || '未標示班別';
+      (b.classes[cls] = b.classes[cls] || []).push(s.name);
+    });
+  });
+
+  var mmdd = function (d) { return Number(d.slice(5,7)) + '/' + Number(d.slice(8,10)); };
+  var daysLeft = daysBetween_(iso, period.to);
+  var tids = Object.keys(byT);
+  var totalAll = 0, missAll = 0;
+  tids.forEach(function (t) { totalAll += byT[t].total; missAll += byT[t].miss; });
+  var missT = tids.filter(function (t) { return byT[t].miss; })
+                  .sort(function (a, b) { return byT[b].miss - byT[a].miss; });
+  var okT = tids.filter(function (t) { return !byT[t].miss; });
+
+  var head = ['📞 電訪未完成名單 · ' + period.label,
+              '期間：' + mmdd(period.from) + '～' + mmdd(period.to) +
+                (daysLeft > 0 ? '　距截止 ' + daysLeft + ' 天' : daysLeft === 0 ? '　⏰ 今天截止' : '　已截止'),
+              '完成：' + (totalAll - missAll) + '/' + totalAll +
+                (totalAll ? '（' + Math.round((totalAll - missAll) / totalAll * 100) + '%）' : '') +
+                '　未完成：' + missT.length + ' 位老師、' + missAll + ' 筆'];
+  if (!totalAll) return [head[0] + '\n名冊沒有配對資料。'];
+  if (!missT.length) head.push('', '✅ 全部老師都已完成！');
+
+  // 每位老師一個區塊；區塊依序塞進訊息，超過長度就開新的一則
+  var blocks = missT.map(function (t) {
+    var b = byT[t];
+    var lines = ['❌ ' + (nameOf[t] || t) + '　未填 ' + b.miss + '/' + b.total];
+    Object.keys(b.classes).sort(function (a, c) { return a.localeCompare(c, 'zh-TW'); }).forEach(function (cls) {
+      lines.push('　【' + cls + '】' + b.classes[cls].join('、'));
+    });
+    return lines.join('\n');
+  });
+  if (okT.length) blocks.push('✅ 已完成：' + okT.map(function (t) { return nameOf[t] || t; }).join('、'));
+  blocks.push('🔗 ' + APP_URL);
+
+  var LIMIT = 4800, msgs = [], cur = head.join('\n');
+  blocks.forEach(function (blk) {
+    while (blk.length > LIMIT) {            // 單一老師就超長（極少見）：硬切
+      if (cur) { msgs.push(cur); cur = ''; }
+      msgs.push(blk.slice(0, LIMIT)); blk = blk.slice(LIMIT);
+    }
+    if (cur && (cur + '\n\n' + blk).length > LIMIT) { msgs.push(cur); cur = blk; }
+    else cur = cur ? cur + '\n\n' + blk : blk;
+  });
+  if (cur) msgs.push(cur);
+  if (msgs.length > 1) msgs = msgs.map(function (m, i) { return m + '\n（' + (i + 1) + '/' + msgs.length + '）'; });
+  return msgs;
+}
+
+/** 多則訊息：LINE 一次最多 5 則，超過就分批送 */
+function linePushMany_(texts) {
+  for (var i = 0; i < texts.length; i += 5) {
+    var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + prop_('LINE_TOKEN') },
+      payload: JSON.stringify({
+        to: prop_('LINE_TARGET'),
+        messages: texts.slice(i, i + 5).map(function (t) { return { type: 'text', text: t.slice(0, 4900) }; })
+      }),
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() !== 200) {
+      throw new Error('LINE 推播失敗 (' + res.getResponseCode() + ')：' + res.getContentText());
+    }
+  }
+}
+
 // ── 一鍵安裝／移除觸發器 ─────────────────────────────────────
 function installTrigger() {
   removeTriggers();
   ScriptApp.newTrigger('dailyCheck').timeBased().atHour(22).nearMinute(0).everyDays(1).inTimezone(TZ).create();
   ScriptApp.newTrigger('healthCheck').timeBased().atHour(23).nearMinute(30).everyDays(1).inTimezone(TZ).create();
-  Logger.log('✅ 已安裝觸發器：dailyCheck 每日 22:00、healthCheck 每日 23:30（Asia/Taipei）');
+  ScriptApp.newTrigger('monthlyContactReport').timeBased().onMonthDay(CT_MONTHLY_REPORT_DAY)
+    .atHour(CT_MONTHLY_REPORT_HOUR).nearMinute(0).inTimezone(TZ).create();
+  Logger.log('✅ 已安裝觸發器：dailyCheck 每日 22:00、healthCheck 每日 23:30、monthlyContactReport 每月 ' +
+             CT_MONTHLY_REPORT_DAY + ' 日 ' + CT_MONTHLY_REPORT_HOUR + ':00（Asia/Taipei）');
 }
 function removeTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var f = t.getHandlerFunction();
-    if (f === 'dailyCheck' || f === 'healthCheck') ScriptApp.deleteTrigger(t);
+    if (f === 'dailyCheck' || f === 'healthCheck' || f === 'monthlyContactReport') ScriptApp.deleteTrigger(t);
   });
 }
 /** 測試失敗通知（會真的寄一封 Email、推一則 LINE） */
@@ -689,6 +805,14 @@ function testFirestore() {
   var s = fsList_('ctStudents');
   Logger.log('✅ 電訪名冊 ' + s.length + ' 位學生');
 }
+
+/** 預覽每月 9 日的電訪未完成名單（只寫執行記錄，不推 LINE） */
+function testMonthlyContactPreview() {
+  contactMissingReport_(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'))
+    .forEach(function (m) { Logger.log(m); });
+}
+/** 立刻推一次每月電訪未完成名單（會推 LINE） */
+function testMonthlyContactReport() { monthlyContactReport(); }
 
 /** 手動測試：不用等到十點，直接跑一次（會推 LINE） */
 function testRun() { dailyCheck(); }
