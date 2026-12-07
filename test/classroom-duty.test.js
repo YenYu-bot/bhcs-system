@@ -100,6 +100,47 @@ const {launch}=require('./helpers');
  assert.equal(await teacher('合成協作老師').count(),0,'class switch does not retain the prior class co-teacher');
  await student('合成生丙').check();await submit();
  assert.deepEqual((await daily(b1)).classroomDuty,{students:['合成生丙'],teachers:[]});
+ // The class/day query and the transaction may decode the same Firestore map
+ // with a different key order. Both editing entry points must save the original.
+ await open('duty_class',day1,true);
+ await page.evaluate(id=>{
+   const {students,teachers}=window.__store.entries[id].classroomDuty;
+   window.__store.entries[id].classroomDuty={teachers,students};
+ },a1);
+ await page.locator('#fProgress').fill('同內容不同欄位順序');
+ await save.click();
+ await page.locator('#journalForm').waitFor({state:'hidden',timeout:5000});
+ assert.equal((await daily(a1)).todayProgress,'同內容不同欄位順序');
+ assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生乙'],teachers:[]});
+
+ await page.setViewportSize({width:1280,height:900});
+ await page.locator('#appPage .tab').getByText('歷史').click();
+ const sameDayCard=page.locator('#historyList .entry-card').filter({hasText:day1}).filter({hasText:'合成英文班'});
+ await sameDayCard.locator('.entry-header').click();
+ await sameDayCard.getByRole('button',{name:/編輯/}).click();
+ await view.getByRole('group',{name:'本班老師'}).waitFor();
+ await page.evaluate(id=>{
+   const {students,teachers}=window.__store.entries[id].classroomDuty;
+   window.__store.entries[id].classroomDuty={students,teachers};
+ },a1);
+ await page.locator('#fNotes').fill('從歷史記錄儲存');
+ await submit();
+ assert.equal((await daily(a1)).notes,'從歷史記錄儲存');
+
+ // A real duty change must still block the save even if its timestamps
+ // have not changed. Keep the unsaved draft and leave the other edit intact.
+ await open('duty_class',day1,true);
+ await page.evaluate(id=>{window.__store.entries[id].classroomDuty.students=['合成生甲'];},a1);
+ await page.locator('#fNotes').fill('尚未儲存的備註');
+ await save.click();
+ await page.getByText(/日誌已被更新/).waitFor();
+ assert.equal(await page.locator('#fNotes').inputValue(),'尚未儲存的備註');
+ assert.equal((await daily(a1)).notes,'從歷史記錄儲存');
+ assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生甲'],teachers:[]});
+ // Restore the fixture before the independent version-conflict case.
+ await page.evaluate(id=>{window.__store.entries[id].classroomDuty.students=['合成生乙'];},a1);
+ await page.getByRole('button',{name:'取消編輯'}).click();
+ await page.setViewportSize({width:390,height:850});
  await open('duty_class',day1,true);
  await page.evaluate(id=>{ window.__store.entries[id].savedAt+=5; },a1);
  await teacher('合成老師甲').check();
