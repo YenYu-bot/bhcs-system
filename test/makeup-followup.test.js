@@ -13,6 +13,7 @@ const {launch}=require('./helpers');
       window.__store.entries={
         past1:{classId:'own',teacherId:'makeup_a',date:'2026-12-07',students:['缺席甲','病假乙','事假丙','遲到丁'],
           attendance:{缺席甲:false,病假乙:'sick',事假丙:'leave',遲到丁:'late'}},
+        prelaunch:{classId:'own',teacherId:'makeup_a',date:'2026-12-05',students:['上線前缺席'],attendance:{上線前缺席:'absent'}},
         past2:{classId:'own',teacherId:'makeup_a',date:'2026-12-06',students:['缺席甲'],attendance:{缺席甲:'absent'}},
         future:{classId:'own',teacherId:'makeup_a',date:'2026-12-09',students:['未來學生'],attendance:{未來學生:'absent'}},
         other:{classId:'other',teacherId:'makeup_b',date:'2026-12-07',students:['其他班學生'],attendance:{其他班學生:'absent'}}
@@ -25,8 +26,11 @@ const {launch}=require('./helpers');
     const rowAt=(name,date)=>open.filter({has:page.getByText(name,{exact:true})}).filter({hasText:date});
     const to=()=>rowAt('缺席甲','2026-12-07');
     const refresh=()=>root.getByRole('button',{name:'重新整理'}).click();
+    await root.getByRole('heading',{name:'缺席補課（0）'}).waitFor(); // staged, no official launch yet
+    await t.seed(()=>{window.__store.scheduleConfig={makeupTracking:{startOn:'2026-12-06'}};});
+    await refresh();
     await root.getByRole('heading',{name:'缺席補課（4）'}).waitFor();
-    for(const name of ['其他班學生','遲到丁','未來學生'])assert.equal(await root.getByText(name,{exact:true}).count(),0);
+    for(const name of ['其他班學生','遲到丁','未來學生','上線前缺席'])assert.equal(await root.getByText(name,{exact:true}).count(),0);
     await to().getByText('登記補課時間',{exact:true}).click();
     assert.equal(await to().getByRole('button',{name:'儲存補課時間'}).isEnabled(),false);
     async function schedule(day,time){
@@ -80,6 +84,11 @@ const {launch}=require('./helpers');
     await page.locator('#teacherStudentDashboardTab').click();
     await root.getByRole('heading',{name:'缺席補課（3）'}).waitFor();
     await rowAt('事假丙','2026-12-08').waitFor();
+    await page.clock.setFixedTime(new Date('2026-12-09T10:00:00Z'));
+    await refresh();
+    await root.getByRole('heading',{name:'缺席補課（4）'}).waitFor();
+    await rowAt('缺席甲','2026-12-06').waitFor(); // launch day remains in scope tomorrow
+    assert.equal(await root.getByText('上線前缺席',{exact:true}).count(),0);
     assert.equal(t.errors.length,0);
     t.log('test OK: missed days are separate; schedule, future guard, photo required, proof history, attendance unchanged, 390/1280');
   }finally{await t.finish();}

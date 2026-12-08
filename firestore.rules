@@ -484,6 +484,10 @@ service cloud.firestore {
         return e.classId == classId && e.date == d.date && d.student in e.get('students', [])
           && e.get('attendance', {}).get(d.student, 'present') in [false, 'absent', 'sick', 'leave'];
       }
+      function afterMakeupLaunch(date) {
+        let config = get(/databases/$(db)/documents/scheduleConfig/makeupTracking).data;
+        return journalDateKey(config.startOn) && journalDateValue(date) >= journalDateValue(config.startOn);
+      }
       function validSchedule(d) {
         return homeworkId(id) && d.keys().hasOnly(
           ['entryId','date','student','status','makeupDate','makeupTime','updatedBy','updatedAt'])
@@ -491,6 +495,7 @@ service cloud.firestore {
           && d.entryId is string && d.entryId.size() > 0 && !d.entryId.matches('.*[/].*')
           && d.student is string && d.student.size() > 0 && d.student.size() <= 100
           && journalDateKey(d.date) && journalDateValue(d.date) <= journalTaipeiToday()
+          && afterMakeupLaunch(d.date)
           && journalDateKey(d.makeupDate) && journalDateValue(d.makeupDate) >= journalDateValue(d.date)
           && d.makeupTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') && wasAbsent(d);
       }
@@ -507,7 +512,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','proofKind','closedBy','closedAt'])
         && request.resource.data.status == 'closed' && request.resource.data.proofKind in ['exam','handout']
         && request.resource.data.closedAt == request.time && canCloseHomework(classId,request.resource.data.closedBy)
-        && reachedSchedule(resource.data) && wasAbsent(resource.data) && !exists(evidencePath()) && existsAfter(evidencePath())
+        && reachedSchedule(resource.data) && afterMakeupLaunch(resource.data.date) && wasAbsent(resource.data) && !exists(evidencePath()) && existsAfter(evidencePath())
         && validHomeworkProof(getAfter(evidencePath()).data);
       allow delete: if false;
       match /evidence/work {
@@ -529,7 +534,15 @@ service cloud.firestore {
 
     // 課表、任務設定：老師唯讀
     match /scheduleSets/{id}   { allow read: if isStaff(); allow write: if isAdmin(); }
-    match /scheduleConfig/{id} { allow read: if isStaff(); allow write: if isAdmin(); }
+    match /scheduleConfig/{id} {
+      allow read: if isStaff();
+      allow write: if id != 'makeupTracking' && isAdmin();
+    }
+    // One-time fixed effective date. Never reset it on a later deployment.
+    match /scheduleConfig/makeupTracking {
+      allow create: if isAdmin() && request.resource.data.keys().hasOnly(['startOn'])
+        && cleanToday(request.resource.data.startOn);
+    }
     match /schedule/{id}       { allow read: if isStaff(); allow write: if isAdmin(); }
     match /tasks/{id}          { allow read: if isStaff(); allow write: if isAdmin(); }
 

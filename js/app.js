@@ -10,7 +10,7 @@ import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-makeup';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261208-makeup';
-import { needsMakeup, loadMakeupTasks, scheduleMakeup, finishMakeup, loadMakeupProof, canCompleteMakeup } from './makeup-followup.mjs?v=20261208-makeup';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, scheduleMakeup, finishMakeup, loadMakeupProof, canCompleteMakeup } from './makeup-followup.mjs?v=20261208-makeup-launch';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
@@ -464,7 +464,10 @@ async function forDashboardReads(values,alive,run) {
 }
 async function loadStudentTasks(user,today,alive) {
   const classes=await visibleDashboardClasses(user,today);
-  const items=[], weeks=[];let failures=0;
+  const items=[], weeks=[];let failures=0, makeupStart=null, canReadMakeup=false;
+  if(classes.length&&alive()){
+    try{makeupStart=await getMakeupLaunchDate(db);canReadMakeup=true;}catch{failures++;}
+  }
   await forDashboardReads(classes,alive,async cls=>{
     try{
       const q=query(collection(db,'homeworkFollowups'),where('classId','==',cls._id),where('status','==','pending'));
@@ -477,7 +480,7 @@ async function loadStudentTasks(user,today,alive) {
     }catch{failures++;}
     if(!alive())return;
     try{
-      items.push(...await loadMakeupTasks(db,cls,today,alive));
+      if(canReadMakeup)items.push(...await loadMakeupTasks(db,cls,today,alive,makeupStart));
     }catch{failures++;}
     if(!alive())return;
     try{

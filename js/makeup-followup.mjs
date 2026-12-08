@@ -23,9 +23,20 @@ function activeAbsence(entry,task){
     &&Array.isArray(entry.students)&&entry.students.includes(task.student)
     &&Object.hasOwn(entry.attendance||{},task.student)&&needsMakeup(entry.attendance[task.student]);
 }
-export async function loadMakeupTasks(db,cls,today,alive){
+const launchRef=db=>doc(db,'scheduleConfig','makeupTracking');
+export async function getMakeupLaunchDate(db){
+  const snap=await getDocFromServer(launchRef(db));
+  if(!snap.exists())return null; // staged release: do not surface past attendance
+  const day=snap.data().startOn;
+  if(!validDay(day))throw issue('CONFIG','缺席補課起算日未設定正確。');
+  return day;
+}
+export async function loadMakeupTasks(db,cls,today,alive,start){
+  if(!alive())return [];
   const [entries,tracking]=await Promise.all([
-    getDocsFromServer(query(collection(db,'entries'),where('classId','==',cls._id))),
+    start&&start<=today
+      ? getDocsFromServer(query(collection(db,'entries'),where('classId','==',cls._id),where('date','>=',start),where('date','<=',today)))
+      : {docs:[]},
     getDocsFromServer(collection(db,'classes',cls._id,'makeupFollowups'))
   ]);
   if(!alive())return [];
@@ -33,7 +44,7 @@ export async function loadMakeupTasks(db,cls,today,alive){
   const candidates=[];
   for(const snap of entries.docs){
     const entry=snap.data();
-    if(entry.classId!==cls._id||!validDay(entry.date)||entry.date>today||!Array.isArray(entry.students))continue;
+    if(entry.classId!==cls._id||!validDay(entry.date)||entry.date<start||entry.date>today||!Array.isArray(entry.students))continue;
     for(const student of new Set(entry.students)){
       if(typeof student!=='string'||!student||student.length>100)continue;
       const task={classId:cls._id,className:cls.name||'未命名班級',entryId:snap.id,date:entry.date,student,type:'makeup'};
@@ -61,8 +72,9 @@ async function writeMakeup({db,task,user,day,time,kind,image,alive}){
   const ref=recordRef(db,task.classId,task.id);
   const source=doc(db,'entries',task.entryId);
   return runTransaction(db,async tx=>{
-    const entry=await tx.get(source), previous=await tx.get(ref);
-    if(!alive()||!entry.exists()||!activeAbsence(entry.data(),task)||task.date>makeupToday())throw issue('STALE');
+    const entry=await tx.get(source), previous=await tx.get(ref), launch=await tx.get(launchRef(db));
+    const start=launch.exists()?launch.data().startOn:null;
+    if(!validDay(start)||task.date<start||!alive()||!entry.exists()||!activeAbsence(entry.data(),task)||task.date>makeupToday())throw issue('STALE');
     const old=previous.exists()?previous.data():null;
     if(old&&(old.entryId!==task.entryId||old.date!==task.date||old.student!==task.student))throw issue('STALE');
     if(old?.status==='closed'){

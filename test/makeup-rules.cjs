@@ -1,7 +1,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,serverTimestamp,writeBatch}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serverTimestamp,writeBatch}=require('firebase/firestore');
 const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date(Date.now()-86400000));
+const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+const before=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date(Date.now()-172800000));
 const tomorrow=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date(Date.now()+86400000));
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore Emulator.');
@@ -27,7 +29,20 @@ const tomorrow=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(
         members:[{teacherId:'co',type:'co'},{teacherId:'expired',type:'sub',to:day}]});
       await setDoc(source(db),{teacherId:'owner',classId:'c1',date:day,students:['合成缺席','合成出席'],
         attendance:{合成缺席:'sick',合成出席:'present'}});
+      await setDoc(doc(db,'entries','old'),{teacherId:'owner',classId:'c1',date:before,students:['合成缺席'],attendance:{合成缺席:'absent'}});
     });
+    const conf=db=>doc(db,'scheduleConfig','makeupTracking');
+    await assertFails(setDoc(path(owner),schedule())); // not launched
+    await assertFails(setDoc(conf(owner),{startOn:today}));
+    await assertFails(setDoc(conf(admin),{startOn:tomorrow}));
+    await assertSucceeds(setDoc(conf(admin),{startOn:today}));
+    await assertFails(setDoc(conf(admin),{startOn:day}));
+    await assertFails(deleteDoc(conf(admin)));
+    await assertFails(setDoc(path(owner),schedule())); // old absence, even when today's config exists
+    // Pretend the one-time launch took place yesterday for the rest of this fixture.
+    await env.withSecurityRulesDisabled(c=>setDoc(conf(c.firestore()),{startOn:day}));
+    await assertSucceeds(getDocs(query(collection(owner,'entries'),where('classId','==','c1'),where('date','>=',day),where('date','<=',today))));
+    await assertFails(setDoc(path(owner,'d'),schedule({entryId:'old',date:before})));
     await assertFails(setDoc(path(owner),schedule({student:'合成出席'})));
     await assertFails(setDoc(path(owner),schedule({makeupTime:'25:00'})));
     await assertFails(setDoc(path(other),schedule({updatedBy:'other'})));
