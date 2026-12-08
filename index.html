@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
-<link rel="stylesheet" href="css/student-dashboard.css?v=20261205-student-dashboard">
+<link rel="stylesheet" href="css/student-dashboard.css?v=20261208-makeup">
 <link rel="stylesheet" href="css/homework-followup.css?v=20261208-homework-inline">
 <link rel="stylesheet" href="css/admin-todo.css?v=20261208-admin-homework">
 </head>
@@ -199,6 +199,7 @@
           </div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">點擊學生依序切換狀態</div>
           <div class="att-grid" id="attendanceGrid"></div>
+          <div id="makeupJournalHint" class="sd-note" hidden>病假、事假、曠課的學生會在日誌儲存後列入「學生待辦 → 缺席補課」。請到該處登記補課時間，補完後上傳考卷或講義照片結案。</div>
         </div>
 
         <!-- HOMEWORK – 3 levels -->
@@ -339,8 +340,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261208-admin-homework"></script>
-<script type="module" src="js/contacts.js?v=20261208-admin-homework"></script>
+<script type="module" src="js/app.js?v=20261208-makeup-launch"></script>
+<script type="module" src="js/contacts.js?v=20261208-makeup"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -995,6 +996,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261208-admin-homework"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261208-makeup"></script>
 </body>
 </html>

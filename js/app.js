@@ -8,8 +8,9 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-makeup';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261208-makeup';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, scheduleMakeup, finishMakeup, loadMakeupProof, canCompleteMakeup } from './makeup-followup.mjs?v=20261208-makeup-launch';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
@@ -463,7 +464,10 @@ async function forDashboardReads(values,alive,run) {
 }
 async function loadStudentTasks(user,today,alive) {
   const classes=await visibleDashboardClasses(user,today);
-  const items=[], weeks=[];let failures=0;
+  const items=[], weeks=[];let failures=0, makeupStart=null, canReadMakeup=false;
+  if(classes.length&&alive()){
+    try{makeupStart=await getMakeupLaunchDate(db);canReadMakeup=true;}catch{failures++;}
+  }
   await forDashboardReads(classes,alive,async cls=>{
     try{
       const q=query(collection(db,'homeworkFollowups'),where('classId','==',cls._id),where('status','==','pending'));
@@ -473,6 +477,10 @@ async function loadStudentTasks(user,today,alive) {
         items.push({key:'hw:'+d.id,id:d.id,classId:cls._id,className:cls.name||'未命名班級',student:row.student,
           type:'homework',date:row.date,detail:row.action==='test'?'留班寫考卷':'留班罰寫'});
       }
+    }catch{failures++;}
+    if(!alive())return;
+    try{
+      if(canReadMakeup)items.push(...await loadMakeupTasks(db,cls,alive,makeupStart));
     }catch{failures++;}
     if(!alive())return;
     try{
@@ -519,7 +527,10 @@ function showStudentDashboard(){
     today,active:()=>currentUser===user&&document.getElementById('tab-student-dashboard').style.display==='block',
     load:alive=>loadStudentTasks(user,today,alive),
     closeHomework:(task,file,alive)=>closeHomeworkWithPhoto({db,id:task.id,classId:task.classId,user,file,alive}),
-    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive)
+    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive),
+    saveMakeup:(task,day,time,alive)=>scheduleMakeup({db,user,task,day,time,alive}),
+    closeMakeup:(task,kind,file,alive)=>finishMakeup({db,user,task,kind,file,alive}),
+    readMakeupProof:task=>loadMakeupProof(db,task),canCompleteMakeup
   });
 }
 let quizFromJournal=null;
@@ -841,6 +852,7 @@ let examIdCounter = 1;
 function renderAttendance() {
   const el = document.getElementById('attendanceGrid');
   if (!el) return;
+  document.getElementById('makeupJournalHint').hidden=!currentStudents.some(s=>needsMakeup(attendance[s]));
   el.innerHTML = currentStudents.map(s => `
     <div class="att-chip ${ATT_CLASSES[attendance[s]||'present']}" onclick="cycleAtt('${s}')">
       <span class="chip-name">${s}</span>

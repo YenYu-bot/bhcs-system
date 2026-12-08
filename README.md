@@ -162,3 +162,10 @@ node test/contacts-admin.test.js                          # 單一檔
 
 - 規則測試：`test/vocab-rules.cjs`（只接受 Firestore Emulator，合成資料），涵蓋學生互相隔離、排名摘要防竄改、老師與主管的權限範圍，以及學生碰不到本系統既有集合。
 - 改了 `vm_` 規則後一樣要把 `firestore.rules` 全文貼到主控台發布。
+
+### 缺席補課（學生待辦）
+- 從正式上線的台灣日期起（含當天），已儲存且有完整日期的教室日誌才會列出病假、事假、曠課（含舊版的缺席狀態）；遲到不列入。每名學生的每筆原日誌各自追蹤，不改原始出勤、不回填舊日誌。
+- 老師在「學生待辦 → 缺席補課」先儲存日期與時間；補完後選考卷或講義，拍照上傳才能結案。結案後移到已完成紀錄，照片只在點選時讀取。
+- 新資料放在 `classes/{classId}/makeupFollowups`，照片在子文件 `evidence/work`。沿用作業追蹤的班級授權與 JPEG 照片限制；不改現有日誌、電訪、主管待辦或每日通知規則。
+- 上線順序（只限 `bhcs-system`）：先比對線上規則與發行基底，不覆蓋線上獨有規則。確認 `entries` 已有集合範圍複合索引 `classId ASC, date ASC`；若缺少，只新增這一個並等它可用，不要部署整份索引設定。發布本功能規則，再發布 GitHub Pages 網頁；當天確認新版已可用後才在 `scheduleConfig/makeupTracking` 建立 `startOn`（字串，台灣上線當天 `YYYY-MM-DD`）。未設定不產生待辦；設定後固定，不隨日期或下次發布重設。不要動 Firebase Hosting、Auth 或其他專案。
+- 只在本機測試：`node test/makeup-followup.test.js`；規則需使用 Firestore Emulator（例如 `firebase emulators:exec --only firestore --project demo-bhcs-cleaning --config firebase.cleaning-emulator.json 'node test/makeup-rules.cjs'`，需準備 Firebase CLI 與測試套件）。
