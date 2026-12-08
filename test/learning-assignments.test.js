@@ -1,5 +1,8 @@
 const assert=require('node:assert/strict');
-const {launch}=require('./helpers');
+const {launch,ROOT}=require('./helpers');
+const fs=require('node:fs'),path=require('node:path');
+const versions=['index.html','js/contacts.js','js/payroll-roster.mjs'].map(f=>fs.readFileSync(path.join(ROOT,f),'utf8').match(/app\.js\?v=([^"'\s]+)/)?.[1]);
+assert.ok(versions[0]&&new Set(versions).size===1,'All entry points must share the same app.js instance');
 (async()=>{
   const t=await launch({viewport:{width:390,height:850}}),{page}=t;
   try{
