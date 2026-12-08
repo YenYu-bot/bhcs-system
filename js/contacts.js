@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261208-homework-inline";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261208-admin-homework";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -1122,4 +1122,33 @@ window.ctRunImport = async function() {
 
 
 // 登出時由 app.js 呼叫，清掉本模組狀態
+// ── 主管總覽「待辦清單」用 ──
+// 自己撈、不動電訪管理頁已載入的狀態：待處理旗標（不限期間）＋本期每位老師的未完成配對數。
+// 同時被兩區呼叫時共用同一次讀取。
+let ctTodoInflight = null;
+window.ctTodoData = function() {
+  return ctTodoInflight ||= (async () => {
+    const ym = ctPeriodYm(todayISO()), [from, to] = ctPeriodBounds(ym);
+    const [ss, cs, fl] = await Promise.all([
+      getDocs(collection(db,'ctStudents')),
+      getDocs(query(collection(db,'contacts'), where('date','>=',from))),
+      getDocs(query(collection(db,'contacts'), where('flag','==',true)))
+    ]);
+    const students = ss.docs.map(d => ({_id:d.id, ...d.data()}));
+    const nameOf = c => students.find(s => s._id === c.studentId)?.name || c.studentName || '';
+    const flags = fl.docs.map(d => ({_id:d.id, ...d.data()})).filter(c => !c.flagResolvedAt)
+      .sort((a,b) => (a.date||'').localeCompare(b.date||''))
+      .map(c => ({ id:c._id, student:nameOf(c), teacher:teachers.find(t => t.userId === c.teacherId)?.name || c.teacherName || c.teacherId || '',
+        date:c.date||'', method:CT_METHODS[c.method]||c.method||'', content:c.content||'', followUp:c.followUp||'' }));
+    const done = new Set(cs.docs.map(d => d.data()).filter(c => c.date <= to && ctCounts(c)).map(c => c.studentId+'|'+c.teacherId));
+    const byT = {};
+    students.filter(s => s.active !== false).forEach(s => (s.teacherIds||[]).forEach(tid => {
+      const b = byT[tid] ||= { teacher:ctTeacherName(tid), total:0, missing:0 };
+      b.total++;
+      if (!done.has(s._id+'|'+tid)) b.missing++;
+    }));
+    return { flags, contacts:{ label:ctMonthLabel(ym), deadline:to, rows:Object.values(byT) } };
+  })().finally(() => { ctTodoInflight = null; });
+};
+
 window.ctResetState = function() { ctStudents = []; ctContacts = []; ctLoadedFrom = null; ctOpenStudentId = null; ctImportPages = []; };

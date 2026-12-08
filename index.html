@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
 <link rel="stylesheet" href="css/student-dashboard.css?v=20261205-student-dashboard">
 <link rel="stylesheet" href="css/homework-followup.css?v=20261208-homework-inline">
+<link rel="stylesheet" href="css/admin-todo.css?v=20261208-admin-homework">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -338,8 +339,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261208-homework-inline"></script>
-<script type="module" src="js/contacts.js?v=20261208-homework-inline"></script>
+<script type="module" src="js/app.js?v=20261208-admin-homework"></script>
+<script type="module" src="js/contacts.js?v=20261208-admin-homework"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -633,6 +634,7 @@
 
     <!-- OVERVIEW -->
     <div id="admin-tab-overview">
+      <div id="adminTodo"></div>
       <details class="ec-home ec-admin-home" id="adminEnvironmentPanel">
         <summary>教師環境整潔</summary><div id="adminEnvironment"></div>
       </details>
@@ -993,6 +995,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261208-homework-inline"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261208-admin-homework"></script>
 </body>
 </html>
