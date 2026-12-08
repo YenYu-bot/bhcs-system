@@ -1,0 +1,14 @@
+.la-panel{margin-bottom:16px;min-width:0}
+.la-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.la-header .card-title,.la-header h3{margin:0}
+.la-note{color:var(--muted);font-size:13px;line-height:1.55;margin:6px 0}
+.la-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:10px 0}
+.la-field,.la-task{min-width:0}
+.la-field :is(input,select,textarea){width:100%;box-sizing:border-box;min-width:0}
+.la-task{padding:12px;margin:8px 0;border:1px solid var(--border);border-radius:10px;overflow-wrap:anywhere}
+.la-copy{white-space:pre-wrap;font-size:14px;line-height:1.55;margin:8px 0}
+.la-edit{margin:9px 0}
+.la-edit summary{color:var(--teal);cursor:pointer;font-size:14px}
+.la-status{color:var(--teal);font-size:12px;font-weight:700}
+.la-panel button{white-space:normal}
+@media(max-width:600px){.la-form{grid-template-columns:minmax(0,1fr)}}
