@@ -8,8 +8,9 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-makeup';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261208-makeup';
+import { needsMakeup, loadMakeupTasks, scheduleMakeup, finishMakeup, loadMakeupProof, canCompleteMakeup } from './makeup-followup.mjs?v=20261208-makeup';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
@@ -476,6 +477,10 @@ async function loadStudentTasks(user,today,alive) {
     }catch{failures++;}
     if(!alive())return;
     try{
+      items.push(...await loadMakeupTasks(db,cls,today,alive));
+    }catch{failures++;}
+    if(!alive())return;
+    try{
       const headers=await getDocsFromServer(collection(db,'classes',cls._id,'weeklyQuizzes'));
       for(const header of headers.docs)weeks.push({cls,header});
     }catch{failures++;}
@@ -519,7 +524,10 @@ function showStudentDashboard(){
     today,active:()=>currentUser===user&&document.getElementById('tab-student-dashboard').style.display==='block',
     load:alive=>loadStudentTasks(user,today,alive),
     closeHomework:(task,file,alive)=>closeHomeworkWithPhoto({db,id:task.id,classId:task.classId,user,file,alive}),
-    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive)
+    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive),
+    saveMakeup:(task,day,time,alive)=>scheduleMakeup({db,user,task,day,time,alive}),
+    closeMakeup:(task,kind,file,alive)=>finishMakeup({db,user,task,kind,file,alive}),
+    readMakeupProof:task=>loadMakeupProof(db,task),canCompleteMakeup
   });
 }
 let quizFromJournal=null;
@@ -841,6 +849,7 @@ let examIdCounter = 1;
 function renderAttendance() {
   const el = document.getElementById('attendanceGrid');
   if (!el) return;
+  document.getElementById('makeupJournalHint').hidden=!currentStudents.some(s=>needsMakeup(attendance[s]));
   el.innerHTML = currentStudents.map(s => `
     <div class="att-chip ${ATT_CLASSES[attendance[s]||'present']}" onclick="cycleAtt('${s}')">
       <span class="chip-name">${s}</span>

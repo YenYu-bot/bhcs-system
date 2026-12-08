@@ -54,7 +54,7 @@ async function rowId(classId,day,student,generation=0) {
   const hash = await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(hash), x=>x.toString(16).padStart(2,'0')).join('');
 }
-async function photo(file) {
+export async function compressHomeworkPhoto(file) {
   if (!file || file.size===0 || file.size>MAX_INPUT) throw Error('請選擇 20 MB 以內的作業照片。');
   if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) throw Error('請使用 JPG、PNG 或 WebP 作業照片。');
   let bitmap;
@@ -85,7 +85,7 @@ function shortError(e,fallback) {
 // Shared by the journal and teacher dashboard; both preserve the same photo+close transaction.
 export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive}) {
   let image;
-  try {image=await photo(file);}
+  try {image=await compressHomeworkPhoto(file);}
   catch(e){const issue=new Error(e.message);issue.code='PHOTO';throw issue;}
   const closedDate=taipeiDay();
   return runTransaction(db,async tx=>{

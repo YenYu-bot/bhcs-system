@@ -471,6 +471,54 @@ service cloud.firestore {
       }
     }
 
+    // 缺席補課：只核對原始日誌，不改動出勤；證明和結案必須同一筆交易。
+    match /classes/{classId}/makeupFollowups/{id} {
+      function rowPath() {
+        return /databases/$(db)/documents/classes/$(classId)/makeupFollowups/$(id);
+      }
+      function evidencePath() {
+        return /databases/$(db)/documents/classes/$(classId)/makeupFollowups/$(id)/evidence/work;
+      }
+      function wasAbsent(d) {
+        let e = get(/databases/$(db)/documents/entries/$(d.entryId)).data;
+        return e.classId == classId && e.date == d.date && d.student in e.get('students', [])
+          && e.get('attendance', {}).get(d.student, 'present') in [false, 'absent', 'sick', 'leave'];
+      }
+      function validSchedule(d) {
+        return homeworkId(id) && d.keys().hasOnly(
+          ['entryId','date','student','status','makeupDate','makeupTime','updatedBy','updatedAt'])
+          && d.status == 'scheduled' && d.updatedAt == request.time && canCloseHomework(classId,d.updatedBy)
+          && d.entryId is string && d.entryId.size() > 0 && !d.entryId.matches('.*[/].*')
+          && d.student is string && d.student.size() > 0 && d.student.size() <= 100
+          && journalDateKey(d.date) && journalDateValue(d.date) <= journalTaipeiToday()
+          && journalDateKey(d.makeupDate) && journalDateValue(d.makeupDate) >= journalDateValue(d.date)
+          && d.makeupTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') && wasAbsent(d);
+      }
+      function reachedSchedule(old) {
+        let clock = old.makeupTime.split(':');
+        return journalDateValue(old.makeupDate) + duration.value(int(clock[0]), 'h')
+          + duration.value(int(clock[1]), 'm') <= request.time + duration.value(8, 'h');
+      }
+      allow get, list: if canSeeHomework(classId);
+      allow create: if validSchedule(request.resource.data);
+      allow update: if resource.data.status == 'scheduled' && validSchedule(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['makeupDate','makeupTime','updatedBy','updatedAt']);
+      allow update: if homeworkId(id) && resource.data.status == 'scheduled'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','proofKind','closedBy','closedAt'])
+        && request.resource.data.status == 'closed' && request.resource.data.proofKind in ['exam','handout']
+        && request.resource.data.closedAt == request.time && canCloseHomework(classId,request.resource.data.closedBy)
+        && reachedSchedule(resource.data) && wasAbsent(resource.data) && !exists(evidencePath()) && existsAfter(evidencePath())
+        && validHomeworkProof(getAfter(evidencePath()).data);
+      allow delete: if false;
+      match /evidence/work {
+        allow get: if canSeeHomework(classId);
+        allow create: if homeworkId(id) && validHomeworkProof(request.resource.data)
+          && get(rowPath()).data.status == 'scheduled' && getAfter(rowPath()).data.status == 'closed'
+          && canCloseHomework(classId,getAfter(rowPath()).data.closedBy);
+        allow list, update, delete: if false;
+      }
+    }
+
     // 停課：老師只能替自己的班申請（status 由前端固定為 pending）；審核／刪除限主管
     match /closures/{id} {
       allow read: if isStaff();

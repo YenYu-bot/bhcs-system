@@ -16,3 +16,7 @@
 .sd-file input{margin:5px 0 8px}
 .sd-panel button{white-space:normal}
 @media(max-width:690px){.sd-groups{grid-template-columns:minmax(0,1fr)}}
+.sd-makeup input,.sd-makeup select{box-sizing:border-box;width:100%;max-width:100%;min-width:0}
+.sd-makeup img{max-width:100%;height:auto;display:block;margin-top:8px}
+.sd-makeup-history{margin-top:14px;border:1px solid var(--border);border-radius:12px;padding:10px}
+.sd-makeup-history>summary{cursor:pointer;color:var(--teal)}
