@@ -11,6 +11,7 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261205-student-dashboard';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -296,6 +297,7 @@ window.logout = async function() {
   clearStudentDashboard(document.getElementById('teacherStudentDashboard'));
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
+  clearAdminTodo(document.getElementById('adminTodo'));
   quizFromJournal=null;
   if (['tab-quiz','tab-student-dashboard'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
@@ -1583,6 +1585,7 @@ window.adminSwitchTab = function(name, el) {
   if (name==='duty') renderDutyTab(true);
   if (name==='homework') renderHomeworkAdmin();
   if (name==='quiz') showAdminQuiz();
+  if (name==='overview') showAdminTodo();
 };
 
 async function adminLoadAll() {
@@ -1612,12 +1615,86 @@ async function adminLoadAll() {
   } catch(e) { console.error('flag badge:', e); }
   hideLoading();
   adminRenderOverview(); adminPopulateFilters(); renderAdminStudentPick();
+  if (currentUser===adminUser && document.getElementById('admin-tab-overview').style.display!=='none') showAdminTodo();
   // Pre-fill check date with today
   const todayISO = journalTaipeiDate();
   const checkDateEl = document.getElementById('checkDate');
   if (checkDateEl) checkDateEl.value = todayISO;
 }
 window.adminRefresh = function() { adminLoadAll().then(()=>showToast('🔄 已更新')); };
+
+// ── 主管待辦清單（總覽最上方）──
+// 停課申請、電訪「需主管關注」、缺繳作業、抽查照片、本期電訪未完成；各區即時讀取，讀不到就標示失敗。
+function setFlagBadge(n) {
+  const el = document.getElementById('ctFlagBadge');
+  if (el) { el.textContent = n ? `🚩 ${n}` : ''; el.style.display = n ? 'inline-block' : 'none'; }
+}
+function adminGoTab(name) {
+  const tab = document.querySelector(`#adminPage .tab[onclick*="'${name}'"]`);
+  if (tab) adminSwitchTab(name, tab);
+}
+async function contactsTodoData() {
+  // contacts.js 是另一支模組，剛登入時可能還沒載完
+  for (let i = 0; i < 30 && typeof window.ctTodoData !== 'function'; i++) await new Promise(r => setTimeout(r, 100));
+  return window.ctTodoData();
+}
+function showAdminTodo() {
+  const user = currentUser, root = document.getElementById('adminTodo');
+  if (!user?.isAdmin || !root) return;
+  const today = journalTaipeiDate();
+  const nameOfT = id => teachers.find(t => t.userId === id)?.name || id || '';
+  let flagCount = 0;
+  renderAdminTodo(root, {
+    today, active: () => currentUser === user,
+    sources: {
+      closures: async () => {
+        if (!(await loadClosures(true))) throw Error('closures');
+        return closures.filter(c => c.status === 'pending')
+          .sort((a,b) => (a.date||'').localeCompare(b.date||''))
+          .map(c => ({ id:c._id, range:closureRangeText(c), scope:closureScopeText(c), reason:c.reason||'', by:c.createdByName||'' }));
+      },
+      flags: async () => {
+        const list = (await contactsTodoData()).flags;
+        flagCount = list.length; setFlagBadge(flagCount);
+        return list;
+      },
+      contacts: async () => (await contactsTodoData()).contacts,
+      homework: async () => {
+        const snap = await getDocsFromServer(query(collection(db,'homeworkFollowups'), where('status','==','pending')));
+        return snap.docs.map(d => ({ id:d.id, ...d.data() }))
+          .filter(x => x.status === 'pending' && typeof x.classId === 'string' && typeof x.student === 'string' && validJournalISO(x.date))
+          .map(x => {
+            const cls = allClasses.find(c => c._id === x.classId);
+            return { id:x.id, classId:x.classId, student:x.student, date:x.date,
+              className: cls ? (cls.name || x.classId) + (cls.archived ? '（已封存）' : '') : '未能辨識的班級',
+              teacher: cls ? nameOfT(cls.teacherId) : '', detail: x.action === 'test' ? '留班寫考卷' : '留班罰寫' };
+          });
+      },
+      tasks: async () => {
+        const [subs, tasks] = await Promise.all([
+          getDocs(query(collection(db,'taskSubs'), where('status','==','submitted'))),
+          getDocs(collection(db,'tasks'))
+        ]);
+        const titles = new Map(tasks.docs.map(d => [d.id, d.data().title || '']));
+        return subs.docs.map(d => d.data()).filter(s => titles.has(s.taskId))
+          .sort((a,b) => (a.updatedAt||0) - (b.updatedAt||0))
+          .map(s => ({ title: titles.get(s.taskId) || s.taskTitle || '', className: s.className || '', student: s.studentName || '',
+            teacher: nameOfT(s.teacherId) || s.teacherName || '', photos: (s.photos||[]).length }));
+      }
+    },
+    actions: {
+      reviewClosure: (id, status) => window.reviewClosure(id, status),
+      resolveFlag: async id => {
+        await updateDoc(doc(db,'contacts',id), { flagResolvedAt:Date.now(), flagResolvedBy:user.id });
+        flagCount = Math.max(0, flagCount - 1); setFlagBadge(flagCount);
+      },
+      go: key => {
+        if (key === 'flags') { window.ctGoFlagged(); return; }
+        adminGoTab({ closures:'schedule', homework:'homework', tasks:'tasks', contacts:'contacts' }[key]);
+      }
+    }
+  });
+}
 
 function adminRenderOverview() {
   const totalAbsent  = allEntries.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>!v).length,0);
