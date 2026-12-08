@@ -20,6 +20,16 @@ function field(label,node){
 }
 function options(select,items){select.replaceChildren(...items.map(([key,label])=>new Option(label,key)));}
 function statusLine(){const node=el('p','','la-note');node.setAttribute('role','status');return node;}
+function sameStamp(a,b){
+  if(a===b)return true; // also covers the numeric timestamps in synthetic fixtures
+  return !!a&&!!b&&Number.isInteger(a.seconds)&&Number.isInteger(a.nanoseconds)
+    &&a.seconds===b.seconds&&a.nanoseconds===b.nanoseconds;
+}
+function sameReviewVersion(current,shown){
+  return sameStamp(current.submittedAt,shown.submittedAt)&&sameStamp(current.reviewedAt,shown.reviewedAt)
+    && current.reviewNote===shown.reviewNote
+    && ['performance','difficulty','followUp'].every(k=>current.report?.[k]===shown.report?.[k]);
+}
 export function clearLearningAssignments(root){
   if(root){activeMounts.delete(root);root.replaceChildren();}
 }
@@ -86,7 +96,7 @@ export function renderLearningAssignments(root,{db,user,active,classes=[],teache
   async function transition(row,patch){
     await runTransaction(db,async tx=>{
       const ref=doc(db,C,row.id),snap=await tx.get(ref),old=snap.exists()?snap.data():null;
-      if(!alive()||!old||old.status!==row.status||(!admin&&old.teacherId!==user.id))throw Object.assign(new Error(),{code:'STALE'});
+      if(!alive()||!old||old.status!==row.status||!sameReviewVersion(old,row)||(!admin&&old.teacherId!==user.id))throw Object.assign(new Error(),{code:'STALE'});
       tx.update(ref,patch);
     });
   }

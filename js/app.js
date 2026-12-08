@@ -11,7 +11,7 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
-import { renderLearningAssignments, clearLearningAssignments } from './learning-assignments.mjs?v=20261208-learning';
+import { renderLearningAssignments, clearLearningAssignments } from './learning-assignments.mjs?v=20261208-learning-review';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
 // ── Firebase（bhcs-system）──

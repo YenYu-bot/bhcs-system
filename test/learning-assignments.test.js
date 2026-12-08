@@ -53,6 +53,18 @@ const {launch}=require('./helpers');
     await page.setViewportSize({width:1280,height:900});
     await page.locator('#adminAssignmentType').selectOption('learning');
     await admin.getByText('建議的下一步：先圈關鍵數字再列式').waitFor();
+    // While this card was open, another supervisor returned it and the teacher
+    // resubmitted. The status is again submitted, but this is not the version shown.
+    await t.seed(()=>{
+      const row=Object.values(window.__store.learningAssignments)[0];
+      row.report.followUp='新版：先畫線段圖';
+      row.submittedAt+=500;
+    });
+    await admin.getByRole('button',{name:'確認回報'}).click();
+    await admin.getByText('這筆交辦已變更，請先更新清單。',{exact:true}).waitFor();
+    assert.equal(Object.values((await t.store()).learningAssignments)[0].status,'submitted');
+    await admin.getByRole('button',{name:'更新學習表現交辦'}).click();
+    await admin.getByText('建議的下一步：新版：先畫線段圖').waitFor();
     await admin.getByRole('button',{name:'確認回報'}).click();
     await admin.getByText('已確認（1）',{exact:true}).waitFor();
     const row=Object.values((await t.store()).learningAssignments)[0];
