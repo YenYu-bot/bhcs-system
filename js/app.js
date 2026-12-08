@@ -11,6 +11,7 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
+import { renderLearningAssignments, clearLearningAssignments } from './learning-assignments.mjs?v=20261208-learning';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
 // ── Firebase（bhcs-system）──
@@ -298,6 +299,8 @@ window.logout = async function() {
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   clearAdminTodo(document.getElementById('adminTodo'));
+  for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
+  document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
   if (['tab-quiz','tab-student-dashboard'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
@@ -1603,7 +1606,7 @@ window.adminSwitchTab = function(name, el) {
   if (name==='alerts') populateAlertFilters();
   if (name==='classreport') populateClassReportSelect();
   if (name==='promote') renderPromoteTab();
-  if (name==='tasks')   renderAdminTasks();
+  if (name==='tasks')   showAdminAssignments();
   if (name==='contacts') renderAdminContacts();
   if (name==='duty') renderDutyTab(true);
   if (name==='homework') renderHomeworkAdmin();
@@ -1713,6 +1716,7 @@ function showAdminTodo() {
       },
       go: key => {
         if (key === 'flags') { window.ctGoFlagged(); return; }
+        if(key==='tasks')document.getElementById('adminAssignmentType').value='homework';
         adminGoTab({ closures:'schedule', homework:'homework', tasks:'tasks', contacts:'contacts' }[key]);
       }
     }
@@ -3560,6 +3564,10 @@ function mySubsFor(taskId) {
 // 老師端
 // ══════════════════════════════════════════════════════════════
 window.renderTeacherTasks = async function() {
+  const user=currentUser;
+  if(!user||user.isAdmin)return;
+  const root=document.getElementById('teacherLearningAssignments');
+  renderLearningAssignments(root,{db,user,active:()=>currentUser===user&&document.getElementById('tab-tasks').style.display!=='none'});
   const el = document.getElementById('teacherTaskList');
   if (!el) return;
   el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:20px 0">載入中...</div>';
@@ -3789,6 +3797,24 @@ window.submitTaskPhotos = async function() {
 // ══════════════════════════════════════════════════════════════
 // Admin 端
 // ══════════════════════════════════════════════════════════════
+async function showAdminAssignments(){
+  const user=currentUser;
+  if(!user?.isAdmin)return;
+  const picker=document.getElementById('adminAssignmentType');
+  picker.onchange=showAdminAssignments;
+  const studentMode=picker.value==='learning', root=document.getElementById('adminLearningAssignments');
+  root.hidden=!studentMode;document.getElementById('adminHomeworkAssignments').hidden=studentMode;
+  if(!studentMode){clearLearningAssignments(root);return window.renderAdminTasks();}
+  root.textContent='正在讀取班級與老師…';
+  const active=()=>currentUser===user&&picker.value==='learning'&&document.getElementById('admin-tab-tasks').style.display!=='none';
+  try{
+    const [snap,staff]=await Promise.all([getDocsFromServer(collection(db,'classes')),getDocsFromServer(collection(db,'teachers'))]);
+    if(!active())return;
+    const classes=snap.docs.map(d=>({...d.data(),_id:d.id})).sort((a,b)=>(a.name||'').localeCompare(b.name||'','zh-Hant'));
+    const eligibleTeachers=staff.docs.map(d=>d.data()).filter(t=>typeof t.userId==='string'&&typeof t.name==='string');
+    renderLearningAssignments(root,{db,user,active,classes,teachers:eligibleTeachers,hasAccess:(c,id)=>hasClassAccess(c,id,journalTaipeiDate())});
+  }catch{if(active())root.textContent='無法讀取班級或老師，請退出交辦分頁再試。';}
+}
 window.renderAdminTasks = async function() {
   const el = document.getElementById('adminTaskList');
   el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:20px 0">載入中...</div>';
