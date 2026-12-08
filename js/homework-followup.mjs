@@ -106,13 +106,14 @@ export function resetHomeworkFollowup() {
   mounts.clear();
 }
 
-export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUser}={}) {
+export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUser,journalRows}={}) {
   if (!root) return;
   const ticket={}; mounts.set(root,ticket); root.replaceChildren();
   if (!user) return;
   const alive=()=>root.isConnected && mounts.get(root)===ticket && (typeof getUser!=='function' || getUser()===user);
-  const card=el('section',null,'card hw-card');
-  card.append(el('h3','未繳交作業','card-title'));
+  const inline=typeof journalRows==='function'&&!user.isAdmin;
+  const card=el('section',null,inline?'hw-card hw-journal-followup':'card hw-card');
+  if(!inline)card.append(el('h3','未繳交作業','card-title'));
   root.append(card);
   const classId=classData?._id;
   const manager=Boolean(user.isAdmin);
@@ -124,7 +125,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
   if (!allPending&&(!classId || !validDay(day))) {
     card.append(el('p','請先選擇班級與完整日期。','hw-help')); return;
   }
-  card.append(el('p',allPending?'一次列出所有班級的待補交紀錄，不限日期。':'補交後，上傳作業照片才能結案。','hw-help'));
+  card.append(el('p',inline?'點學生切換繳交狀態；標記未完成後可直接登記留班。留班紀錄會立即儲存，補交仍須上傳照片才能結案。':allPending?'一次列出所有班級的待補交紀錄，不限日期。':'補交後，上傳作業照片才能結案。','hw-help'));
   if (classData?.archived) card.append(el('p','班級已封存，仍可作廢誤登；若要補交或改登，請先解封班級。','hw-help'));
   const roster=studentsOf(classData);
   const canRegister=classWritable(classData) && !manager && day<=taipeiDay();
@@ -151,10 +152,49 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
     throw Error('CASE_LIMIT');
   }
 
-  if (canRegister) form.append(field('學生',student),field('留班處理方式',action),add);
+  if (canRegister&&!inline) form.append(field('學生',student),field('留班處理方式',action),add);
   form.append(refresh); card.append(form,note,rows);
 
+  const inlineControls=new Map();
+  const inlineDrafts=new Map();
+  function syncInline() {
+    if(!inline||!alive())return;
+    const visible=new Set();
+    for(const {target,student:name,missing} of journalRows()){
+      visible.add(target);
+      const existing=classRecords.find(x=>x.date===day&&x.student===name&&['pending','closed'].includes(x.status));
+      const type=existing?.status??(missing&&canRegister&&roster.includes(name)?'register':'empty');
+      const key=JSON.stringify([name,type,existing?.id,existing?.action]);
+      let row=inlineControls.get(target);
+      if(row?.key!==key){
+        target.replaceChildren();
+        row={key};
+        inlineControls.set(target,row);
+        if(existing){
+          target.append(el('p',ACTIONS[existing.action]+' · '+(type==='closed'?'已補交':'已登記，待補交'),'hw-help'));
+          inlineDrafts.delete(name);
+        }else if(type==='register'){
+          const pick=el('select',null,'select-input');
+          pick.append(option('請選擇留班方式',''));
+          for(const [value,label] of Object.entries(ACTIONS))pick.append(option(label,value));
+          pick.value=inlineDrafts.get(name)||'';
+          const save=button('登記未繳交','teal');
+          pick.onchange=()=>{inlineDrafts.set(name,pick.value);syncInline();};
+          save.onclick=()=>void register(name,pick.value);
+          Object.assign(row,{pick,save});
+          target.append(field(name+'：留班處理方式',pick),save);
+        }else if(!missing)inlineDrafts.delete(name);
+      }
+      if(row.pick){
+        row.pick.disabled=reading||writing||!listReady;
+        row.save.disabled=row.pick.disabled||!Object.hasOwn(ACTIONS,row.pick.value);
+      }
+    }
+    for(const [target] of inlineControls)if(!visible.has(target)){target.replaceChildren();inlineControls.delete(target);}
+  }
+
   function formButtons() {
+    syncInline();
     student.disabled=action.disabled=reading||writing||!listReady;
     add.disabled=reading||writing||!listReady||!student.value||!action.value;
     refresh.disabled=writing||reading;
@@ -354,9 +394,10 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
     finally {if(alive()&&nonce===revision){reading=false;formButtons();}}
   }
 
-  add.onclick=async()=>{
-    if(!alive()||add.disabled||!roster.includes(student.value)||!Object.hasOwn(ACTIONS,action.value))return;
-    const name=student.value, choice=action.value;
+  async function register(name,choice){
+    const eligible=()=>canRegister&&day<=taipeiDay()&&roster.includes(name)
+      &&(!inline||journalRows().some(row=>row.student===name&&row.missing));
+    if(!alive()||reading||writing||!listReady||!eligible()||!Object.hasOwn(ACTIONS,choice))return;
     writing=true; formButtons(); message(note,'正在登記欠交作業…');
     let id;
     try {
@@ -366,7 +407,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
         return;
       }
       id=await vacantId(classId,day,name);
-      if(!alive())return;
+      if(!alive()||!eligible())return;
       await setDoc(rowRef(db,id),{classId,student:name,date:day,action:choice,status:'pending',createdBy:user.id,createdAt:serverTimestamp()});
       if(alive()){
         student.value=action.value='';
@@ -381,6 +422,8 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
         :shortError(e,'還沒確認登記成功，請重新讀取後再試。'),!activeMatch(day,name));
     }
     finally {writing=false;if(alive())formButtons();}
-  };
+  }
+  add.onclick=()=>void register(student.value,action.value);
   void load();
+  return syncInline;
 }

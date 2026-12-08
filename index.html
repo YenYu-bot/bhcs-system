@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
 <link rel="stylesheet" href="css/student-dashboard.css?v=20261205-student-dashboard">
-<link rel="stylesheet" href="css/homework-followup.css?v=20261205-homework-overview">
+<link rel="stylesheet" href="css/homework-followup.css?v=20261208-homework-inline">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -203,7 +203,7 @@
         <!-- HOMEWORK – 3 levels -->
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <div class="card-title" style="margin-bottom:0">📝 作業繳交</div>
+            <div class="card-title" style="margin-bottom:0">📝 作業繳交與補交</div>
             <div style="display:flex;gap:6px;font-size:11px;flex-wrap:wrap;">
               <span style="color:var(--teal)">●優良</span>
               <span style="color:var(--yellow)">●部分未完成</span>
@@ -212,6 +212,7 @@
           </div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">點擊學生依序切換狀態</div>
           <div class="att-grid" id="homeworkGrid"></div>
+          <div id="teacherHomeworkFollowup"></div>
         </div>
 
         <!-- CLASS RATING -->
@@ -244,7 +245,6 @@
         </div>
 
         <div id="teacherClassroomDuty" tabindex="-1"></div>
-        <div id="teacherHomeworkFollowup"></div>
         <button class="save-btn" onclick="saveEntry()" aria-label="儲存日誌至雲端">☁️ 儲存至雲端</button>
       </div>
     </div>
@@ -338,7 +338,7 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261207-journal-version"></script>
+<script type="module" src="js/app.js?v=20261208-homework-inline"></script>
 <script type="module" src="js/contacts.js?v=20261207-journal-version"></script>
 
 

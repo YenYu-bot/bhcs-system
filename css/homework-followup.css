@@ -19,3 +19,11 @@
 .hw-class-group{display:grid;gap:8px;margin-block-end:14px}
 .hw-card .hw-class-title{color:var(--teal);font-size:.93rem;margin:8px 0 0}
 .hw-date-filter{margin-block-start:12px}
+
+/* Teacher journal only: follow-up choices stay with that student's status. */
+#homeworkGrid>div{min-inline-size:0}
+#homeworkGrid .att-chip{inline-size:100%;min-block-size:44px;color:inherit;font:inherit}
+#homeworkGrid .hw-inline:not(:empty){display:grid;gap:6px;margin-block:6px 10px}
+#homeworkGrid .hw-inline .field-label{overflow-wrap:anywhere}
+#homeworkGrid .hw-inline .btn{min-block-size:44px}
+#teacherHomeworkFollowup .hw-journal-followup{margin-block:12px 0}

@@ -8,7 +8,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261205-student-dashboard';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 
@@ -565,13 +565,22 @@ function showAdminQuiz() {
   });
 }
 
+let updateDiaryHomework=()=>{};
 function renderHomeworkDiary(){
   if(!currentUser||currentUser.isAdmin)return;
   const classId=document.getElementById('journalClassSelect')?.value;
   const day=document.getElementById('fDate')?.value;
-  renderHomeworkFollowup(document.getElementById('teacherHomeworkFollowup'),{
-    db,user:currentUser,classData:myClasses.find(cls=>cls._id===classId),day,getUser:()=>currentUser
-  });
+  document.querySelectorAll('#homeworkGrid .hw-inline').forEach(target=>target.replaceChildren());
+  updateDiaryHomework=renderHomeworkFollowup(document.getElementById('teacherHomeworkFollowup'),{
+    db,user:currentUser,classData:myClasses.find(cls=>cls._id===classId),day,getUser:()=>currentUser,
+    journalRows:()=>{
+      if(document.getElementById('journalClassSelect')?.value!==classId||document.getElementById('fDate')?.value!==day)return [];
+      return [...document.querySelectorAll('#homeworkGrid .hw-inline')].map((target,index)=>{
+        const student=currentStudents[index];
+        return {target,student,missing:hwVal(homework[student])!=='good'};
+      });
+    }
+  })||(()=>{});
 }
 function renderHomeworkAdmin(){
   if(!currentUser?.isAdmin)return;
@@ -845,13 +854,27 @@ window.cycleAtt = function(s) {
 function renderHomework() {
   const el = document.getElementById('homeworkGrid');
   if (!el) return;
-  el.innerHTML = currentStudents.map(s => {
-    const st = hwVal(homework[s]);
-    return `<div class="att-chip ${HW_CLASSES[st]}" onclick="cycleHw('${s}')">
-      <span class="chip-name">${s}</span>
-      <span class="att-status">${HW_LABELS[st]}</span>
-    </div>`;
-  }).join('');
+  const names=JSON.stringify(currentStudents);
+  if(el.dataset.roster!==names||el.children.length!==currentStudents.length){
+    el.dataset.roster=names;
+    el.replaceChildren(...currentStudents.map(student=>{
+      const row=document.createElement('div'),chip=document.createElement('button');
+      chip.type='button';
+      const name=document.createElement('span'),state=document.createElement('span');
+      name.className='chip-name';name.textContent=student;state.className='att-status';
+      chip.append(name,state);
+      chip.onclick=()=>window.cycleHw(student);
+      const followup=document.createElement('div');followup.className='hw-inline';
+      row.append(chip,followup);
+      return row;
+    }));
+  }
+  currentStudents.forEach((student,index)=>{
+    const st=hwVal(homework[student]),chip=el.children[index].firstElementChild;
+    chip.className='att-chip '+HW_CLASSES[st];
+    chip.lastElementChild.textContent=HW_LABELS[st];
+  });
+  updateDiaryHomework();
 }
 window.cycleHw = function(s) {
   const idx = HW_STATES.indexOf(hwVal(homework[s]));
