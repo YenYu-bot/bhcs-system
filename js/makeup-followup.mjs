@@ -31,7 +31,8 @@ export async function getMakeupLaunchDate(db){
   if(!validDay(day))throw issue('CONFIG','缺席補課起算日未設定正確。');
   return day;
 }
-export async function loadMakeupTasks(db,cls,today,alive,start){
+export async function loadMakeupTasks(db,cls,alive,start){
+  const today=makeupToday();
   if(!alive())return [];
   const [entries,tracking]=await Promise.all([
     start&&start<=today

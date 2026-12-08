@@ -480,7 +480,7 @@ async function loadStudentTasks(user,today,alive) {
     }catch{failures++;}
     if(!alive())return;
     try{
-      if(canReadMakeup)items.push(...await loadMakeupTasks(db,cls,today,alive,makeupStart));
+      if(canReadMakeup)items.push(...await loadMakeupTasks(db,cls,alive,makeupStart));
     }catch{failures++;}
     if(!alive())return;
     try{
