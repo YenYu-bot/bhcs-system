@@ -984,6 +984,16 @@ function ctDuplicateGroups() {
   });
   return groups;
 }
+function ctMergePairStarts(sorted) {
+  const teachersInGroup = new Set(sorted.flatMap(s => s.teacherIds || []));
+  return Object.fromEntries([...teachersInGroup].map(tid => {
+    const assignedRows = sorted.filter(s => (s.teacherIds || []).includes(tid));
+    const known = [...new Set(assignedRows.map(s => s.contactPairStarts?.[tid])
+      .filter(value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value || '')))];
+    if (known.length > 1) throw new Error('重複名冊中的同一位老師有不同的配對起始期，請主管確認後再合併。');
+    return [tid, known[0] || ctPairStart(assignedRows[0],tid)];
+  }));
+}
 // 合併一組：保留最完整的一筆，其餘資料併入、電訪紀錄改指向保留筆、刪除其餘
 async function ctMergeGroup(grp) {
   const sorted = grp.slice().sort((a,b) => ((b.active!==false)-(a.active!==false)) || ((b.sourceClasses||[]).length-(a.sourceClasses||[]).length) || ((b.teacherIds||[]).length-(a.teacherIds||[]).length) || ((a.createdAt||0)-(b.createdAt||0)));
@@ -992,6 +1002,7 @@ async function ctMergeGroup(grp) {
     phones:        [...new Set(sorted.flatMap(s => s.phones||[]))],
     sourceClasses: [...new Set(sorted.flatMap(s => s.sourceClasses||[]))],
     teacherIds:    [...new Set(sorted.flatMap(s => s.teacherIds||[]))],
+    contactPairStarts: ctMergePairStarts(sorted),
     classTeachers: Object.assign({}, ...sorted.slice().reverse().map(s => s.classTeachers||{})),
     english: keep.english || others.find(s => s.english)?.english || '',
     active: sorted.some(s => s.active !== false),
@@ -1009,6 +1020,8 @@ async function ctMergeGroup(grp) {
 window.ctMergeDuplicates = async function() {
   const groups = ctDuplicateGroups();
   if (!groups.length) { showToast('✅ 沒有重複的學生'); return; }
+  try { groups.forEach(ctMergePairStarts); }
+  catch(e) { showToast(e.message,'error'); return; }
   const preview = groups.slice(0, 15).map(g => `${g[0].name}（${g.length} 筆）`).join('、') + (groups.length > 15 ? ` …共 ${groups.length} 組` : '');
   if (!confirm(`找到 ${groups.length} 組重複：\n${preview}\n\n每組保留最完整的一筆（班別、配對、電話合併，電訪紀錄一併轉移），其餘刪除。確定合併？`)) return;
   showLoading('合併中...');
