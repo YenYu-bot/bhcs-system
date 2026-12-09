@@ -12,7 +12,8 @@ const take = (source,a,b) => {
 const ct = new Function(`function todayISO(){return '2027-01-12';}
 ${take(ui,'const CT_COUNT_NOANSWER','// 學生姓名')}
 ${take(ui,'const CT_CYCLE_START_DAY','let ctTeacherMonth')}
-return {ctAllocatePeriod,ctDoneIn,ctPairStartPatch,ctPeriodBounds};`)();
+${take(ui,'function ctMergePairStarts','// 合併一組')}
+return {ctAllocatePeriod,ctDoneIn,ctPairStartPatch,ctPeriodBounds,ctMergePairStarts};`)();
 const gasDone = new Function(`var CT_COUNT_NOANSWER = false, CT_CYCLE_START_DAY=11; function pad2_(n){return String(n).padStart(2,'0');}
 ${take(gas,'function ctPeriodOf_', 'function daysBetween_')}
 ${take(gas,'function contactDoneForPeriod_', 'function contactSummary_')}
@@ -62,7 +63,26 @@ async function saveScenario({date='2026-12-11',method='phone',found=true,online=
   await window.ctSaveContact();
   return {saved,toasts};
 }
+async function checkRosterMerge() {
+  const kept={_id:'s1',teacherIds:['t2'],sourceClasses:['A','B'],createdAt:Date.parse('2026-10-01T08:00:00+08:00')};
+  const duplicate={_id:'duplicate',teacherIds:['t1'],contactPairStarts:{t1:'2026-12'}};
+  const ops=[];
+  const merge=new Function('ctMergePairStarts','db','doc','updateDoc','getDocs','query','collection','where','deleteDoc',
+    take(ui,'async function ctMergeGroup','window.ctMergeDuplicates')+'return ctMergeGroup;')(
+    ct.ctMergePairStarts,{},(_,coll,id)=>[coll,id],async(ref,patch)=>ops.push([ref,patch]),async()=>({docs:[{id:'log1'}]}),
+    ()=>({}),()=>({}),()=>({}),async(ref)=>ops.push([ref,'delete']));
+  await merge([duplicate,kept]);
+  const [ref,patch]=ops[0];
+  assert.deepEqual(ref,['ctStudents','s1']);
+  assert.equal(patch.contactPairStarts.t1,'2026-12');
+  assert.equal(assign('2026-12-12',[],{...kept,...patch}),'2026-12');
+  assert.deepEqual(ops[1],[['contacts','log1'],{studentId:'s1'}]);
+  ops.length=0;
+  await assert.rejects(()=>merge([kept,duplicate,{...duplicate,_id:'other',contactPairStarts:{t1:'2026-11'}}]),/不同的配對起始期/);
+  assert.equal(ops.length,0,'ambiguous group must not write or delete');
+}
 (async()=>{
+  await checkRosterMerge();
   const {saved}=await saveScenario();
   assert.equal(saved[0].date,'2026-12-11');
   assert.equal(saved[0].creditPeriod,'2026-11');
