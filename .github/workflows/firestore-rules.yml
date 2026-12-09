@@ -1,0 +1,39 @@
+# 在 Firestore 模擬器上跑 test/*-rules.cjs，確認 firestore.rules 的權限和測試寫的一致。
+# 只用模擬器與合成資料，不會碰到正式的 bhcs-system 專案。
+name: Firestore rules
+
+on:
+  pull_request:
+    paths: ['firestore.rules', 'test/*-rules.cjs', 'firebase.cleaning-emulator.json', '.github/workflows/firestore-rules.yml']
+  push:
+    branches: [main]
+    paths: ['firestore.rules', 'test/*-rules.cjs', 'firebase.cleaning-emulator.json', '.github/workflows/firestore-rules.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install test tools
+        run: npm install --no-save --no-audit --no-fund firebase-tools@14 @firebase/rules-unit-testing@4 firebase@11
+      - name: Run every rules test in the emulator
+        run: |
+          status=0
+          for f in test/*-rules.cjs; do
+            echo "::group::$f"
+            npx firebase emulators:exec --config firebase.cleaning-emulator.json --only firestore --project demo-bhcs-rules "node $f" || { status=1; echo "::error file=$f::rules test failed"; }
+            echo "::endgroup::"
+          done
+          exit $status
