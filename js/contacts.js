@@ -1,6 +1,6 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, query, setDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261209-journal-delete";
 
 // ══════════════════════════════════════════════════════════════
@@ -25,7 +25,65 @@ const CT_METHODS = { phone:'電話', line:'LINE', inperson:'面談', noanswer:'�
 const CT_COUNT_NOANSWER = false;
 function ctCounts(c) { return CT_COUNT_NOANSWER || c.method !== 'noanswer'; }
 // 期間內是否完成（至少一筆算數的紀錄）；嘗試次數（含未接通）
-function ctDoneIn(list, from, to) { return list.some(c => c.date >= from && c.date <= to && ctCounts(c)); }
+// 第一個需補齊的電訪期別；早於此期的紀錄保留原本的日期歸屬。
+const CT_FIRST_REQUIRED_PERIOD = '2026-11';
+function ctCreditPeriod(c) {
+  const natural = ctPeriodYm(c.date);
+  const assigned = c.creditPeriod;
+  return ctCounts(c) && /^\d{4}-(0[1-9]|1[0-2])$/.test(assigned || '') &&
+    assigned >= CT_FIRST_REQUIRED_PERIOD && assigned < natural ? assigned : natural;
+}
+// 同一老師、學生、聯絡日只給一個期別的完成資格；重複時保留較早的歸屬。
+function ctUniqueCredits(list) {
+  const byDay = new Map();
+  for (const c of list) {
+    if (!c.date || !ctCounts(c)) continue;
+    const key = JSON.stringify([c.teacherId,c.studentId,c.date]);
+    const prior = byDay.get(key);
+    if (!prior || ctCreditPeriod(c) < ctCreditPeriod(prior)) byDay.set(key,c);
+  }
+  return [...byDay.values()];
+}
+function ctCreditIn(c, from, to) {
+  const period = ctCreditPeriod(c);
+  const natural = ctPeriodYm(c.date);
+  if (period === natural) return c.date >= from && c.date <= to;
+  // 只有涵蓋完整舊期才算補齊，任意日期範圍不杜撰聯絡日。
+  const [first,last] = ctPeriodBounds(period);
+  return first >= from && last <= to && c.date <= todayISO();
+}
+function ctDoneIn(list, from, to) { return ctUniqueCredits(list).some(c => ctCreditIn(c,from,to)); }
+function ctNextPeriod(ym) {
+  const [y,m] = ym.split('-').map(Number);
+  return `${m === 12 ? y+1 : y}-${String(m === 12 ? 1 : m+1).padStart(2,'0')}`;
+}
+function ctPairStart(s, tid) {
+  const explicit = s?.contactPairStarts?.[tid];
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(explicit || '')) return explicit;
+  if (typeof s?.createdAt === 'number' && s.createdAt > 0) {
+    const d = new Date(s.createdAt + 8*3600000);
+    if (Number.isFinite(+d)) return ctPeriodYm(d.toISOString().slice(0,10));
+  }
+  return CT_FIRST_REQUIRED_PERIOD;
+}
+function ctPairStartPatch(s, ids, on = todayISO()) {
+  const old = s?.teacherIds || [];
+  const starts = { ...(s?.contactPairStarts || {}) };
+  for (const id of ids) if (!old.includes(id)) starts[id] = ctPeriodYm(on);
+  return starts;
+}
+function ctAllocatePeriod(c, contacts, s) {
+  const natural = ctPeriodYm(c.date);
+  if (!ctCounts(c) || natural < CT_FIRST_REQUIRED_PERIOD) return natural;
+  const samePair = ctUniqueCredits(contacts.filter(r => r.date <= todayISO() && r.teacherId === c.teacherId && r.studentId === c.studentId));
+  const sameDay = samePair.find(r => r.date === c.date);
+  if (sameDay) return ctCreditPeriod(sameDay);
+  const done = new Set(samePair.map(ctCreditPeriod));
+  const pairStart = ctPairStart(s,c.teacherId);
+  const start = pairStart > CT_FIRST_REQUIRED_PERIOD ? pairStart : CT_FIRST_REQUIRED_PERIOD;
+  for (let p=start; p < natural; p=ctNextPeriod(p)) if (!done.has(p)) return p;
+  return natural;
+}
 function ctTriesIn(list, from, to) { return list.filter(c => c.date >= from && c.date <= to).length; }
 // 學生姓名一律從名冊即時取（改名後舊紀錄也會跟著變），名冊找不到才用紀錄裡的快照
 function ctNameOf(c) { return ctStudents.find(x => x._id === c.studentId)?.name || c.studentName || ''; }
@@ -243,6 +301,8 @@ window.ctOpenForm = function(studentId, contactId) {
   g('ctfContactId').value = c?._id || '';
   g('ctfDate').value      = c?.date || todayISO();
   g('ctfMethod').value    = c?.method || 'phone';
+  const locked = !!(c?.creditPolicy === 1 || c?.creditPeriod);
+  g('ctfDate').disabled = locked; g('ctfMethod').disabled = locked;
   g('ctfCallee').value    = c?.callee || CT_CALLEES[0];
   g('ctfContent').value   = c?.content || '';
   g('ctfFollowUp').value  = c?.followUp || '';
@@ -252,12 +312,15 @@ window.ctOpenForm = function(studentId, contactId) {
   setTimeout(() => g('ctfContent').focus(), 50);
 };
 window.ctCloseForm = function() { document.getElementById('ctModal').classList.remove('show'); };
+let ctSavingContact = false;
 window.ctSaveContact = async function() {
+  if (ctSavingContact) return;
   const g = id => document.getElementById(id);
   const studentId = g('ctfStudentId').value, contactId = g('ctfContactId').value;
   const date = g('ctfDate').value, content = g('ctfContent').value.trim();
   if (!date)    { showToast('請選擇日期','error'); return; }
   if (!content) { showToast('請填寫溝通內容','error'); return; }
+  if (date > todayISO()) { showToast('聯絡日期不能晚於今天','error'); return; }
   const s = ctStudents.find(x => x._id === studentId);
   const c = contactId ? ctContacts.find(x => x._id === contactId) : null;
   const data = {
@@ -271,22 +334,51 @@ window.ctSaveContact = async function() {
   };
   // 重新勾選「需主管關注」時清掉之前的已處理標記；取消勾選也清掉
   if (!c?.flag || !data.flag) { data.flagResolvedAt = null; data.flagResolvedBy = ''; }
-  showLoading('儲存中...');
+  if (c && (c.creditPolicy === 1 || c.creditPeriod) && (c.date !== data.date || c.method !== data.method)) {
+    showToast('已列入期別的紀錄不能直接改日期或方式；如需更正，請聯絡主管。','error');
+    return;
+  }
+  if (!contactId && !s?.teacherIds?.includes(currentUser.id)) {
+    showToast('此學生不在你的有效電訪名單，請重新載入。','error');
+    return;
+  }
+  const actor = currentUser.id;
+  ctSavingContact = true;
+  showLoading('核對電訪期別…');
   try {
     if (contactId) {
       data.lastEditedBy = currentUser.id; data.lastEditedName = currentUser.name;
       await updateDoc(doc(db,'contacts',contactId), data);
     } else {
+      // 用伺服器資料重查，不以舊分頁的快取分配期別。
+      if (ctCounts(data)) {
+        const [remote, livePair] = await Promise.all([
+          getDocsFromServer(query(collection(db,'contacts'), where('teacherId','==',actor), where('studentId','==',studentId))),
+          getDocFromServer(doc(db,'ctStudents',studentId))
+        ]);
+        if (currentUser?.id !== actor) return;
+        const latestStudent = livePair.exists() && livePair.data();
+        if (!latestStudent || latestStudent.active === false || !latestStudent.teacherIds?.includes(actor)) {
+          showToast('此配對已變更，未儲存。請重新開啟電訪表。','error'); return;
+        }
+        const rows = remote.docs.map(d => d.data());
+        const period = ctAllocatePeriod(data, rows, latestStudent);
+        if (period < ctPeriodYm(data.date)) data.creditPeriod = period;
+        if (ctPeriodYm(data.date) >= CT_FIRST_REQUIRED_PERIOD) data.creditPolicy = 1;
+      }
       await addDoc(collection(db,'contacts'), data);
     }
-    showToast('☁️ 電訪已儲存');
+    if (currentUser?.id !== actor) return;
+    showToast(data.creditPeriod ? `已存為補做 ${ctMonthLabel(data.creditPeriod)}，不列入新一期` : '☁️ 電訪已儲存');
     ctCloseForm();
-    await ctReload();
+    try { await ctReload(); }
+    catch(e) { showToast('已儲存，清單更新失敗，請重新開啟電訪表。','error'); console.error(e); }
   } catch(e) { showToast('❌ '+authErrMsg(e),'error'); console.error(e); }
-  hideLoading();
+  finally { ctSavingContact = false; hideLoading(); }
 };
 window.ctDeleteContact = async function(id) {
   const c = ctContacts.find(x => x._id === id); if (!c) return;
+  if (!currentUser?.isAdmin && (c.creditPolicy === 1 || c.creditPeriod)) { showToast('如需刪除已列入期別的紀錄，請聯絡主管。','error'); return; }
   if (!confirm(`刪除 ${c.date} 對「${ctNameOf(c)}」的電訪紀錄？`)) return;
   showLoading('刪除中...');
   try { await deleteDoc(doc(db,'contacts',id)); showToast('🗑 已刪除'); await ctReload(); }
@@ -308,7 +400,7 @@ function ctHistoryHtml(list, canEdit, showTeacher) {
     return head + `
     <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
-        <div><b>${esc(c.date)}</b>
+        <div><b>${esc(c.date)}</b>${c.creditPeriod ? ` <span class="tag tag-orange">補做 ${esc(ctMonthLabel(ctCreditPeriod(c)))}</span>` : ''}
           <span class="tag ${c.method==='noanswer'?'tag-orange':'tag-blue'}" style="margin-left:4px">${esc(CT_METHODS[c.method]||c.method||'')}${c.method==='noanswer'&&!CT_COUNT_NOANSWER?'（不計）':''}</span>
           ${c.callee ? `<span class="tag tag-purple">${esc(c.callee)}</span>` : ''}
           ${c.flag ? `<span class="tag ${c.flagResolvedAt?'tag-green':'tag-red'}">${c.flagResolvedAt?'✓ 主管已處理':'🚩 需主管關注'}</span>` : ''}
@@ -384,12 +476,16 @@ function ctStudentCard(s, from, to, showClasses) {
   const last = mine[0];
   const done = ctDoneIn(mine, from, to);
   const tries = ctTriesIn(mine, from, to);
+  const today = todayISO();
+  const overdue = ctAllocatePeriod({teacherId:currentUser.id,studentId:s._id,date:today,method:'phone'}, mine.filter(c => c.date < today), s);
+  const owes = overdue < ctPeriodYm(today);
   const open = ctOpenStudentId === s._id;
   return `<div class="card" style="padding:12px 14px;margin-bottom:8px;border-left:3px solid ${done?'var(--teal)':'var(--red)'}">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer" onclick="ctToggleStudent('${s._id}')">
       <div>
         <div style="font-weight:700;font-size:15px">${esc(s.name)}
           <span class="tag ${done?'tag-green':'tag-red'}" style="margin-left:6px">${done?'已填':(tries?`未填（已嘗試 ${tries} 次）`:'未填')}</span>
+          ${owes ? `<span class="tag tag-orange">先補 ${esc(ctMonthLabel(overdue))}</span>` : ''}
           ${mine.some(c => c.flag && !c.flagResolvedAt) ? '<span class="tag tag-red">🚩</span>' : ''}
           <span class="chevron" style="margin-left:4px;color:var(--muted);font-size:11px">${open?'▲':'▼'}</span></div>
         ${showClasses && (s.sourceClasses||[]).length ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">班別：${esc(s.sourceClasses.join('、'))}</div>` : ''}
@@ -409,10 +505,10 @@ window.ctToggleStudent = function(id) { ctOpenStudentId = ctOpenStudentId === id
 
 // ── 匯出（CSV / 列印）──
 function ctRowsOf(list) {
-  const head = ['日期','老師','學生','班別','電話','方式','對象','溝通內容','待追蹤','下次聯絡','需主管關注'];
+  const head = ['實際聯絡日期','補做期別','老師','學生','班別','電話','方式','對象','溝通內容','待追蹤','下次聯絡','需主管關注'];
   const rows = list.map(c => {
     const s = ctStudents.find(x => x._id === c.studentId);
-    return [c.date, c.teacherName||c.teacherId, ctNameOf(c), (s?.sourceClasses||[]).join('、'), (s?.phones||[]).join(' / '),
+    return [c.date, c.creditPeriod ? ctCreditPeriod(c) : '', c.teacherName||c.teacherId, ctNameOf(c), (s?.sourceClasses||[]).join('、'), (s?.phones||[]).join(' / '),
             CT_METHODS[c.method]||c.method||'', c.callee||'', c.content||'', c.followUp||'', c.nextDate||'', c.flag ? (c.flagResolvedAt ? '已處理' : '是') : ''];
   });
   return [head, ...rows];
@@ -441,7 +537,7 @@ function ctPrintHtml(list, title, metaText) {
       const s = arr[0].studentId && ctStudents.find(x => x._id === arr[0].studentId);
       body += `<h3>${esc(sn)} <span class="meta">${esc((s?.sourceClasses||[]).join('、'))}　${esc((s?.phones||[]).join(' / '))}</span></h3>
         <table><thead><tr><th style="width:84px">日期</th><th style="width:56px">方式</th><th style="width:56px">對象</th><th>溝通內容</th><th style="width:22%">待追蹤 / 下次聯絡</th></tr></thead><tbody>` +
-        arr.map(c => `<tr><td>${esc(c.date)}</td><td>${esc(CT_METHODS[c.method]||c.method||'')}</td><td>${esc(c.callee||'')}</td><td class="pre">${c.flag?(c.flagResolvedAt?'✓ 已處理：':'🚩 需主管關注：'):''}${esc(c.content||'')}</td><td class="pre">${esc(c.followUp||'')}${c.nextDate?`<br><span class="meta">下次：${esc(c.nextDate)}</span>`:''}</td></tr>`).join('') +
+        arr.map(c => `<tr><td>${esc(c.date)}${c.creditPeriod ? `<br><span class="meta">補做 ${esc(ctCreditPeriod(c))}</span>` : ''}</td><td>${esc(CT_METHODS[c.method]||c.method||'')}</td><td>${esc(c.callee||'')}</td><td class="pre">${c.flag?(c.flagResolvedAt?'✓ 已處理：':'🚩 需主管關注：'):''}${esc(c.content||'')}</td><td class="pre">${esc(c.followUp||'')}${c.nextDate?`<br><span class="meta">下次：${esc(c.nextDate)}</span>`:''}</td></tr>`).join('') +
         `</tbody></table>`;
     });
   });
@@ -555,6 +651,7 @@ function ctMissingData(from, to) {
   const byT = {};
   teachers.forEach(t => byT[t.userId] = { name:t.name, total:0, missing:[] });
   ctActiveStudents().forEach(s => (s.teacherIds||[]).forEach(tid => {
+    if (ctPeriodYm(to) >= CT_FIRST_REQUIRED_PERIOD && ctPairStart(s,tid) > ctPeriodYm(to)) return;
     const b = byT[tid] ||= { name:tid, total:0, missing:[] };
     b.total++;
     const has = ctDoneIn(ctContacts.filter(c => c.studentId === s._id && c.teacherId === tid), from, to);
@@ -604,7 +701,7 @@ window.ctExportMissingCSV = function() {
   const from = document.getElementById('ctMissFrom').value, to = document.getElementById('ctMissTo').value;
   const rows = [['老師','帳號','學生','班別','電話','狀態']];
   ctMissingData(from, to).forEach(([tid, b]) => {
-    ctActiveStudents().filter(s => (s.teacherIds||[]).includes(tid)).forEach(s => {
+    ctActiveStudents().filter(s => (s.teacherIds||[]).includes(tid) && (ctPeriodYm(to) < CT_FIRST_REQUIRED_PERIOD || ctPairStart(s,tid) <= ctPeriodYm(to))).forEach(s => {
       rows.push([b.name, tid, s.name, (s.sourceClasses||[]).join('、'), (s.phones||[]).join(' / '), b.missing.includes(s) ? '未填' : '已填']);
     });
   });
@@ -662,7 +759,8 @@ window.ctTogglePair = async function(sid, tid, on) {
   const ids = new Set(s.teacherIds||[]);
   on ? ids.add(tid) : ids.delete(tid);
   const teacherIds = [...ids];
-  try { await updateDoc(doc(db,'ctStudents',sid), { teacherIds, updatedAt:Date.now() }); s.teacherIds = teacherIds; }
+  const contactPairStarts = ctPairStartPatch(s,teacherIds);
+  try { await updateDoc(doc(db,'ctStudents',sid), { teacherIds, contactPairStarts, updatedAt:Date.now() }); Object.assign(s,{teacherIds,contactPairStarts}); }
   catch(e) { showToast('❌ '+authErrMsg(e),'error'); ctRenderPairs(); }
 };
 window.ctBatchPair = async function(on) {
@@ -675,8 +773,9 @@ window.ctBatchPair = async function(on) {
   try {
     for (const s of list) {
       const ids = new Set(s.teacherIds||[]); on ? ids.add(tid) : ids.delete(tid);
-      s.teacherIds = [...ids];
-      await updateDoc(doc(db,'ctStudents',s._id), { teacherIds:s.teacherIds, updatedAt:Date.now() });
+      const teacherIds = [...ids], contactPairStarts = ctPairStartPatch(s,teacherIds);
+      await updateDoc(doc(db,'ctStudents',s._id), { teacherIds, contactPairStarts, updatedAt:Date.now() });
+      Object.assign(s,{teacherIds,contactPairStarts});
     }
     showToast(`✅ 已更新 ${list.length} 位`);
   } catch(e) { showToast('❌ '+authErrMsg(e),'error'); }
@@ -812,7 +911,7 @@ window.ctAdminRenderRecords = function() {
     lastYm = ym;
     return head + `<div class="card" style="padding:12px 14px;margin-bottom:8px">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
-        <div><b>${esc(c.date)}</b>　<span style="font-weight:700">${esc(ctNameOf(c))}</span>
+        <div><b>${esc(c.date)}</b>${c.creditPeriod ? ` <span class="tag tag-orange">補做 ${esc(ctMonthLabel(ctCreditPeriod(c)))}</span>` : ''}　<span style="font-weight:700">${esc(ctNameOf(c))}</span>
           <span style="color:var(--muted);font-size:12px">${esc((s?.sourceClasses||[]).join('、'))}</span>
           <span class="tag ${c.method==='noanswer'?'tag-orange':'tag-blue'}" style="margin-left:6px">${esc(CT_METHODS[c.method]||c.method||'')}</span>
           ${c.callee?`<span class="tag tag-purple">${esc(c.callee)}</span>`:''}
@@ -1084,14 +1183,14 @@ window.ctRunImport = async function() {
           const patch = {
             phones: [...new Set([...(m.phones||[]), ...s.phones])],
             sourceClasses: [...new Set([...(m.sourceClasses||[]), ...(C?[C]:[])])],
-            teacherIds, classTeachers:ct, active:true, updatedAt:Date.now()
+            teacherIds, contactPairStarts:ctPairStartPatch(m,teacherIds), classTeachers:ct, active:true, updatedAt:Date.now()
           };
           if (s.english && !m.english) patch.english = s.english;
           await updateDoc(doc(db,'ctStudents',m._id), patch);
           Object.assign(m, patch); merged++; onPage.add(m._id);
         } else {
           const data = { name:s.name, english:s.english||'', phones:s.phones, sourceClasses:C?[C]:[], teacherIds:T?[T]:[],
-                         classTeachers:(C&&T)?{[C]:T}:{}, active:true, createdAt:Date.now(), updatedAt:Date.now() };
+                         classTeachers:(C&&T)?{[C]:T}:{}, contactPairStarts:ctPairStartPatch(null,T?[T]:[]), active:true, createdAt:Date.now(), updatedAt:Date.now() };
           const ref = await addDoc(collection(db,'ctStudents'), data);
           const ns = { _id:ref.id, ...data };
           ctStudents.push(ns); created++; onPage.add(ns._id);
@@ -1140,7 +1239,7 @@ window.ctTodoData = function() {
       .sort((a,b) => (a.date||'').localeCompare(b.date||''))
       .map(c => ({ id:c._id, student:nameOf(c), teacher:teachers.find(t => t.userId === c.teacherId)?.name || c.teacherName || c.teacherId || '',
         date:c.date||'', method:CT_METHODS[c.method]||c.method||'', content:c.content||'', followUp:c.followUp||'' }));
-    const done = new Set(cs.docs.map(d => d.data()).filter(c => c.date <= to && ctCounts(c)).map(c => c.studentId+'|'+c.teacherId));
+    const done = new Set(ctUniqueCredits(cs.docs.map(d => d.data())).filter(c => c.date <= todayISO() && ctCreditIn(c,from,to)).map(c => c.studentId+'|'+c.teacherId));
     const byT = {};
     students.filter(s => s.active !== false).forEach(s => (s.teacherIds||[]).forEach(tid => {
       const b = byT[tid] ||= { teacher:ctTeacherName(tid), total:0, missing:0 };
