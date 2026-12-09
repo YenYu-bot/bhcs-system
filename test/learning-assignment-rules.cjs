@@ -41,6 +41,18 @@ const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,serverTimestam
     await assertSucceeds(updateDoc(task(owner),submit()));
     await assertSucceeds(updateDoc(task(admin),review('reviewed','')));
     await assertFails(updateDoc(task(owner),submit()));
+    const custom=(extra={})=>assigned({kind:'other',classId:'',className:'',student:'',instructions:'確認教室用品\n請回報缺項',...extra});
+    await assertFails(setDoc(task(owner,'custom'),custom()));
+    await assertFails(setDoc(task(admin,'custom'),custom({instructions:'  \n   '})));
+    await assertFails(setDoc(task(admin,'custom'),custom({classId:'c1'})));
+    await assertFails(setDoc(task(admin,'custom'),custom({student:'合成學生'})));
+    await assertFails(setDoc(task(admin,'custom'),custom({kind:'unchecked'})));
+    await assertSucceeds(setDoc(task(admin,'custom'),custom()));
+    await assertSucceeds(getDoc(task(owner,'custom')));
+    for(const denied of [other,co,guest])await assertFails(getDoc(task(denied,'custom')));
+    await assertFails(updateDoc(task(owner,'custom'),submit({kind:'learning'})));
+    await assertSucceeds(updateDoc(task(owner,'custom'),submit()));
+    await assertSucceeds(updateDoc(task(admin,'custom'),review('reviewed','')));
     console.log('learning assignment rules OK: scope, roster, submit, return, review and immutability');
   }finally{await env.cleanup();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

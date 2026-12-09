@@ -30,17 +30,22 @@ function sameReviewVersion(current,shown){
     && current.reviewNote===shown.reviewNote
     && ['performance','difficulty','followUp'].every(k=>current.report?.[k]===shown.report?.[k]);
 }
+export async function readTeacherAssignments(db,teacherId){
+  const snap=await getDocsFromServer(query(collection(db,C),where('teacherId','==',teacherId)));
+  return snap.docs.map(d=>({...d.data(),id:d.id})).filter(row=>row.teacherId===teacherId);
+}
 export function clearLearningAssignments(root){
   if(root){activeMounts.delete(root);root.replaceChildren();}
 }
-export function renderLearningAssignments(root,{db,user,active,classes=[],teachers=[],hasAccess}){
+export function renderLearningAssignments(root,{db,user,active,classes=[],teachers=[],hasAccess,kind='learning',onTeacherRows}){
   const ticket={};activeMounts.set(root,ticket);
   const alive=()=>activeMounts.get(root)===ticket&&active();
   const admin=user.isAdmin===true;
   const section=el('section','','card la-panel'), header=el('div','','la-header'), body=el('div'), feedback=statusLine();
-  const refresh=btn('更新學習表現交辦');
-  header.append(el('h2',admin?'調查學生學習表現':'學生學習表現回報','card-title'),refresh);
-  section.append(header,el('p',admin?'指定班級、老師和學生；老師填寫文字即可，不必上傳作業照片。':'只顯示交辦給你的回報。請寫具體的課堂觀察；不要填與學習無關的個人資料。','la-note'));
+  const other=kind==='other';
+  const refresh=btn(other?'更新其他交辦':'更新學習表現交辦');
+  header.append(el('h2',admin?(other?'其他交辦':'調查學生學習表現'):'文字交辦與回報','card-title'),refresh);
+  section.append(header,el('p',admin?(other?'選擇負責老師，輸入交辦內容。可設定截止日，不限班級。':'指定班級、老師和學生；老師填寫文字即可，不必上傳作業照片。'):'只顯示交辦給你的事項；完成後請填寫回報。不必上傳照片。','la-note'));
   if(admin)section.append(dispatchForm());
   section.append(feedback,body);
   root.replaceChildren(section);
@@ -59,34 +64,40 @@ export function renderLearningAssignments(root,{db,user,active,classes=[],teache
   }
   function dispatchForm(){
     const form=el('form','','la-form'), note=statusLine();
-    const name=input('input','交辦標題',100), prompt=input('textarea','調查重點（選填）',600), due=input('input','截止日期（選填）');
-    due.type='date';name.value='調查學生學習表現';name.required=true;
+    const instructionsLabel=other?'交辦內容':'調查重點（選填）';
+    const name=input('input','交辦標題',100), prompt=input('textarea',instructionsLabel,600), due=input('input','截止日期（選填）');
+    due.type='date';name.value=other?'':'調查學生學習表現';name.required=true;prompt.required=other;
+    if(other){name.placeholder='例：確認下週教室用品';prompt.placeholder='請說明要做什麼、完成後要回報什麼。';}
     const cls=input('select','調查班級'), teacher=input('select','負責回報老師'), student=input('select','調查學生');
     const enabled=classes.filter(c=>!c.archived&&teachers.some(t=>hasAccess(c,t.userId)));
     options(cls,[['','請選擇班級'],...enabled.map(c=>[c._id,c.name])]);cls.required=true;teacher.required=true;
     function sync(){
       const chosen=enabled.find(c=>c._id===cls.value);
-      const staff=chosen?teachers.filter(t=>hasAccess(chosen,t.userId)):[];
+      const staff=other?teachers:chosen?teachers.filter(t=>hasAccess(chosen,t.userId)):[];
       options(teacher,[['','請選擇老師'],...staff.map(t=>[t.userId,t.name])]);
       options(student,[['','全班概況（不指定學生）'],...new Set(chosen?.students||[])].map(v=>Array.isArray(v)?v:[v,v]));
-      teacher.disabled=student.disabled=!chosen;
+      teacher.disabled=!other&&!chosen;student.disabled=!chosen;
       if(staff.length===1)teacher.value=staff[0].userId;
     }
     cls.onchange=sync;sync();
-    const go=btn('派遣學習表現調查',true);
+    const go=btn(other?'送出交辦':'派遣學習表現調查',true);
     go.type='submit';
-    form.append(field('交辦標題',name),field('班級',cls),field('回報老師',teacher),field('學生（選填）',student),
-      field('調查重點（選填）',prompt),field('截止日期（選填）',due),go,note);
+    form.append(field('交辦標題',name));
+    if(!other)form.append(field('班級',cls));
+    form.append(field('回報老師',teacher));
+    if(!other)form.append(field('學生（選填）',student));
+    form.append(field(instructionsLabel,prompt),field('截止日期（選填）',due),go,note);
     form.onsubmit=async ev=>{
       ev.preventDefault();
       const c=enabled.find(c=>c._id===cls.value), t=teachers.find(t=>t.userId===teacher.value);
-      const title=name.value.trim();
-      if(!c||!t||!hasAccess(c,t.userId)||!title){note.textContent='請確認班級、回報老師與交辦標題。';return;}
+      const title=name.value.trim(),instructions=prompt.value.trim();
+      if(!title||!t||(!other&&(!c||!hasAccess(c,t.userId)))){note.textContent=other?'請填寫交辦標題並選擇回報老師。':'請確認班級、回報老師與交辦標題。';return;}
+      if(other&&!instructions){note.textContent='請填寫交辦內容。';return;}
       if(student.value&&(!c.students?.includes(student.value)||student.value.length>100)){
         note.textContent='請從這個班的學生名單選擇。';return;
       }
-      const data={title,instructions:prompt.value.trim(),classId:c._id,className:c.name,teacherId:t.userId,teacherName:t.name,
-        student:student.value,dueDate:due.value,status:'assigned',createdAt:serverTimestamp()};
+      const data={title,instructions,classId:c?._id||'',className:c?.name||'',teacherId:t.userId,teacherName:t.name,
+        student:student.value,dueDate:due.value,status:'assigned',createdAt:serverTimestamp(),...(other?{kind:'other'}:{})};
       await run(go,note,()=>addDoc(collection(db,C),data),async()=>{
         note.textContent='已派遣給 '+t.name+'。';form.reset();sync();await load();
       });
@@ -101,32 +112,34 @@ export function renderLearningAssignments(root,{db,user,active,classes=[],teache
     });
   }
   function card(row){
-    const card=el('article','','la-task');
+    const card=el('article','','la-task'), custom=row.kind==='other';
+    const reportLabel=custom?'完成情況':'目前學習表現';
     const head=el('div','','la-header');
     head.append(el('h3',row.title),el('span',statuses[row.status]||'狀態不明','la-status'));
-    card.append(head,el('p',row.className+'｜'+(row.student||'全班概況')+(admin?'｜'+row.teacherName:''),'la-note'));
+    const scope=custom?'其他交辦':row.className+'｜'+(row.student||'全班概況');
+    card.append(head,el('p',scope+(admin?'｜'+row.teacherName:''),'la-note'));
     if(row.dueDate)card.append(el('p','截止：'+row.dueDate,'la-note'));
     if(row.instructions)card.append(el('p',row.instructions,'la-copy'));
     if(row.reviewNote&&row.status==='returned')card.append(el('p','主管請補充：'+row.reviewNote,'la-copy'));
     if(row.report&&(admin||row.status==='submitted'||row.status==='reviewed')){
-      for(const [key,label] of [['performance','目前學習表現'],['difficulty','遇到的困難'],['followUp','建議的下一步']]){
+      for(const [key,label] of [['performance',reportLabel],['difficulty','遇到的困難'],['followUp','建議的下一步']]){
         if(row.report[key])card.append(el('p',label+'：'+row.report[key],'la-copy'));
       }
     }
     if(!admin&&['assigned','returned'].includes(row.status)){
       const edit=el('details','','la-edit'),form=el('form','','la-form'),note=statusLine();
-      edit.append(el('summary',row.status==='returned'?'補充並重新回報':'填寫學習表現'));
-      const performance=input('textarea','目前學習表現',1000);performance.required=true;
-      performance.placeholder='例：能說明解題想法，遇到應用題仍需要提示';
+      edit.append(el('summary',row.status==='returned'?'補充並重新回報':custom?'填寫完成情況':'填寫學習表現'));
+      const performance=input('textarea',reportLabel,1000);performance.required=true;
+      performance.placeholder=custom?'請簡述完成的事項與結果':'例：能說明解題想法，遇到應用題仍需要提示';
       const difficulty=input('textarea','遇到的困難（選填）',1000);
       const followUp=input('textarea','建議的下一步（選填）',1000);
       performance.value=row.report?.performance||'';difficulty.value=row.report?.difficulty||'';followUp.value=row.report?.followUp||'';
-      const submit=btn('送出學習表現回報',true);submit.type='submit';
-      form.append(field('目前學習表現',performance),field('遇到的困難（選填）',difficulty),field('建議的下一步（選填）',followUp),submit,note);
+      const submit=btn(custom?'送出交辦回報':'送出學習表現回報',true);submit.type='submit';
+      form.append(field(reportLabel,performance),field('遇到的困難（選填）',difficulty),field('建議的下一步（選填）',followUp),submit,note);
       form.onsubmit=async ev=>{
         ev.preventDefault();const value=performance.value.trim();
-        if(!value){note.textContent='請填寫目前學習表現。';return;}
-        await run(submit,note,()=>transition(row,{status:'submitted',report:{performance:value,difficulty:difficulty.value.trim(),followUp:followUp.value.trim()},submittedAt:serverTimestamp()}),()=>load('學習表現已送出。'));
+        if(!value){note.textContent='請填寫'+reportLabel+'。';return;}
+        await run(submit,note,()=>transition(row,{status:'submitted',report:{performance:value,difficulty:difficulty.value.trim(),followUp:followUp.value.trim()},submittedAt:serverTimestamp()}),()=>load(custom?'交辦回報已送出。':'學習表現已送出。'));
       };
       edit.append(form);card.append(edit);
     }
@@ -149,18 +162,18 @@ export function renderLearningAssignments(root,{db,user,active,classes=[],teache
     reading=true;refresh.disabled=true;
     feedback.textContent='正在讀取交辦…';
     try{
-      const col=collection(db,C);
-      const snap=await getDocsFromServer(admin?col:query(col,where('teacherId','==',user.id)));
+      const rows=admin?(await getDocsFromServer(collection(db,C))).docs.map(d=>({...d.data(),id:d.id}))
+        .filter(x=>(x.kind==='other')===other):await readTeacherAssignments(db,user.id);
       if(!alive())return;
-      const rows=snap.docs.map(d=>({...d.data(),id:d.id})).filter(x=>admin||x.teacherId===user.id);
+      if(!admin)onTeacherRows?.(rows);
       const rank=x=>x.status==='returned'||(admin?x.status==='submitted':x.status==='assigned')?0:x.status==='reviewed'?2:1;
       rows.sort((a,b)=>rank(a)-rank(b)||(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||
         (b.createdAt?.seconds??b.createdAt??0)-(a.createdAt?.seconds??a.createdAt??0));
       const open=rows.filter(x=>x.status!=='reviewed'), done=rows.filter(x=>x.status==='reviewed');
       body.replaceChildren(...open.map(card));
       if(done.length){const history=el('details','','la-edit');history.append(el('summary','已確認（'+done.length+'）'),...done.map(card));body.append(history);}
-      feedback.textContent=message||(!rows.length?'目前沒有學習表現交辦。':'');
-    }catch{if(alive()){body.replaceChildren();feedback.textContent='讀不到學習表現交辦，請更新再試。';}}
+      feedback.textContent=message||(!rows.length?(other?'目前沒有其他交辦。':'目前沒有學習表現交辦。'):'');
+    }catch{if(alive()){body.replaceChildren();feedback.textContent='讀不到文字交辦，請更新再試。';if(!admin)onTeacherRows?.(null);}}
     finally{reading=false;if(alive())refresh.disabled=false;}
   }
   refresh.onclick=()=>load();

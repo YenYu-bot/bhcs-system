@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="css/student-dashboard.css?v=20261205-student-dashboard">
 <link rel="stylesheet" href="css/homework-followup.css?v=20261208-homework-inline">
 <link rel="stylesheet" href="css/admin-todo.css?v=20261208-admin-homework">
-<link rel="stylesheet" href="css/learning-assignments.css?v=20261208-learning">
+<link rel="stylesheet" href="css/learning-assignments.css?v=20261209-supervisor-notice">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -95,10 +95,16 @@
       <button class="tab" onclick="switchTab('classes',this)">🏫 班級管理</button>
       <button class="tab" onclick="switchTab('history',this)">📋 歷史記錄</button>
       <button class="tab" onclick="switchTab('report',this)">📊 報表</button>
-      <button class="tab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
+      <button class="tab" id="teacherAssignmentsTab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
       <button class="tab" onclick="switchTab('contacts',this)">📞 電訪表</button>
     </div>
 
+    <aside id="teacherAssignmentNotice" class="card la-notice" aria-label="主管交辦提醒" hidden>
+      <div><strong id="teacherAssignmentNoticeText" role="status"></strong>
+        <p id="teacherAssignmentNoticeHint" class="la-note"></p>
+      </div>
+      <button type="button" id="teacherAssignmentNoticeOpen" class="btn btn-teal btn-sm">查看交辦</button>
+    </aside>
     <aside class="card" aria-label="員工請假入口" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px">
       <div>
         <strong>有事需要請假？</strong>
@@ -341,8 +347,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261208-learning-review"></script>
-<script type="module" src="js/contacts.js?v=20261208-learning-review"></script>
+<script type="module" src="js/app.js?v=20261209-supervisor-notice"></script>
+<script type="module" src="js/contacts.js?v=20261209-supervisor-notice"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -802,6 +808,7 @@
         <select class="select-input" id="adminAssignmentType">
           <option value="homework">檢查作業</option>
           <option value="learning">調查學生學習表現</option>
+          <option value="other">其他</option>
         </select>
       </div>
       <div id="adminLearningAssignments" hidden></div>
@@ -1007,6 +1014,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261208-learning-shared"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261209-supervisor-notice"></script>
 </body>
 </html>

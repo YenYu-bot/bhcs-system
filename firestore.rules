@@ -510,13 +510,19 @@ service cloud.firestore {
           && (c.teacherId == d.teacherId || (d.teacherId in c.get('memberIds',[]) && homeworkMember(c.get('members',[]),d.teacherId)))
           && (d.student == '' || d.student in c.get('students',[]));
       }
+      function validAssignmentTarget(d) {
+        let kind = d.get('kind','learning');
+        return (kind == 'learning' && textLimit(d.classId,1,200) && textLimit(d.className,1,200) && allowedTarget(d))
+          || (kind == 'other' && d.classId == '' && d.className == '' && d.student == ''
+            && textLimit(d.instructions,1,600) && d.instructions.matches('(?s).*\\S.*'));
+      }
       function validAssignment(d) {
-        return d.keys().hasOnly(['title','instructions','classId','className','teacherId','teacherName','student','dueDate','status','createdAt'])
+        return d.keys().hasOnly(['title','instructions','classId','className','teacherId','teacherName','student','dueDate','status','createdAt','kind'])
           && textLimit(d.title,1,100) && textLimit(d.instructions,0,600)
-          && textLimit(d.classId,1,200) && textLimit(d.className,1,200)
+          && textLimit(d.classId,0,200) && textLimit(d.className,0,200)
           && textLimit(d.teacherId,1,200) && textLimit(d.teacherName,1,200) && textLimit(d.student,0,100)
           && (d.dueDate == '' || (journalDateKey(d.dueDate) && journalDateValue(d.dueDate) is timestamp))
-          && d.status == 'assigned' && d.createdAt == request.time && allowedTarget(d);
+          && d.status == 'assigned' && d.createdAt == request.time && validAssignmentTarget(d);
       }
       function validReport(r) {
         return r.keys().hasOnly(['performance','difficulty','followUp'])
@@ -528,7 +534,7 @@ service cloud.firestore {
         && resource.data.status in ['assigned','returned']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','report','submittedAt'])
         && request.resource.data.status == 'submitted' && request.resource.data.submittedAt == request.time
-        && validReport(request.resource.data.report) && allowedTarget(resource.data);
+        && validReport(request.resource.data.report) && validAssignmentTarget(resource.data);
       allow update: if isAdmin() && resource.data.status == 'submitted'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewedAt'])
         && request.resource.data.reviewedAt == request.time
