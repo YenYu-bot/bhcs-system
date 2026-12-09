@@ -323,6 +323,7 @@ window.ctSaveContact = async function() {
   if (date > todayISO()) { showToast('聯絡日期不能晚於今天','error'); return; }
   const s = ctStudents.find(x => x._id === studentId);
   const c = contactId ? ctContacts.find(x => x._id === contactId) : null;
+  if (contactId && !c) { showToast('找不到要更正的紀錄，請重新開啟電訪表。','error'); return; }
   const data = {
     studentId, studentName: s?.name || c?.studentName || '',
     teacherId:   c?.teacherId   || currentUser.id,
@@ -346,26 +347,29 @@ window.ctSaveContact = async function() {
   ctSavingContact = true;
   showLoading('核對電訪期別…');
   try {
+    const natural = ctPeriodYm(data.date);
+    const needsCredit = ctCounts(data) && (!c || !ctCounts(c) || c.date !== data.date);
+    // 新增與變成可計次的更正都先讀伺服器，避開快取及編輯中的紀錄本身。
+    if (needsCredit && natural >= CT_FIRST_REQUIRED_PERIOD) {
+      const owner = data.teacherId;
+      const [remote, livePair] = await Promise.all([
+        getDocsFromServer(query(collection(db,'contacts'), where('teacherId','==',owner), where('studentId','==',studentId))),
+        getDocFromServer(doc(db,'ctStudents',studentId))
+      ]);
+      if (currentUser?.id !== actor) return;
+      const latestStudent = livePair.exists() && livePair.data();
+      if (!latestStudent || latestStudent.active === false || !latestStudent.teacherIds?.includes(owner)) {
+        showToast('此配對已變更，未儲存。請重新開啟電訪表。','error'); return;
+      }
+      const rows = remote.docs.filter(d => !contactId || d.id !== contactId).map(d => d.data());
+      const period = ctAllocatePeriod(data, rows, latestStudent);
+      if (period < natural) data.creditPeriod = period;
+      data.creditPolicy = 1;
+    }
     if (contactId) {
       data.lastEditedBy = currentUser.id; data.lastEditedName = currentUser.name;
       await updateDoc(doc(db,'contacts',contactId), data);
     } else {
-      // 用伺服器資料重查，不以舊分頁的快取分配期別。
-      if (ctCounts(data)) {
-        const [remote, livePair] = await Promise.all([
-          getDocsFromServer(query(collection(db,'contacts'), where('teacherId','==',actor), where('studentId','==',studentId))),
-          getDocFromServer(doc(db,'ctStudents',studentId))
-        ]);
-        if (currentUser?.id !== actor) return;
-        const latestStudent = livePair.exists() && livePair.data();
-        if (!latestStudent || latestStudent.active === false || !latestStudent.teacherIds?.includes(actor)) {
-          showToast('此配對已變更，未儲存。請重新開啟電訪表。','error'); return;
-        }
-        const rows = remote.docs.map(d => d.data());
-        const period = ctAllocatePeriod(data, rows, latestStudent);
-        if (period < ctPeriodYm(data.date)) data.creditPeriod = period;
-        if (ctPeriodYm(data.date) >= CT_FIRST_REQUIRED_PERIOD) data.creditPolicy = 1;
-      }
       await addDoc(collection(db,'contacts'), data);
     }
     if (currentUser?.id !== actor) return;
