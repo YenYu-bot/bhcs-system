@@ -687,8 +687,13 @@ service cloud.firestore {
       allow get: if isAdmin() || (isVmStudent() && vmMe() == id)
         || (isTeacher() && !vmClassProgressEnforced());
       allow list, delete: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
-      allow create, update: if isAdmin() || (isVmStudent() && vmMe() == id)
-        || (isTeacher() && !vmClassProgressEnforced());
+      allow create: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
+        || (isVmStudent() && vmMe() == id && (!vmClassProgressEnforced()
+          || (request.resource.data.get('daily_progress', {}) is map && request.resource.data.get('daily_progress', {}).size() == 0)));
+      allow update: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
+        || (isVmStudent() && vmMe() == id
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['daily_progress'])
+            || !vmClassProgressEnforced() || vmVerifiedClassSummaryCommit(id)));
     }
 
     // 一班、一天、一生一份。寫入值只包含完成狀態及可核對的答對率，
@@ -705,6 +710,18 @@ service cloud.firestore {
     function vmClassProgressStudent(studentId, classId) {
       return isVmStudentId(studentId) && isVmStudent() && vmMe() == studentId
         && vmAccount(studentId).get('classes', []).hasAny([classId]);
+    }
+    // 隔離啟用後，舊分頁只寫原紀錄（沒有同筆摘要）時拒絕存檔。
+    function vmVerifiedClassSummaryCommit(id) {
+      let key = request.resource.data.get('classProgressReceipt', {});
+      let before = resource.data.get('daily_progress', {});
+      let after = request.resource.data.get('daily_progress', {});
+      return key is map && key.keys().hasOnly(['classId','day']) && key.classId is string
+        && key.day is string && vmClassProgressDay(key.day)
+        && vmAccount(id).get('classes', []).hasAny([key.classId])
+        && before is map && after is map
+        && after.diff(before).affectedKeys().hasOnly([key.classId + '_' + key.day])
+        && getAfter(/databases/$(db)/documents/vm_class_progress/$(key.classId)/days/$(key.day)/students/$(id)).data.updatedAt == request.time;
     }
     // 摘要必須和同一班同一天的來源一致；getAfter 支援前端和原紀錄同批寫入。
     function vmClassProgressMatchesSource(studentId, classId, day) {

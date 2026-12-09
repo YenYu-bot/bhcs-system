@@ -73,8 +73,29 @@ const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serv
     await assertFails(deleteDoc(full(a)));
     await assertSucceeds(getDoc(full(boss)));
     await assertSucceeds(getDoc(full(p)));
+    const afterCut=doc(p,'vm_users',pId), now=(await getDoc(afterCut)).data().daily_progress;
+    const oldPage={...now,[X+'_'+D]:{quizDone:true,finalPct:25}};
+    const receipt={classId:X,day:D};
+    await assertFails(updateDoc(afterCut,{daily_progress:oldPage}));
+    await assertFails(updateDoc(afterCut,{daily_progress:oldPage,classProgressReceipt:receipt}));
+    assert.equal((await getDoc(afterCut)).data().daily_progress[X+'_'+D].finalPct,0);
+    await assertSucceeds(updateDoc(afterCut,{score:25})); // Unrelated progress and settings continue to work.
+    function changeWithSummary(data,accuracy){
+      const atomic=writeBatch(p);
+      atomic.update(afterCut,{daily_progress:data,classProgressReceipt:receipt});
+      atomic.set(progress(p,X),summary({accuracy}));
+      return atomic.commit();
+    }
+    await assertFails(changeWithSummary({...oldPage,[Y+'_'+D]:{quizDone:true,finalPct:99}},25));
+    await assertFails(changeWithSummary(oldPage,26));
+    const [x0,y0]=await Promise.all([getDoc(progress(p,X)),getDoc(progress(p,Y))]);
+    assert.equal(x0.data().accuracy,0);assert.equal(y0.data().accuracy,80);
+    await assertSucceeds(changeWithSummary(oldPage,25));
+    assert.equal((await getDoc(afterCut)).data().daily_progress[X+'_'+D].finalPct,25);
+    assert.equal((await getDoc(progress(p,X))).data().accuracy,25);
+
     const [x,y]=await Promise.all([assertSucceeds(getDocs(dayList(a,X))),assertSucceeds(getDocs(dayList(b,Y)))]);
-    assert.deepEqual(x.docs.map(s=>[s.id,s.data().accuracy]),[[pId,0]]);
+    assert.deepEqual(x.docs.map(s=>[s.id,s.data().accuracy]),[[pId,25]]);
     assert.deepEqual(y.docs.map(s=>[s.id,s.data().accuracy]),[[pId,80]]);
     assert.equal((await assertSucceeds(getDoc(progress(a,X,pId,'2027-01-01')))).data().accuracy,undefined);
     await assertFails(getDoc(progress(a,Y)));
