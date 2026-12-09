@@ -1,8 +1,9 @@
 // VocabMaster（vm_ 集合）的 Firestore 規則測試。只接受 Firestore Emulator，資料全是合成的。
 // 執行：firebase emulators:exec --config firebase.cleaning-emulator.json --only firestore "node test/vocab-rules.cjs"
 const fs=require('node:fs');
+const assert=require('node:assert/strict');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
   const env=await initializeTestEnvironment({projectId:'demo-bhcs-vocab',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -43,7 +44,12 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(updateDoc(doc(stuA,'vm_accounts','bhcs00001'),{classes:['高中-高三']}));
     await assertFails(updateDoc(doc(stuA,'vm_accounts','bhcs00001'),{role:'admin'}));
     await assertSucceeds(setDoc(doc(stuA,'vm_users','bhcs00001'),{score:0,known:{}}));
-    await assertSucceeds(updateDoc(doc(stuA,'vm_users','bhcs00001'),{score:10}));
+    await assertSucceeds(updateDoc(doc(stuA,'vm_users','bhcs00001'),{score:10,practice:{d:'2026-12-09',pts:10},quiz_stats:{w1:{attempts:1,correct:1}}}));
+    await assertFails(updateDoc(doc(stuA,'vm_users','bhcs00001'),{score:10011}));
+    await assertFails(updateDoc(doc(stuA,'vm_users','bhcs00001'),{score:9}));
+    await assertFails(updateDoc(doc(stuA,'vm_users','bhcs00001'),{role:'admin'}));
+    await assertFails(updateDoc(doc(stuA,'vm_users','bhcs00001'),{createdAt:1}));
+    await assertFails(updateDoc(doc(stuA,'vm_users','bhcs00001'),{upgradeHistory:[]}));
     await assertFails(getDoc(doc(stuA,'vm_users','bhcs00002')));
     await assertFails(updateDoc(doc(stuA,'vm_users','bhcs00002'),{score:9999}));
     await assertFails(getDocs(collection(stuA,'vm_users')));
@@ -69,6 +75,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
 
     // 學生：排名摘要只能寫自己的，姓名與班級要和帳號一致
     await assertSucceeds(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10)));
+    await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(11)));
     await assertSucceeds(getDocs(collection(stuB,'vm_rank')));
     await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00002'),rank(10,{name:'合成生乙'})));
     await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10,{name:'<img src=x onerror=alert(1)>'})));
@@ -100,11 +107,30 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(getDoc(doc(orphan,'vm_accounts','bhcs00001')));
     await assertFails(setDoc(doc(orphan,'vm_users','bhcs00009'),{score:0}));
 
-    // 老師：可讀全部、可改教材、可替學生調班；不能建帳號、改姓名或動學號流水號
-    await assertSucceeds(getDocs(collection(teacher,'vm_accounts')));
-    await assertSucceeds(getDocs(collection(teacher,'vm_users')));
+    // 和正式 app #19 一樣的名冊查詢；禁止全校與未分派班級的查詢。
+    const teacherRoster=c=>query(collection(teacher,'vm_accounts'),where('classes','array-contains',c));
+    await assertFails(getDocs(collection(teacher,'vm_accounts')));
+    await assertFails(getDocs(collection(teacher,'vm_users')));
+    await assertFails(getDocs(teacherRoster('高中-高三')));
+    assert.equal((await assertSucceeds(getDocs(teacherRoster('國中-國一')))).size,2);
+    await assertSucceeds(getDoc(doc(teacher,'vm_accounts','bhcst0002')));
+    await assertSucceeds(getDoc(doc(teacher,'vm_users','bhcs00002')));
+    await assertSucceeds(updateDoc(doc(teacher,'vm_users','bhcs00002'),{daily_progress:{}}));
+    await assertFails(updateDoc(doc(teacher,'vm_users','bhcs00002'),{score:1}));
     await assertSucceeds(setDoc(doc(teacher,'vm_words','w3'),{en:'cat',zh:'貓',cid:'c1'}));
     await assertSucceeds(setDoc(doc(teacher,'vm_class_settings','國中-國一'),{newWordsPerDay:20}));
+    await assertSucceeds(getDoc(doc(stuA,'vm_class_settings','國中-國一')));
+    await assertFails(getDoc(doc(stuA,'vm_class_settings','高中-高三')));
+    await assertFails(getDoc(doc(teacher,'vm_class_settings','高中-高三')));
+    await assertFails(setDoc(doc(teacher,'vm_class_settings','高中-高三'),{newWordsPerDay:20}));
+    const plan=doc(teacher,'vm_daily_plan','國中-國一_2026-12-09');
+    await assertSucceeds(setDoc(plan,{wordIds:['w1'],date:'2026-12-09'}));
+    await assertSucceeds(getDoc(plan));
+    await assertSucceeds(getDoc(doc(stuA,'vm_daily_plan',plan.id)));
+    await assertFails(setDoc(doc(teacher,'vm_daily_plan','高中-高三_2026-12-09'),{wordIds:['w1']}));
+    await assertFails(getDoc(doc(teacher,'vm_daily_plan','高中-高三_2026-12-09')));
+    await assertFails(setDoc(doc(teacher,'vm_daily_plan','國中-國一_任意'),{wordIds:['w1']}));
+    await assertSucceeds(deleteDoc(plan));
     // 老師：在自己負責的班（國中-國一）新增、移除學生
     await env.withSecurityRulesDisabled(async c=>{
       const db=c.firestore();
@@ -149,6 +175,13 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(setDoc(doc(teacher,'logins','bhcs00008'),{authEmail:'bhcs00008@stu.bhcs.local',uid:'uidH'}));     // 別班學生
     await assertSucceeds(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidNew'}));
     await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004.rabc@stu.bhcs.local',uid:'uidNew'}));  // 重設密碼仍只有主管能做
+    // 跨班可以查看共同學生，但不能重置、刪除或變更其他班的班籍。
+    await assertSucceeds(getDoc(doc(teacher,'vm_users','bhcs00007')));
+    await assertFails(deleteDoc(doc(teacher,'vm_users','bhcs00007')));
+    await assertFails(getDoc(doc(teacher,'vm_accounts','bhcs00008')));
+    await assertFails(getDoc(doc(teacher,'vm_users','bhcs00008')));
+    await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcs00007'),{classes:['國中-國一']}));
+    await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcs00001'),{classes:['高中-高三']}));
     // 別班、跨班的學生：不能刪、不能拉進自己班
     await assertFails(deleteDoc(doc(teacher,'logins','bhcs00008')));
     await assertFails(deleteDoc(doc(teacher,'vm_uids','uidH')));
@@ -163,7 +196,13 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertSucceeds(deleteDoc(doc(teacher,'logins','bhcs00004')));
     await assertSucceeds(deleteDoc(doc(teacher,'vm_accounts','bhcs00004')));
 
+    await assertFails(getDoc(doc(teacher,'vm_users','bhcs00007'))); // 移出後即撤銷進度讀取
+    await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcs00001'),{classes:['國中-國二'],upgradedAt:1,upgradedFrom:'國中-國一'}));
+    await assertSucceeds(updateDoc(doc(admin,'vm_accounts','bhcst0002'),{assignedClasses:['國中-國一','國中-國二']}));
     await assertSucceeds(updateDoc(doc(teacher,'vm_accounts','bhcs00001'),{classes:['國中-國二'],upgradedAt:1,upgradedFrom:'國中-國一'}));
+    await assertSucceeds(updateDoc(doc(teacher,'vm_users','bhcs00001'),{upgradeHistory:[]}));
+    await assertFails(updateDoc(doc(teacher,'vm_rank','bhcs00001'),{score:0,updatedAt:2}));
+    await assertSucceeds(updateDoc(doc(teacher,'vm_rank','bhcs00001'),{classes:['國中-國二']}));
     await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcs00001'),{name:'改名'}));
     await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcst0002'),{assignedClasses:['高中-高三']}));
     await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00003'),{role:'student',name:'新生'}));
@@ -171,9 +210,11 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(setDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:1}));
     await assertFails(setDoc(doc(teacher,'vm_custom_classes','x'),{id:'x'}));
     await assertFails(getDocs(collection(teacher,'vm_notifications')));
-    await assertSucceeds(updateDoc(doc(teacher,'vm_rank','bhcs00001'),{score:0,updatedAt:2}));
+
 
     // 主管：全權
+    await assertSucceeds(getDocs(collection(admin,'vm_accounts')));
+    await assertSucceeds(getDocs(collection(admin,'vm_users')));
     await assertSucceeds(setDoc(doc(admin,'vm_uids','uidC'),{accountId:'bhcs00003',role:'student'}));
     await assertSucceeds(setDoc(doc(admin,'vm_accounts','bhcs00003'),{role:'student',name:'合成生丙',classes:[]}));
     await assertSucceeds(setDoc(doc(admin,'vm_accounts','bhcst0002'),{role:'admin',assignedClasses:[]}));
