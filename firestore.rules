@@ -648,8 +648,11 @@ service cloud.firestore {
     //   學生只能讀自己那筆。老師可以替學生調班，也可以在自己負責的班新增學生、
     //   刪除只屬於自己班的學生；其餘只有主管能改
     match /vm_accounts/{id} {
-      allow get: if isStaff() || (isVmStudent() && vmMe() == id);
-      allow list: if isStaff();
+      allow get: if isAdmin() || (isVmStudent() && vmMe() == id)
+        || (isTeacher() && (!vmClassProgressEnforced() || me() == id
+          || (isVmStudentId(id) && resource.data.get('classes', []).hasAny(vmMyClasses()))));
+      allow list: if isAdmin() || (isTeacher() && (!vmClassProgressEnforced()
+        || resource.data.classes.hasAny(vmMyClasses())));
       allow create: if isAdmin() || (isTeacher() && isVmStudentId(id)
         && request.resource.data.keys().hasOnly(['role','name','nameKey','classes','uid','authEmail','createdAt','createdBy'])
         && request.resource.data.role == 'student'
@@ -660,15 +663,69 @@ service cloud.firestore {
       // 調班：學生目前要在這位老師負責的班裡（不能把別班的學生拉進自己班）
       allow update: if isAdmin() || (isTeacher() && resource.data.get('role', '') == 'student'
         && resource.data.get('classes', []).hasAny(vmMyClasses())
+        && (!vmClassProgressEnforced() || vmChangesOwnClassMembership())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classes','upgradedAt','upgradedFrom']));
     }
 
-    // 學習紀錄：學生只能讀寫自己的；職員可讀全部、可重置或刪除
+    // 預設關閉。要到相容的前端、班級摘要都就緒後，才可用主管權限啟用。
+    function vmClassProgressEnforced() {
+      let flag = /databases/$(db)/documents/vm_settings/class_progress_rollout;
+      return exists(flag) && get(flag).data.get('teacherSummariesOnly', false) == true;
+    }
+
+    function vmChangesOwnClassMembership() {
+      let before = resource.data.get('classes', []);
+      let after = request.resource.data.get('classes', []);
+      return after is list
+        && after.toSet().difference(before.toSet()).hasOnly(vmMyClasses())
+        && before.toSet().difference(after.toSet()).hasOnly(vmMyClasses());
+    }
+
+    // 學生及主管保留完整進度；切換後老師只能讀下面的班級日摘要。
+    // 整份學習紀錄的重置屆時交給主管，不能透過原路徑寫回或刪掉。
     match /vm_users/{id} {
-      allow get: if isStaff() || (isVmStudent() && vmMe() == id);
-      allow list: if isStaff();
-      allow create, update: if isStaff() || (isVmStudent() && vmMe() == id);
-      allow delete: if isStaff();
+      allow get: if isAdmin() || (isVmStudent() && vmMe() == id)
+        || (isTeacher() && !vmClassProgressEnforced());
+      allow list, delete: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
+      allow create, update: if isAdmin() || (isVmStudent() && vmMe() == id)
+        || (isTeacher() && !vmClassProgressEnforced());
+    }
+
+    // 一班、一天、一生一份。寫入值只包含完成狀態及可核對的答對率，
+    // 不存學生姓名、積分、錯字、另一班的欄位、或私人學習全文。
+    function vmClassProgressDay(day) { return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function vmValidClassProgress(day) {
+      let v = request.resource.data;
+      return vmClassProgressDay(day) && v.keys().hasAll(['status','updatedAt'])
+        && v.keys().hasOnly(['status','accuracy','updatedAt'])
+        && v.status in ['study','studied','completed']
+        && v.updatedAt == request.time
+        && (!('accuracy' in v) || (v.status == 'completed' && v.accuracy is int && v.accuracy >= 0 && v.accuracy <= 100));
+    }
+    function vmClassProgressStudent(studentId, classId) {
+      return isVmStudentId(studentId) && isVmStudent() && vmMe() == studentId
+        && vmAccount(studentId).get('classes', []).hasAny([classId]);
+    }
+    // 摘要必須和同一班同一天的來源一致；getAfter 支援前端和原紀錄同批寫入。
+    function vmClassProgressMatchesSource(studentId, classId, day) {
+      let record = getAfter(/databases/$(db)/documents/vm_users/$(studentId)).data.get('daily_progress', {}).get(classId + '_' + day, {});
+      let v = request.resource.data;
+      let pct = record.get('finalPct', null);
+      return (record.get('quizDone', false) == true
+          && v.status == 'completed'
+          && ((pct is int && pct >= 0 && pct <= 100) ? v.get('accuracy', -1) == pct : !('accuracy' in v)))
+        || (record.get('quizDone', false) != true && !('accuracy' in v)
+          && ((record.get('studyDone', false) == true && v.status == 'studied')
+            || (record.get('studyDone', false) != true && v.status == 'study'
+              && (record.get('quizStarted', false) == true || record.get('doneIds', []).size() > 0))));
+    }
+    match /vm_class_progress/{classId}/days/{day}/students/{studentId} {
+      allow list: if vmClassProgressDay(day) && (isAdmin() || (isTeacher() && classId in vmMyClasses()));
+      allow get: if vmClassProgressDay(day) && (isAdmin() || (isTeacher() && classId in vmMyClasses())
+        || vmClassProgressStudent(studentId, classId));
+      allow create, update: if vmValidClassProgress(day) && isVmStudentId(studentId)
+        && (isAdmin() || (vmClassProgressStudent(studentId, classId) && vmClassProgressMatchesSource(studentId, classId, day)));
+      allow delete: if isAdmin();
     }
 
     // 排名摘要：登入的學生與職員可讀。學生只能寫自己那筆，而且姓名、班級必須和帳號資料一致
@@ -690,11 +747,22 @@ service cloud.firestore {
     match /vm_words/{id}             { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_grammar_sets/{id}      { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_grammar_questions/{id} { allow read: if isVmUser(); allow write: if isStaff(); }
-    match /vm_class_settings/{id}    { allow read: if isVmUser(); allow write: if isStaff(); }
-    match /vm_daily_plan/{id}        { allow read: if isVmUser(); allow write: if isStaff(); }
+    function vmTeacherClassRule(cid) { return isTeacher() && (!vmClassProgressEnforced() || cid in vmMyClasses()); }
+    match /vm_class_settings/{id} {
+      allow get: if isAdmin() || isVmStudent() || vmTeacherClassRule(id);
+      allow list: if isAdmin() || isVmStudent() || (isTeacher() && !vmClassProgressEnforced());
+      allow write: if isAdmin() || vmTeacherClassRule(id);
+    }
+    match /vm_daily_plan/{id} {
+      allow get: if isAdmin() || isVmStudent() || vmTeacherClassRule(id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0]);
+      allow list: if isAdmin() || isVmStudent() || (isTeacher() && !vmClassProgressEnforced());
+      allow write: if isAdmin() || (isTeacher() && (!vmClassProgressEnforced()
+        || (id.matches('^.+_[0-9]{4}-[0-9]{2}-[0-9]{2}$') && id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0] in vmMyClasses())));
+    }
     // 自訂班級、學號流水號：只有主管能改
     match /vm_custom_classes/{id}    { allow read: if isVmUser(); allow write: if isAdmin(); }
     match /vm_settings/{id} {
+      allow get: if id == 'class_progress_rollout' && isVmStudent();
       allow read: if isStaff();
       allow write: if isAdmin();
       // 老師新增學生時要領學號：只能把流水號往後推，一次最多 100 號
