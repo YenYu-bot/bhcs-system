@@ -105,6 +105,64 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertSucceeds(getDocs(collection(teacher,'vm_users')));
     await assertSucceeds(setDoc(doc(teacher,'vm_words','w3'),{en:'cat',zh:'貓',cid:'c1'}));
     await assertSucceeds(setDoc(doc(teacher,'vm_class_settings','國中-國一'),{newWordsPerDay:20}));
+    // 老師：在自己負責的班（國中-國一）新增、移除學生
+    await env.withSecurityRulesDisabled(async c=>{
+      const db=c.firestore();
+      await setDoc(doc(db,'vm_accounts','bhcs00007'),{role:'student',name:'合成跨班生',classes:['國中-國一','高中-高三'],uid:'uidM'});
+      await setDoc(doc(db,'vm_accounts','bhcs00008'),{role:'student',name:'合成別班生',classes:['高中-高三'],uid:'uidH'});
+      await setDoc(doc(db,'vm_uids','uidH'),{accountId:'bhcs00008',role:'student'});
+      await setDoc(doc(db,'logins','bhcs00008'),{authEmail:'bhcs00008@stu.bhcs.local',uid:'uidH'});
+      await setDoc(doc(db,'logins','bhcst0002'),{authEmail:'bhcst0002@bhcs.local',uid:'teacherUid'});
+    });
+    const acct=(over={})=>({role:'student',name:'合成新生',nameKey:'合成新生',classes:['國中-國一'],uid:'uidNew',authEmail:'bhcs00004@stu.bhcs.local',createdAt:1,createdBy:'bhcst0002',...over});
+    // 學號流水號：只能往後推，一次最多 100
+    await assertSucceeds(updateDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:5}));
+    await assertFails(updateDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:5}));
+    await assertFails(updateDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:2}));
+    await assertFails(updateDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:500}));
+    await assertFails(updateDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:6,other:1}));
+    await assertFails(setDoc(doc(teacher,'vm_settings','other'),{x:1}));
+    // 帳號：只能是學號、學生、而且在自己負責的班
+    await assertFails(setDoc(doc(teacher,'vm_uids','uidNew'),{accountId:'bhcs00004',role:'student'}));     // 帳號還沒建
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct({classes:['高中-高三']})));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct({classes:['國中-國一','高中-高三']})));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct({classes:[]})));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct({role:'admin'})));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct({assignedClasses:['高中-高三']})));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct({name:''})));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcst0009'),acct()));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs00002'),acct()));                              // 不能蓋掉既有的學生
+    await assertFails(setDoc(doc(stuA,'vm_accounts','bhcs00004'),acct()));
+    await assertSucceeds(setDoc(doc(teacher,'vm_accounts','bhcs00004'),acct()));
+    // 登入對應：uid 要和帳號上登記的一致，不能指到老師或既有的對應
+    await assertFails(setDoc(doc(teacher,'vm_uids','uidOther'),{accountId:'bhcs00004',role:'student'}));
+    await assertFails(setDoc(doc(teacher,'vm_uids','uidNew'),{accountId:'bhcs00004',role:'admin'}));
+    await assertFails(setDoc(doc(teacher,'vm_uids','uidH'),{accountId:'bhcs00004',role:'student'}));        // 既有的對應不能改寫
+    await assertSucceeds(setDoc(doc(teacher,'vm_uids','uidNew'),{accountId:'bhcs00004',role:'student'}));
+    await assertFails(setDoc(doc(teacher,'vm_uids','uidNew'),{accountId:'bhcs00002',role:'student'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcst0002@bhcs.local',uid:'uidNew'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00001@stu.bhcs.local',uid:'uidNew'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidA'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidNew',role:'admin'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcst0009'),{authEmail:'bhcst0009@stu.bhcs.local',uid:'uidNew'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcst0002'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidNew'}));   // 老師自己的登入
+    await assertFails(setDoc(doc(teacher,'logins','bhcs00008'),{authEmail:'bhcs00008@stu.bhcs.local',uid:'uidH'}));     // 別班學生
+    await assertSucceeds(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidNew'}));
+    await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004.rabc@stu.bhcs.local',uid:'uidNew'}));  // 重設密碼仍只有主管能做
+    // 別班、跨班的學生：不能刪、不能拉進自己班
+    await assertFails(deleteDoc(doc(teacher,'logins','bhcs00008')));
+    await assertFails(deleteDoc(doc(teacher,'vm_uids','uidH')));
+    await assertFails(deleteDoc(doc(teacher,'vm_accounts','bhcs00008')));
+    await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcs00008'),{classes:['國中-國一']}));
+    await assertFails(deleteDoc(doc(teacher,'vm_accounts','bhcs00007')));
+    await assertFails(deleteDoc(doc(teacher,'logins','bhcst0002')));
+    await assertFails(deleteDoc(doc(teacher,'vm_accounts','bhcst0002')));
+    await assertSucceeds(updateDoc(doc(teacher,'vm_accounts','bhcs00007'),{classes:['高中-高三']}));         // 移出自己的班可以
+    // 自己班的學生：可以整個刪掉（順序：登入對應 → 帳號）
+    await assertSucceeds(deleteDoc(doc(teacher,'vm_uids','uidNew')));
+    await assertSucceeds(deleteDoc(doc(teacher,'logins','bhcs00004')));
+    await assertSucceeds(deleteDoc(doc(teacher,'vm_accounts','bhcs00004')));
+
     await assertSucceeds(updateDoc(doc(teacher,'vm_accounts','bhcs00001'),{classes:['國中-國二'],upgradedAt:1,upgradedFrom:'國中-國一'}));
     await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcs00001'),{name:'改名'}));
     await assertFails(updateDoc(doc(teacher,'vm_accounts','bhcst0002'),{assignedClasses:['高中-高三']}));
@@ -124,6 +182,6 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertSucceeds(deleteDoc(doc(admin,'vm_uids','uidB')));
     await assertFails(getDoc(doc(stuB,'vm_accounts','bhcs00002')));   // 對應一刪，原本的登入立即失效
 
-    console.log('VocabMaster rules PASS: student isolation, rank summary guards, staff scope, admin-only account control.');
+    console.log('VocabMaster rules PASS: student isolation, rank summary guards, staff scope, teacher add/remove limited to own classes, admin-only account control.');
   }finally{await env.cleanup();}
 })().catch(e=>{console.error(e);process.exit(1)});

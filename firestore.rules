@@ -17,6 +17,14 @@ service cloud.firestore {
       allow get: if true;
       allow list: if false;
       allow write: if isAdmin();
+      // VocabMaster：老師可以替「自己班上的學生」建立或移除登入對應。只限學號（bhcs 加五位數字），
+      // 而且只能新建、不能改寫既有的對應，所以碰不到老師、主管或別班學生的登入。
+      allow create: if isVmStudentId(userId) && vmTeacherOwns(userId)
+        && request.resource.data.keys().hasOnly(['authEmail','uid'])
+        && request.resource.data.uid == vmAccount(userId).get('uid', '')
+        && request.resource.data.authEmail is string
+        && request.resource.data.authEmail.matches('^' + userId + '([.]r[0-9a-z]+)?@stu[.]bhcs[.]local$');
+      allow delete: if isVmStudentId(userId) && vmTeacherOwns(userId);
     }
 
     // 備援主管帳號清單（主要主管建立；備援主管登入時 get 自己那筆）
@@ -610,20 +618,48 @@ service cloud.firestore {
     function vmMe()        { return get(/databases/$(db)/documents/vm_uids/$(request.auth.uid)).data.accountId; }
     function isVmUser()    { return isStaff() || isVmStudent(); }
     function vmAccount(id) { return get(/databases/$(db)/documents/vm_accounts/$(id)).data; }
+    function isVmStudentId(id) { return id.matches('^bhcs[0-9]{5}$'); }
+    // 這位老師在 VocabMaster 負責的班（vm_accounts/{老師帳號}.assignedClasses，由主管設定）
+    function vmMyClasses() { return get(/databases/$(db)/documents/vm_accounts/$(me())).data.get('assignedClasses', []); }
+    // 這位老師管得到這個學生：學生至少在一個班，而且所在的班全部是這位老師負責的
+    function vmTeacherOwns(id) {
+      return isTeacher()
+        && exists(/databases/$(db)/documents/vm_accounts/$(id))
+        && vmAccount(id).get('role', '') == 'student'
+        && vmAccount(id).get('classes', []).size() > 0
+        && vmAccount(id).get('classes', []).hasOnly(vmMyClasses());
+    }
 
     match /vm_uids/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
       allow list: if isAdmin();
       allow write: if isAdmin();
+      // 老師：只能替自己班上的學生建立，而且要和該學生帳號上登記的 uid 相同；不能蓋掉既有的對應
+      allow create: if request.resource.data.keys().hasOnly(['accountId','role'])
+        && request.resource.data.role == 'student'
+        && isVmStudentId(request.resource.data.accountId)
+        && vmTeacherOwns(request.resource.data.accountId)
+        && vmAccount(request.resource.data.accountId).get('uid', '') == uid
+        && !exists(/databases/$(db)/documents/teachers/$(uid));
+      allow delete: if vmTeacherOwns(resource.data.accountId);
     }
 
     // 帳號（學號 → 姓名、班級；老師帳號 → 負責班級）。不存密碼。
-    //   學生只能讀自己那筆；老師只能替學生調班（升降級），其餘只有主管能改
+    //   學生只能讀自己那筆。老師可以替學生調班，也可以在自己負責的班新增學生、
+    //   刪除只屬於自己班的學生；其餘只有主管能改
     match /vm_accounts/{id} {
       allow get: if isStaff() || (isVmStudent() && vmMe() == id);
       allow list: if isStaff();
-      allow create, delete: if isAdmin();
+      allow create: if isAdmin() || (isTeacher() && isVmStudentId(id)
+        && request.resource.data.keys().hasOnly(['role','name','nameKey','classes','uid','authEmail','createdAt','createdBy'])
+        && request.resource.data.role == 'student'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+        && request.resource.data.classes is list && request.resource.data.classes.size() > 0
+        && request.resource.data.classes.hasOnly(vmMyClasses()));
+      allow delete: if isAdmin() || vmTeacherOwns(id);
+      // 調班：學生目前要在這位老師負責的班裡（不能把別班的學生拉進自己班）
       allow update: if isAdmin() || (isTeacher() && resource.data.get('role', '') == 'student'
+        && resource.data.get('classes', []).hasAny(vmMyClasses())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classes','upgradedAt','upgradedFrom']));
     }
 
@@ -658,7 +694,16 @@ service cloud.firestore {
     match /vm_daily_plan/{id}        { allow read: if isVmUser(); allow write: if isStaff(); }
     // 自訂班級、學號流水號：只有主管能改
     match /vm_custom_classes/{id}    { allow read: if isVmUser(); allow write: if isAdmin(); }
-    match /vm_settings/{id}          { allow read: if isStaff();  allow write: if isAdmin(); }
+    match /vm_settings/{id} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+      // 老師新增學生時要領學號：只能把流水號往後推，一次最多 100 號
+      allow update: if isTeacher() && id == 'account_counter'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['studentNext'])
+        && request.resource.data.studentNext is int
+        && request.resource.data.studentNext > resource.data.studentNext
+        && request.resource.data.studentNext <= resource.data.studentNext + 100;
+    }
 
     // 通知（學生背完全部單字時通知主管）：學生只能新增自己的，主管讀取與處理
     match /vm_notifications/{id} {
