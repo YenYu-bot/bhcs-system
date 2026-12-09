@@ -101,6 +101,44 @@ export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive}) {
   });
 }
 
+// Legacy follow-ups use class/day, not a journal ID. Refuse to guess when multiple
+// journals share this scope. Re-check row states before committing any writes.
+export async function deleteJournalAndVoidHomework({db,user,entry,canonicalId,alive}) {
+  const {classId,date,_id:id}=entry;
+  const fail=code=>Object.assign(new Error(code),{code});
+  if(!validDay(date)||!classId||!id)throw fail('INVALID');
+  const scope=name=>query(collection(db,name),where('classId','==',classId),where('date','==',date));
+  const [journals,followups]=await Promise.all([getDocsFromServer(scope('entries')),getDocsFromServer(scope(C))]);
+  const pending=followups.docs.filter(d=>d.data().status==='pending');
+  if(!journals.docs.some(d=>d.id===id)||!alive())throw fail('STALE');
+  if(journals.docs.length!==1&&pending.length)throw fail('AMBIGUOUS');
+  if(pending.length>400)throw fail('INVALID');
+  const ref=doc(db,'entries',id);
+  return runTransaction(db,async tx=>{
+    const snap=await tx.get(ref);
+    const before=snap.exists()?snap.data():null;
+    if(!alive()||!before||before.classId!==classId||before.date!==date||
+      before.savedAt!==entry.savedAt||before.editedAt!==entry.editedAt||before.teacherId!==entry.teacherId)throw fail('STALE');
+    // The supported editor always uses the deterministic ID for a new lesson.
+    // While deleting a legacy random-ID journal, protect against a concurrent new lesson.
+    if(pending.length&&canonicalId!==id&&(await tx.get(doc(db,'entries',canonicalId))).exists())throw fail('AMBIGUOUS');
+    const records=await Promise.all(pending.map(d=>tx.get(rowRef(db,d.id))));
+    const day=taipeiDay();
+    if(!alive())throw fail('STALE');
+    let count=0;
+    for(const record of records){
+      if(!record.exists())continue;
+      const row=record.data();
+      if(row.classId!==classId||row.date!==date||row.status!=='pending')continue;
+      tx.update(rowRef(db,record.id),{status:'voided',voidedFrom:'pending',voidReason:'journalDeleted',
+        voidedBy:user.id,voidedDate:day,voidedAt:serverTimestamp(),voidedJournalId:id});
+      count++;
+    }
+    tx.delete(ref);
+    return count;
+  });
+}
+
 export function resetHomeworkFollowup() {
   for (const root of mounts.keys()) root.replaceChildren();
   mounts.clear();
@@ -384,7 +422,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
         for(const row of voided){
           const item=el('article',null,'hw-item');
           item.append(el('h4',row.student),el('p',row.date+' · '+ACTIONS[row.action]+' · 已作廢','hw-help'),
-            el('p',(FIX_REASONS[row.voidReason]||'原因未記錄')+' · '+row.voidedDate+' · '+row.voidedBy,'hw-help'));
+            el('p',(row.voidReason==='journalDeleted'?'來源日誌已刪除':FIX_REASONS[row.voidReason]||'原因未記錄')+' · '+row.voidedDate+' · '+row.voidedBy,'hw-help'));
           audit.append(item);
         }
         rows.append(audit);

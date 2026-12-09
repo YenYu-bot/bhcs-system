@@ -28,6 +28,30 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     const finish=(db,n='one',data=close(),evidence=photo)=>{
       const b=writeBatch(db);b.update(record(db,n),data);b.set(proof(db,n),evidence);return b.commit();
     };
+    await env.withSecurityRulesDisabled(async c=>{
+      const db=c.firestore();
+      await setDoc(doc(db,'entries','legacy'),{classId:'c1',date:today,teacherId:'owner'});
+      await setDoc(doc(db,'entries','anotherDay'),{classId:'c1',date:prev,teacherId:'owner'});
+    });
+    await assertSucceeds(setDoc(record(owner,'journal-discard'),row()));
+    await assertSucceeds(setDoc(record(owner,'journal-discard-2'),row({student:'另一位'})));
+    const discard={status:'voided',voidedFrom:'pending',voidReason:'journalDeleted',voidedJournalId:'legacy',
+      voidedBy:'owner',voidedDate:today,voidedAt:serverTimestamp()};
+    const removeJournal=(db,id,patch,names)=>{
+      const b=writeBatch(db);
+      b.delete(doc(db,'entries',id));
+      for(const n of names)b.update(record(db,n),patch);
+      return b.commit();
+    };
+    await assertSucceeds(getDocs(query(collection(owner,'homeworkFollowups'),where('classId','==','c1'),where('date','==',today))));
+    await assertFails(updateDoc(record(owner,'journal-discard'),discard));
+    await assertFails(removeJournal(owner,'anotherDay',{...discard,voidedJournalId:'anotherDay'},['journal-discard']));
+    await assertFails(removeJournal(other,'legacy',{...discard,voidedBy:'other'},['journal-discard']));
+    assert.equal((await getDoc(doc(owner,'entries','legacy'))).exists(),true);
+    assert.equal((await getDoc(record(owner,'journal-discard'))).data().status,'pending');
+    await assertSucceeds(removeJournal(owner,'legacy',discard,['journal-discard','journal-discard-2']));
+    assert.equal((await getDoc(doc(owner,'entries','legacy'))).exists(),false);
+    assert.equal((await getDoc(record(owner,'journal-discard'))).data().voidedJournalId,'legacy');
     await assertFails(setDoc(record(owner,'future'),row({date:next})));
     await assertFails(setDoc(record(owner,'archived'),row({classId:'c3'})));
     await assertFails(setDoc(record(owner,'name'),row({student:'不在名單'})));
