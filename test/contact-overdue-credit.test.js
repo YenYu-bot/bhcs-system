@@ -43,25 +43,25 @@ const reported={}; gasDone([novemberLate,row('2026-12-11')],december,'2026-12-12
 assert.deepEqual(reported,{});
 gasDone([novemberLate,row('2026-12-12')],december,'2026-12-12',reported);
 assert.deepEqual(reported,{'t1|s1':true});
-async function saveScenario({date='2026-12-11',method='phone',found=true,online=true}={}) {
-  const window={}, saved=[], toasts=[];
-  const inputs={ctfStudentId:'s1',ctfDate:date,ctfContent:'合成內容',ctfMethod:method};
+async function saveScenario({date='2026-12-11',method='phone',found=true,online=true,original=null,remote=[]}={}) {
+  const window={}, saved=[], toasts=[], reads=[];
+  const inputs={ctfStudentId:'s1',ctfDate:date,ctfContent:'合成內容',ctfMethod:method,ctfContactId:original?._id};
   const document={getElementById:k=>({value:inputs[k]||'',checked:false})};
   const currentUser={id:'t1',name:'合成老師'};
   const pair={_id:'s1',teacherIds:['t1']};
   const globals={
-    window,document,currentUser,ctStudents:[pair],ctContacts:[],db:{},todayISO:()=> '2026-12-12',
+    window,document,currentUser,ctStudents:[pair],ctContacts:original?[original]:[],db:{},todayISO:()=> '2026-12-12',
     ctPeriodYm:d=>d.slice(0,7),ctMonthLabel:p=>p,CT_FIRST_REQUIRED_PERIOD:'2026-11',
     ctCounts:c=>c.method!=='noanswer',ctAllocatePeriod:ct.ctAllocatePeriod,
-    addDoc:async(_,r)=>saved.push(r),collection:()=>({}),doc:()=>({}),query:()=>({}),where:()=>({}),
+    addDoc:async(_,r)=>saved.push(r),updateDoc:async(_,r)=>saved.push(r),collection:()=>({}),doc:()=>({}),query:()=>({}),where:()=>({}),
     showLoading:()=>{},hideLoading:()=>{},showToast:t=>toasts.push(t),
     ctCloseForm:()=>{},ctReload:async()=>{},authErrMsg:String,console:{error(){}},
-    getDocsFromServer:async()=>{if(!online) throw new Error('offline');return {docs:[]};},
-    getDocFromServer:async()=>({exists:()=>found,data:()=>pair})
+    getDocsFromServer:async()=>{reads.push('contacts');if(!online) throw new Error('offline');return {docs:remote.map(r=>({id:r._id,data:()=>r}))};},
+    getDocFromServer:async()=>{reads.push('pair');return {exists:()=>found,data:()=>pair};}
   };
   new Function(...Object.keys(globals),take(ui,'let ctSavingContact','window.ctDeleteContact'))(...Object.values(globals));
   await window.ctSaveContact();
-  return {saved,toasts};
+  return {saved,toasts,reads};
 }
 async function checkRosterMerge() {
   const kept={_id:'s1',teacherIds:['t2'],sourceClasses:['A','B'],createdAt:Date.parse('2026-10-01T08:00:00+08:00')};
@@ -88,5 +88,19 @@ async function checkRosterMerge() {
   assert.equal(saved[0].creditPeriod,'2026-11');
   assert.equal((await saveScenario({method:'noanswer'})).saved[0].creditPeriod,undefined);
   for (const options of [{date:'2026-12-13'},{found:false},{online:false}]) assert.equal((await saveScenario(options)).saved.length,0);
+  const attempt=row('2026-12-11',{_id:'attempt',method:'noanswer'});
+  const corrected=await saveScenario({original:attempt,remote:[{...attempt,method:'phone'}]});
+  assert.deepEqual(corrected.reads,['contacts','pair']);
+  assert.equal(corrected.saved[0].date,'2026-12-11');
+  assert.equal(corrected.saved[0].creditPeriod,'2026-11');
+  assert.equal(done('2026-11',corrected.saved),true);
+  assert.equal(done('2026-12',corrected.saved),false);
+  assert.match(corrected.toasts[0],/已存為補做 2026-11/);
+  assert.equal((await saveScenario({original:attempt,online:false})).saved.length,0);
+  const note=await saveScenario({original:attempt,method:'noanswer'});
+  assert.equal(note.saved.length,1);
+  assert.deepEqual(note.reads,[]);
+  const locked=await saveScenario({original:{...attempt,method:'phone',creditPolicy:1},date:'2026-12-12'});
+  assert.equal(locked.saved.length,0);
   console.log('Contact overdue credit test OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});
