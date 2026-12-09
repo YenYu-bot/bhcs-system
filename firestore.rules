@@ -442,6 +442,16 @@ service cloud.firestore {
         && validHomeworkActor(previous.classId,d.voidedBy)
         && (!d.keys().hasAny(['replacementId']) || linksHomeworkReplacement(id,d,previous));
     }
+    function voidForJournalDelete(before, after) {
+      let source = /databases/$(db)/documents/entries/$(after.voidedJournalId);
+      let entry = get(source).data;
+      return before.status == 'pending'
+        && after.diff(before).affectedKeys().hasOnly(['status','voidedFrom','voidReason','voidedBy','voidedAt','voidedDate','voidedJournalId'])
+        && after.status == 'voided' && after.voidedFrom == 'pending' && after.voidReason == 'journalDeleted'
+        && after.voidedAt == request.time && cleanToday(after.voidedDate)
+        && entry.classId == before.classId && entry.date == before.date
+        && validHomeworkActor(before.classId,after.voidedBy) && !existsAfter(source);
+    }
     match /homeworkFollowups/{id} {
       allow get, list: if canSeeHomework(resource.data.classId);
       allow create: if homeworkId(id)
@@ -449,7 +459,9 @@ service cloud.firestore {
         && validHomeworkPending(request.resource.data)
         && (request.resource.data.keys().hasAny(['replaces']) ? validHomeworkReplacement(id,request.resource.data)
             : (isTeacher() && request.resource.data.createdBy == me() && homeworkTeacherFor(request.resource.data.classId)));
-      allow update: if homeworkId(id) && validHomeworkVoid(id,request.resource.data,resource.data);
+      allow update: if homeworkId(id) && (request.resource.data.get('voidReason','') == 'journalDeleted'
+        ? voidForJournalDelete(resource.data,request.resource.data)
+        : validHomeworkVoid(id,request.resource.data,resource.data));
       allow update: if homeworkId(id) && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','closedBy','closedAt','closedDate'])
         && request.resource.data.status == 'closed' && request.resource.data.closedAt == request.time

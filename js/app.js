@@ -8,7 +8,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework } from './homework-followup.mjs?v=20261209-journal-delete';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261209-supervisor-notice';
@@ -1279,12 +1279,26 @@ function openJournalEntry(e) {
 window.cancelJournalEdit = function() {
   if(journalCanDiscard())onClassSelect(true);
 };
+let deletingJournal=false;
 window.delEntry = async function(i) {
-  if (!confirm('確定刪除此日誌？')) return;
-  showLoading('刪除中...');
-  try { await deleteDoc(doc(db,'entries',entries[i]._id)); showToast('🗑 已刪除'); await loadEntries(true); renderHistory(); }
-  catch(e) { showToast('❌ 刪除失敗','error'); }
-  hideLoading();
+  const entry=entries[i], user=currentUser;
+  if(!entry||!user||deletingJournal)return;
+  if(!confirm('確定刪除此日誌？同班同日尚未補交的作業會一併作廢，不再列入待辦或每日通報。已補交紀錄與照片保留。'))return;
+  deletingJournal=true;
+  showLoading('刪除日誌並核對欠繳作業…');
+  try {
+    const n=await deleteJournalAndVoidHomework({db,user,entry,canonicalId:dailyJournalId(entry.classId,entry.date),alive:()=>currentUser===user});
+    if(currentUser===user){
+      showToast(n?'已刪除日誌，並作廢 '+n+' 筆欠繳待辦。':'已刪除日誌。');
+      await loadEntries(true);
+      if(currentUser===user)renderHistory();
+    }
+  } catch(e) {
+    if(currentUser===user)showToast(e.code==='AMBIGUOUS'?'同班同日有多筆日誌，無法判定欠繳歸屬，日誌未刪除。請先請主管核對。':
+      e.code==='STALE'?'這筆日誌已變更，請重新載入後再處理。':
+      e.code==='INVALID'?'這筆舊日誌沒有可核對的班級或完整日期，未刪除。':
+      '無法確認刪除結果，請重新載入後再處理。','error');
+  } finally {deletingJournal=false;hideLoading();}
 };
 
 // ── REPORT ──
