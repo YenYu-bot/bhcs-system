@@ -12,3 +12,8 @@
 .la-status{color:var(--teal);font-size:12px;font-weight:700}
 .la-panel button{white-space:normal}
 @media(max-width:600px){.la-form{grid-template-columns:minmax(0,1fr)}}
+.la-notice:not([hidden]){display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.la-notice{border-inline-start:5px solid var(--yellow);padding:14px 16px}
+.la-notice strong{color:var(--yellow);font-size:16px}
+.la-notice .la-note{margin:4px 0 0}
+.la-notice button{min-height:44px}

@@ -11,7 +11,7 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto } from './homework-followup.mjs?v=20261208-homework-inline';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
-import { renderLearningAssignments, clearLearningAssignments } from './learning-assignments.mjs?v=20261208-learning-review';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261209-supervisor-notice';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
 
 // ── Firebase（bhcs-system）──
@@ -255,6 +255,7 @@ async function enterApp(user) {
     currentUser = { id: t.userId, name: t.name, uid: user.uid, createdAt:t.createdAt };
     hideLoading();
     showPage('teacher');
+    void refreshAssignmentNotice(currentUser);
     renderEnvironmentHome(false);
     document.getElementById('teacherBadge').textContent = t.name;
     if (t.mustChangePassword) { showForcePasswordModal(); }
@@ -289,6 +290,8 @@ window.logout = async function() {
   currentStudents=[];attendance={};homework={};classRating={};exams=[];
   showJournalRosterState();
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
+  resetAssignmentNotice();
+  document.getElementById('teacherTaskList').replaceChildren();
   closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
   if (window.ctResetState) window.ctResetState();
   resetClassroomDuty();
@@ -302,7 +305,7 @@ window.logout = async function() {
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
-  if (['tab-quiz','tab-student-dashboard'].some(id=>document.getElementById(id).style.display==='block')) {
+  if (['tab-quiz','tab-student-dashboard','tab-tasks'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
     document.getElementById('journalClassSelect').value='';
     window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
@@ -1122,6 +1125,7 @@ window.teacherRefresh = async function() {
   showLoading('重新載入...');
   try {
     await loadClasses(); await loadEntries(true);
+    if(document.getElementById('tab-tasks').style.display==='none')void refreshAssignmentNotice(currentUser);
     renderEnvironmentHome(false);
     const active = document.querySelector('#appPage .tab.active');
     if (active) active.click();
@@ -3547,13 +3551,73 @@ async function loadTaskSubs(taskId) {
   return taskSubsCache[taskId];
 }
 
-async function loadMySubs() {
-  try {
-    const snap = await getDocs(query(collection(db,'taskSubs'), where('teacherId','==',currentUser.id)));
-    const list = snap.docs.map(d => ({_id:d.id, ...d.data()}));
-    taskSubsCache._mine = list;
-    return list;
-  } catch(e) { console.error('loadMySubs:', e); taskSubsCache._mine = []; return []; }
+async function readTeacherHomework(user){
+  const [tasks,subs]=await Promise.all([
+    getDocsFromServer(collection(db,'tasks')),
+    getDocsFromServer(query(collection(db,'taskSubs'),where('teacherId','==',user.id)))
+  ]);
+  return {
+    tasks:tasks.docs.map(d=>({_id:d.id,...d.data()})).filter(t=>{
+      const targets=taskClassIdsFor(t,user.id);
+      return t.status!=='closed'&&(targets?targets.length>0:!t.assignees?.length||t.assignees.includes(user.id));
+    }).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)),
+    subs:subs.docs.map(d=>({_id:d.id,...d.data()})).filter(sub=>sub.teacherId===user.id)
+  };
+}
+function homeworkProgress(task,subs,teacherId){
+  const need=task.minPhotos||1, ids=taskClassIdsFor(task,teacherId);
+  const photos=classId=>subs.filter(sub=>classId===undefined||sub.classId===classId)
+    .reduce((sum,sub)=>sum+(sub.photos?.length||0),0);
+  const rejected=subs.some(sub=>sub.status==='rejected');
+  const done=ids?.length?ids.every(id=>photos(id)>=need):photos()>=need;
+  return {need,photos,rejected,done};
+}
+let noticeSession=null;
+function resetAssignmentNotice(){
+  noticeSession=null;
+  document.getElementById('teacherAssignmentNotice').hidden=true;
+  document.getElementById('teacherAssignmentNoticeText').textContent='';
+  document.getElementById('teacherAssignmentNoticeHint').textContent='';
+}
+function noticeFor(user){
+  if(!noticeSession||noticeSession.user!==user)noticeSession={user,text:undefined,homework:undefined,textRev:0,homeworkRev:0};
+  return noticeSession;
+}
+function paintAssignmentNotice(state){
+  if(currentUser!==state.user||noticeSession!==state)return;
+  const box=document.getElementById('teacherAssignmentNotice');
+  const title=document.getElementById('teacherAssignmentNoticeText');
+  const hint=document.getElementById('teacherAssignmentNoticeHint');
+  const open=document.getElementById('teacherAssignmentNoticeOpen');
+  const n=(state.text??0)+(state.homework??0), partial=state.text===null||state.homework===null;
+  box.hidden=!n&&!partial;
+  title.textContent=n?'主管交辦：'+n+' 件待你處理':'暫時無法確認主管交辦';
+  hint.textContent=partial?'部分交辦讀取失敗，請開啟交辦清單再查。':'包含待回報及需要補充或補件的交辦。';
+  open.onclick=()=>{
+    const tab=document.getElementById('teacherAssignmentsTab');
+    tab.click();
+    if(document.getElementById('tab-tasks').style.display!=='none'){
+      tab.focus();
+      document.getElementById('tab-tasks').scrollIntoView({block:'start'});
+    }
+  };
+}
+function setNoticeRows(state,type,rows,rev){
+  if(currentUser!==state.user||noticeSession!==state||(rev!==undefined&&rev!==state[type+'Rev']))return;
+  state[type]=rows===null?null:type==='text'?rows.filter(r=>r.status==='assigned'||r.status==='returned').length:
+    rows.tasks.filter(t=>{
+      const {done,rejected}=homeworkProgress(t,rows.subs.filter(s=>s.taskId===t._id),state.user.id);
+      return !done||rejected;
+    }).length;
+  paintAssignmentNotice(state);
+}
+async function refreshAssignmentNotice(user){
+  if(!user||user.isAdmin)return;
+  const state=noticeFor(user), textRev=++state.textRev, homeworkRev=++state.homeworkRev;
+  await Promise.all([
+    readTeacherAssignments(db,user.id).then(rows=>setNoticeRows(state,'text',rows,textRev),()=>setNoticeRows(state,'text',null,textRev)),
+    readTeacherHomework(user).then(rows=>setNoticeRows(state,'homework',rows,homeworkRev),()=>setNoticeRows(state,'homework',null,homeworkRev))
+  ]);
 }
 
 function mySubsFor(taskId) {
@@ -3567,18 +3631,28 @@ window.renderTeacherTasks = async function() {
   const user=currentUser;
   if(!user||user.isAdmin)return;
   const root=document.getElementById('teacherLearningAssignments');
-  renderLearningAssignments(root,{db,user,active:()=>currentUser===user&&document.getElementById('tab-tasks').style.display!=='none'});
+  const state=noticeFor(user), homeworkRev=++state.homeworkRev;
+  ++state.textRev; // prefer the list's server read over an older login read
+  const active=()=>currentUser===user&&document.getElementById('tab-tasks').style.display!=='none';
+  renderLearningAssignments(root,{db,user,active,onTeacherRows:rows=>{
+    ++state.textRev;setNoticeRows(state,'text',rows);
+  }});
   const el = document.getElementById('teacherTaskList');
   if (!el) return;
   el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:20px 0">載入中...</div>';
 
-  await loadTasks();
-  await loadMySubs();
-
-  myTasks = allTasks.filter(t =>
-    t.status !== 'closed' &&
-    (!t.assignees || !t.assignees.length || t.assignees.includes(currentUser.id))
-  );
+  try{
+    const rows=await readTeacherHomework(user);
+    setNoticeRows(state,'homework',rows,homeworkRev);
+    if(!active()||homeworkRev!==state.homeworkRev)return;
+    myTasks=rows.tasks;taskSubsCache._mine=rows.subs;
+  }catch{
+    setNoticeRows(state,'homework',null,homeworkRev);
+    if(active()&&homeworkRev===state.homeworkRev){
+      el.textContent='讀不到作業抽查，請重新開啟主管交辦再試。';
+    }
+    return;
+  }
 
   // 把自己已繳交任務的照片抓進快取，才能顯示縮圖
   if (PHOTO_BACKEND === 'firestore') {
@@ -3586,6 +3660,7 @@ window.renderTeacherTasks = async function() {
     await Promise.all(taskIdsWithSubs.map(id => loadTaskPhotos(id)));
   }
 
+  if(!active()||homeworkRev!==state.homeworkRev)return;
   if (!myTasks.length) {
     el.innerHTML = '<div class="empty"><div class="empty-icon">📸</div><div>目前沒有待辦的抽查任務</div></div>';
     return;
@@ -3593,22 +3668,14 @@ window.renderTeacherTasks = async function() {
 
   el.innerHTML = myTasks.map(t => {
     const subs   = mySubsFor(t._id);
-    const need   = t.minPhotos || 1;
-    const myClassIds = taskClassIdsFor(t, currentUser.id);   // null = 舊任務，不限班級
+    const {need,photos,done,rejected}=homeworkProgress(t,subs,user.id);
+    const myClassIds = taskClassIdsFor(t, user.id);   // null = 舊任務，不限班級
     const myTargets  = myClassIds
       ? myClassIds.map(id => ({ classId:id, name: (t.targets.find(x=>x.classId===id)?.className) || myClasses.find(c=>c._id===id)?.name || '（班級已刪除）' }))
       : [];
 
     // 每個指定班級是否已達張數
-    const perClassDone = myTargets.map(tg => ({
-      ...tg,
-      photos: subs.filter(s => s.classId === tg.classId).reduce((a,s)=>a+(s.photos?.length||0),0)
-    }));
-    const doneClasses = perClassDone.filter(x => x.photos >= need).length;
-
-    const photos = subs.reduce((a,s) => a + (s.photos?.length||0), 0);
-    const done   = myTargets.length ? doneClasses === myTargets.length : photos >= need;
-    const rejected = subs.some(s => s.status === 'rejected');
+    const perClassDone = myTargets.map(tg => ({...tg,photos:photos(tg.classId)}));
     const over   = isOverdue(t);
     const color  = rejected ? 'var(--red)' : done ? 'var(--teal)' : over ? 'var(--red)' : 'var(--yellow)';
     const state  = rejected ? '❗ 需補件' : done ? '✅ 已繳交' : over ? '⏰ 已逾期' : '📥 待繳交';
@@ -3797,22 +3864,24 @@ window.submitTaskPhotos = async function() {
 // ══════════════════════════════════════════════════════════════
 // Admin 端
 // ══════════════════════════════════════════════════════════════
+let adminAssignmentRev=0;
 async function showAdminAssignments(){
   const user=currentUser;
   if(!user?.isAdmin)return;
   const picker=document.getElementById('adminAssignmentType');
   picker.onchange=showAdminAssignments;
-  const studentMode=picker.value==='learning', root=document.getElementById('adminLearningAssignments');
-  root.hidden=!studentMode;document.getElementById('adminHomeworkAssignments').hidden=studentMode;
-  if(!studentMode){clearLearningAssignments(root);return window.renderAdminTasks();}
-  root.textContent='正在讀取班級與老師…';
-  const active=()=>currentUser===user&&picker.value==='learning'&&document.getElementById('admin-tab-tasks').style.display!=='none';
+  const rev=++adminAssignmentRev, kind=picker.value, textMode=kind!=='homework', root=document.getElementById('adminLearningAssignments');
+  root.hidden=!textMode;document.getElementById('adminHomeworkAssignments').hidden=textMode;
+  if(!textMode){clearLearningAssignments(root);return window.renderAdminTasks();}
+  clearLearningAssignments(root);
+  root.textContent=kind==='other'?'正在讀取老師…':'正在讀取班級與老師…';
+  const active=()=>currentUser===user&&adminAssignmentRev===rev&&picker.value===kind&&document.getElementById('admin-tab-tasks').style.display!=='none';
   try{
-    const [snap,staff]=await Promise.all([getDocsFromServer(collection(db,'classes')),getDocsFromServer(collection(db,'teachers'))]);
+    const [snap,staff]=await Promise.all([kind==='other'?null:getDocsFromServer(collection(db,'classes')),getDocsFromServer(collection(db,'teachers'))]);
     if(!active())return;
-    const classes=snap.docs.map(d=>({...d.data(),_id:d.id})).sort((a,b)=>(a.name||'').localeCompare(b.name||'','zh-Hant'));
+    const classes=(snap?.docs||[]).map(d=>({...d.data(),_id:d.id})).sort((a,b)=>(a.name||'').localeCompare(b.name||'','zh-Hant'));
     const eligibleTeachers=staff.docs.map(d=>d.data()).filter(t=>typeof t.userId==='string'&&typeof t.name==='string');
-    renderLearningAssignments(root,{db,user,active,classes,teachers:eligibleTeachers,hasAccess:(c,id)=>hasClassAccess(c,id,journalTaipeiDate())});
+    renderLearningAssignments(root,{db,user,active,kind,classes,teachers:eligibleTeachers,hasAccess:(c,id)=>hasClassAccess(c,id,journalTaipeiDate())});
   }catch{if(active())root.textContent='無法讀取班級或老師，請退出交辦分頁再試。';}
 }
 window.renderAdminTasks = async function() {
