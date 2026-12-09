@@ -1,0 +1,72 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ui = fs.readFileSync(path.join(__dirname,'../js/contacts.js'),'utf8');
+const gas = fs.readFileSync(path.join(__dirname,'../gas/Code.gs'),'utf8');
+const take = (source,a,b) => {
+  const i=source.indexOf(a), j=source.indexOf(b,i+1);
+  assert(i>=0 && j>i, a);
+  return source.slice(i,j);
+};
+const ct = new Function(`function todayISO(){return '2027-01-12';}
+${take(ui,'const CT_COUNT_NOANSWER','// 學生姓名')}
+${take(ui,'const CT_CYCLE_START_DAY','let ctTeacherMonth')}
+return {ctAllocatePeriod,ctDoneIn,ctPairStartPatch,ctPeriodBounds};`)();
+const gasDone = new Function(`var CT_COUNT_NOANSWER = false, CT_CYCLE_START_DAY=11; function pad2_(n){return String(n).padStart(2,'0');}
+${take(gas,'function ctPeriodOf_', 'function daysBetween_')}
+${take(gas,'function contactDoneForPeriod_', 'function contactSummary_')}
+return contactDoneForPeriod_;`)();
+const row = (date, added={}) => ({date,teacherId:'t1',studentId:'s1',method:'phone',...added});
+const assign = (date, list=[], s={}, more={}) => ct.ctAllocatePeriod(row(date,more),list,s);
+const done = (month,rows) => ct.ctDoneIn(rows,...ct.ctPeriodBounds(month));
+assert.equal(assign('2026-12-10'),'2026-11');
+assert.equal(assign('2026-12-11'),'2026-11');
+const novemberLate = row('2026-12-11',{creditPeriod:'2026-11'});
+assert.equal(done('2026-11',[novemberLate]),true);
+assert.equal(done('2026-12',[novemberLate]),false);
+assert.equal(assign('2026-12-11',[novemberLate]),'2026-11');
+assert.equal(done('2026-12',[novemberLate,row('2026-12-11')]),false);
+assert.equal(assign('2026-12-12',[novemberLate]),'2026-12');
+assert.equal(done('2026-12',[novemberLate,row('2026-12-12')]),true);
+assert.equal(assign('2027-01-11',[novemberLate]),'2026-12');
+assert.equal(assign('2027-01-11',[]),'2026-11');
+assert.equal(assign('2026-12-11',[row('2026-12-10',{method:'noanswer'})]),'2026-11');
+assert.equal(assign('2026-12-11',[],{}, {method:'noanswer'}),'2026-12');
+assert.equal(done('2026-11',[row('2026-12-11',{method:'noanswer',creditPeriod:'2026-11'})]),false);
+assert.equal(assign('2026-12-11',[row('2026-12-10',{teacherId:'t2'})]),'2026-11');
+assert.equal(assign('2026-12-11',[],{contactPairStarts:{t1:'2026-12'}}),'2026-12');
+assert.deepEqual(ct.ctPairStartPatch({teacherIds:['t2']},['t1','t2'],'2026-12-12'),{t1:'2026-12'});
+const december={from:'2026-12-11',to:'2027-01-10'};
+const reported={}; gasDone([novemberLate,row('2026-12-11')],december,'2026-12-12',reported);
+assert.deepEqual(reported,{});
+gasDone([novemberLate,row('2026-12-12')],december,'2026-12-12',reported);
+assert.deepEqual(reported,{'t1|s1':true});
+async function saveScenario({date='2026-12-11',method='phone',found=true,online=true}={}) {
+  const window={}, saved=[], toasts=[];
+  const inputs={ctfStudentId:'s1',ctfDate:date,ctfContent:'合成內容',ctfMethod:method};
+  const document={getElementById:k=>({value:inputs[k]||'',checked:false})};
+  const currentUser={id:'t1',name:'合成老師'};
+  const pair={_id:'s1',teacherIds:['t1']};
+  const globals={
+    window,document,currentUser,ctStudents:[pair],ctContacts:[],db:{},todayISO:()=> '2026-12-12',
+    ctPeriodYm:d=>d.slice(0,7),ctMonthLabel:p=>p,CT_FIRST_REQUIRED_PERIOD:'2026-11',
+    ctCounts:c=>c.method!=='noanswer',ctAllocatePeriod:ct.ctAllocatePeriod,
+    addDoc:async(_,r)=>saved.push(r),collection:()=>({}),doc:()=>({}),query:()=>({}),where:()=>({}),
+    showLoading:()=>{},hideLoading:()=>{},showToast:t=>toasts.push(t),
+    ctCloseForm:()=>{},ctReload:async()=>{},authErrMsg:String,console:{error(){}},
+    getDocsFromServer:async()=>{if(!online) throw new Error('offline');return {docs:[]};},
+    getDocFromServer:async()=>({exists:()=>found,data:()=>pair})
+  };
+  new Function(...Object.keys(globals),take(ui,'let ctSavingContact','window.ctDeleteContact'))(...Object.values(globals));
+  await window.ctSaveContact();
+  return {saved,toasts};
+}
+(async()=>{
+  const {saved}=await saveScenario();
+  assert.equal(saved[0].date,'2026-12-11');
+  assert.equal(saved[0].creditPeriod,'2026-11');
+  assert.equal((await saveScenario({method:'noanswer'})).saved[0].creditPeriod,undefined);
+  for (const options of [{date:'2026-12-13'},{found:false},{online:false}]) assert.equal((await saveScenario(options)).saved.length,0);
+  console.log('Contact overdue credit test OK');
+})().catch(e=>{console.error(e);process.exitCode=1;});
