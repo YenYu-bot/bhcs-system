@@ -494,6 +494,22 @@ function environmentSummary_(iso, teachers) {
  * 電訪：本期（上月 11 日～本月 10 日，或本月 11 日～次月 10 日）每個「老師 × 學生」配對至少要有一筆紀錄。
  * 每天報各老師的完成數；指定星期幾與截止前幾天列出未填學生姓名。
  */
+function contactDoneForPeriod_(contacts, period, iso, done) {
+  var byDay = {};
+  contacts.forEach(function(c) {
+    if (!c.date || c.date > iso || (!CT_COUNT_NOANSWER && c.method === 'noanswer')) return;
+    var natural = ctPeriodOf_(c.date).from.slice(0,7);
+    var target = c.creditPeriod;
+    var ym = /^\d{4}-(0[1-9]|1[0-2])$/.test(target || '') && target >= '2026-11' && target < natural ? target : natural;
+    var key = JSON.stringify([c.teacherId,c.studentId,c.date]);
+    if (!byDay[key] || ym < byDay[key].ym) byDay[key] = {c:c,ym:ym};
+  });
+  Object.keys(byDay).forEach(function(key) {
+    var row = byDay[key];
+    if (row.ym === period.from.slice(0,7)) done[row.c.teacherId + '|' + row.c.studentId] = true;
+  });
+}
+
 function contactSummary_(iso, weekday, nameOf) {
   var period = ctPeriodOf_(iso);
   var from = period.from;
@@ -502,10 +518,7 @@ function contactSummary_(iso, weekday, nameOf) {
 
   var contacts = fsContactsBetween_(from, iso);
   var done = {};
-  contacts.forEach(function (c) {
-    if (!CT_COUNT_NOANSWER && c.method === 'noanswer') return;
-    done[c.teacherId + '|' + c.studentId] = true;
-  });
+  contactDoneForPeriod_(contacts, period, iso, done);
 
   var byT = {};
   students.forEach(function (s) {
@@ -685,12 +698,9 @@ function contactMissingReport_(iso) {
   teachers.forEach(function (t) { nameOf[t.userId] = t.name; });
 
   var students = fsList_('ctStudents').filter(function (s) { return s.active !== false; });
-  var contacts = fsContactsBetween_(period.from, period.to);
+  var contacts = fsContactsBetween_(period.from, iso < period.to ? iso : period.to);
   var done = {};
-  contacts.forEach(function (c) {
-    if (!CT_COUNT_NOANSWER && c.method === 'noanswer') return;
-    done[c.teacherId + '|' + c.studentId] = true;
-  });
+  contactDoneForPeriod_(contacts, period, iso, done);
 
   // 老師 → 班別 → 未填學生
   var byT = {};

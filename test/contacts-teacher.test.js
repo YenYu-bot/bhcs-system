@@ -3,6 +3,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
 const fs = require('fs');
 (async () => {
   const t = await launch(); const { page, log, toast, visible } = t;
+  await page.clock.setFixedTime(new Date('2026-12-10T04:00:00Z'));
   await t.seed(() => {
     const S = window.__store;
     S.ctStudents = {
