@@ -743,7 +743,7 @@ service cloud.firestore {
     function vmClassProgressDay(day) { return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
     function vmWrongIdsShape(ids) {
       return ids is list && ids.size() <= 50 && ids.toSet().size() == ids.size()
-        && (ids.size() == 0 || (ids.join(' ').split(' ').size() == ids.size()
+        && (ids.size() == 0 || (ids == ids.join(' ').split(' ')
           && ids.join(' ').matches('^[A-Za-z0-9_-]{1,128}( [A-Za-z0-9_-]{1,128})*$')));
     }
     function vmWrongIdEvidenceEnabled() {
