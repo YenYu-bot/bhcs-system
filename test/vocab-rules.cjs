@@ -171,7 +171,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(setDoc(doc(teacher,'vm_settings','account_counter'),{studentNext:1}));
     await assertFails(setDoc(doc(teacher,'vm_custom_classes','x'),{id:'x'}));
     await assertFails(getDocs(collection(teacher,'vm_notifications')));
-    await assertSucceeds(updateDoc(doc(teacher,'vm_rank','bhcs00001'),{score:0,updatedAt:2}));
+    await assertFails(updateDoc(doc(teacher,'vm_rank','bhcs00001'),{score:0,updatedAt:2}));
 
     // 主管：全權
     await assertSucceeds(setDoc(doc(admin,'vm_uids','uidC'),{accountId:'bhcs00003',role:'student'}));
