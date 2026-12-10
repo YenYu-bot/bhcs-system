@@ -1,6 +1,7 @@
 // Additive migration rules and authorization cutover; run only against a synthetic emulator.
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
+const dayOffset=days=>new Date(Date.now()+(8+24*days)*3600000).toISOString().slice(0,10);
 const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serverTimestamp,writeBatch}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST) throw Error('Use only the Firestore emulator.');
@@ -8,7 +9,7 @@ const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serv
   const as=(uid,email)=>env.authenticatedContext(uid,{email}).firestore();
   const boss=as('boss','admin@bhcs.local'), a=as('a','teacher-a@example.invalid'),b=as('b','teacher-b@example.invalid');
   const p=as('p','pupil@example.invalid'),q=as('q','other@example.invalid'),guest=env.unauthenticatedContext().firestore();
-  const X='國中-甲班',Y='國中-乙班',D='2026-12-31',pId='bhcs00001',qId='bhcs00002';
+  const X='國中-甲班',Y='國中-乙班',D=dayOffset(0),previous=dayOffset(-1),pId='bhcs00001',qId='bhcs00002';
   const progress=(d,c,id=pId,day=D)=>doc(d,'vm_class_progress',c,'days',day,'students',id);
   const dayList=(d,c)=>collection(d,'vm_class_progress',c,'days',D,'students');
   const full=(d,id=pId)=>doc(d,'vm_users',id);
@@ -35,11 +36,11 @@ const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serv
     await assertSucceeds(setDoc(progress(p,X),summary()));
     await assertSucceeds(setDoc(progress(p,Y),summary({accuracy:80})));
     await assertFails(setDoc(progress(p,X),summary({accuracy:80}))); // Do not accept the other class's percentage.
-    await assertFails(setDoc(progress(p,X,pId,'2027-01-01'),{status:'completed',updatedAt:serverTimestamp()}));
+    await assertFails(setDoc(progress(p,X,pId,previous),{status:'completed',updatedAt:serverTimestamp()}));
     const days=(await getDoc(full(p))).data().daily_progress;
     const batch=writeBatch(p);
-    batch.update(full(p),{daily_progress:{...days,[X+'_2027-01-01']:{quizDone:true}}});
-    batch.set(progress(p,X,pId,'2027-01-01'),{status:'completed',updatedAt:serverTimestamp()});
+    batch.update(full(p),{daily_progress:{...days,[X+'_'+previous]:{quizDone:true}}});
+    batch.set(progress(p,X,pId,previous),{status:'completed',updatedAt:serverTimestamp()});
     await assertSucceeds(batch.commit());
     await assertFails(setDoc(progress(p,X,qId),summary()));
     await assertFails(setDoc(progress(q,X,qId),summary()));
@@ -90,14 +91,14 @@ const {doc,collection,getDoc,getDocs,query,where,setDoc,updateDoc,deleteDoc,serv
     await assertFails(changeWithSummary(oldPage,26));
     const [x0,y0]=await Promise.all([getDoc(progress(p,X)),getDoc(progress(p,Y))]);
     assert.equal(x0.data().accuracy,0);assert.equal(y0.data().accuracy,80);
-    await assertSucceeds(changeWithSummary(oldPage,25));
-    assert.equal((await getDoc(afterCut)).data().daily_progress[X+'_'+D].finalPct,25);
-    assert.equal((await getDoc(progress(p,X))).data().accuracy,25);
+    await assertFails(changeWithSummary(oldPage,25)); // Completed records cannot be revised by the student.
+    assert.equal((await getDoc(afterCut)).data().daily_progress[X+'_'+D].finalPct,0);
+    assert.equal((await getDoc(progress(p,X))).data().accuracy,0);
 
     const [x,y]=await Promise.all([assertSucceeds(getDocs(dayList(a,X))),assertSucceeds(getDocs(dayList(b,Y)))]);
-    assert.deepEqual(x.docs.map(s=>[s.id,s.data().accuracy]),[[pId,25]]);
+    assert.deepEqual(x.docs.map(s=>[s.id,s.data().accuracy]),[[pId,0]]);
     assert.deepEqual(y.docs.map(s=>[s.id,s.data().accuracy]),[[pId,80]]);
-    assert.equal((await assertSucceeds(getDoc(progress(a,X,pId,'2027-01-01')))).data().accuracy,undefined);
+    assert.equal((await assertSucceeds(getDoc(progress(a,X,pId,previous)))).data().accuracy,undefined);
     await assertFails(getDoc(progress(a,Y)));
     await assertFails(getDocs(dayList(a,Y)));
     await assertSucceeds(getDocs(dayList(boss,Y)));
