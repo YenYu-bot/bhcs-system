@@ -726,8 +726,8 @@ service cloud.firestore {
             || !vmClassProgressEnforced() || vmVerifiedClassSummaryCommit(id)));
     }
 
-    // 一班、一天、一生一份。寫入值只包含完成狀態及可核對的答對率，
-    // 不存學生姓名、積分、錯字、另一班的欄位、或私人學習全文。
+    // 一班、一天、一生一份。包含完成狀態、答對率；開關開啟後可另帶錯答單字 ID。
+    // 不存姓名、作答文字、積分、另一班的欄位或完整進度。
     function vmDatePart(n) { return (n < 10 ? '0' : '') + string(n); }
     function vmDateKey(t) {
       return string(t.year()) + '-' + vmDatePart(t.month()) + '-' + vmDatePart(t.day());
@@ -741,12 +741,23 @@ service cloud.firestore {
       return before.get(key, {}).get('quizDone', false) != true;
     }
     function vmClassProgressDay(day) { return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function vmWrongIdsShape(ids) {
+      return ids is list && ids.size() <= 50 && ids.toSet().size() == ids.size()
+        && (ids.size() == 0 || (ids == ids.join(' ').split(' ')
+          && ids.join(' ').matches('^[A-Za-z0-9_-]{1,128}( [A-Za-z0-9_-]{1,128})*$')));
+    }
+    function vmWrongIdEvidenceEnabled() {
+      let flag = /databases/$(db)/documents/vm_settings/class_progress_rollout;
+      return exists(flag) && get(flag).data.get('teacherSummariesOnly', false) == true
+        && get(flag).data.get('writeClassWrongIds', false) == true;
+    }
     function vmValidClassProgress(day) {
       let v = request.resource.data;
       return vmClassProgressDay(day) && v.keys().hasAll(['status','updatedAt'])
-        && v.keys().hasOnly(['status','accuracy','updatedAt'])
+        && v.keys().hasOnly(['status','accuracy','updatedAt','wrongIds'])
         && v.status in ['study','studied','completed']
         && v.updatedAt == request.time
+        && (!('wrongIds' in v) || (v.status == 'completed' && vmWrongIdsShape(v.wrongIds)))
         && (!('accuracy' in v) || (v.status == 'completed' && v.accuracy is int && v.accuracy >= 0 && v.accuracy <= 100));
     }
     function vmClassProgressStudent(studentId, classId) {
@@ -773,6 +784,7 @@ service cloud.firestore {
       let pct = record.get('finalPct', null);
       return (record.get('quizDone', false) == true
           && v.status == 'completed'
+          && (!('wrongIds' in v) || (vmWrongIdEvidenceEnabled() && v.wrongIds == record.get('wrongWords', null)))
           && ((pct is int && pct >= 0 && pct <= 100) ? v.get('accuracy', -1) == pct : !('accuracy' in v)))
         || (record.get('quizDone', false) != true && !('accuracy' in v)
           && ((record.get('studyDone', false) == true && v.status == 'studied')
@@ -784,8 +796,9 @@ service cloud.firestore {
       allow get: if vmClassProgressDay(day) && (isAdmin() || (isTeacher() && classId in vmMyClasses())
         || vmClassProgressStudent(studentId, classId));
       allow create, update: if vmValidClassProgress(day) && isVmStudentId(studentId)
-        && (isAdmin() || (vmClassProgressStudent(studentId, classId) && vmStudentProgressWindow(day)
-          && vmClassProgressMatchesSource(studentId, classId, day)));
+        && ((isAdmin() && !('wrongIds' in request.resource.data))
+          || ((isAdmin() || (vmClassProgressStudent(studentId, classId) && vmStudentProgressWindow(day)))
+            && vmClassProgressMatchesSource(studentId, classId, day)));
       allow delete: if isAdmin();
     }
 
