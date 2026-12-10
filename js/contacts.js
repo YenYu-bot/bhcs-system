@@ -509,11 +509,11 @@ window.ctToggleStudent = function(id) { ctOpenStudentId = ctOpenStudentId === id
 
 // ── 匯出（CSV / 列印）──
 function ctRowsOf(list) {
-  const head = ['實際聯絡日期','補做期別','老師','學生','班別','電話','方式','對象','溝通內容','待追蹤','下次聯絡','需主管關注'];
+  const head = ['日期','老師','學生','班別','電話','方式','對象','溝通內容','待追蹤','下次聯絡','需主管關注','補做期別'];
   const rows = list.map(c => {
     const s = ctStudents.find(x => x._id === c.studentId);
-    return [c.date, c.creditPeriod ? ctCreditPeriod(c) : '', c.teacherName||c.teacherId, ctNameOf(c), (s?.sourceClasses||[]).join('、'), (s?.phones||[]).join(' / '),
-            CT_METHODS[c.method]||c.method||'', c.callee||'', c.content||'', c.followUp||'', c.nextDate||'', c.flag ? (c.flagResolvedAt ? '已處理' : '是') : ''];
+    return [c.date, c.teacherName||c.teacherId, ctNameOf(c), (s?.sourceClasses||[]).join('、'), (s?.phones||[]).join(' / '),
+            CT_METHODS[c.method]||c.method||'', c.callee||'', c.content||'', c.followUp||'', c.nextDate||'', c.flag ? (c.flagResolvedAt ? '已處理' : '是') : '', c.creditPeriod ? ctCreditPeriod(c) : ''];
   });
   return [head, ...rows];
 }
