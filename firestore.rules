@@ -681,6 +681,36 @@ service cloud.firestore {
         && before.toSet().difference(after.toSet()).hasOnly(vmMyClasses());
     }
 
+    // These are guardrails for a client-scored app, not proof of an earned score.
+    function vmStudentProgressCreate() {
+      let v = request.resource.data;
+      return v.keys().hasOnly(['score','known','sr','completed_courses','daily_progress',
+                               'quiz_stats','achievements','joinDate','createdAt'])
+        && v.get('score', 0) == 0
+        && v.get('known', {}) == {} && v.get('sr', {}) == {}
+        && v.get('completed_courses', []) == [] && v.get('daily_progress', {}) == {}
+        && v.get('quiz_stats', {}) == {} && v.get('achievements', []) == []
+        && (!('joinDate' in v) || (v.joinDate is string && vmClassProgressDay(v.joinDate)))
+        && (!('createdAt' in v) || v.createdAt is int);
+    }
+    function vmStudentScoreDelta(v) {
+      let prior = resource.data.get('score', 0);
+      let oldScore = prior == null ? 0 : prior;
+      // Per save (not a daily limit): daily tasks, free quiz, grammar and review all earn points.
+      return v.get('score', null) is int && oldScore is number
+        && v.score >= 0 && v.score >= oldScore && v.score <= oldScore + 5000;
+    }
+    function vmStudentProgressFields() {
+      let v = request.resource.data;
+      let changed = v.diff(resource.data).affectedKeys();
+      let joined = resource.data.get('joinDate', '');
+      return changed.hasOnly(['score','known','sr','completed_courses','daily_progress','quiz_stats',
+                              'achievements','joinDate','practice','notebook','_notifyFlags','classProgressReceipt'])
+        && (!changed.hasAny(['score']) || vmStudentScoreDelta(v))
+        && (!changed.hasAny(['joinDate']) || ((joined == '' || joined == null)
+          && v.get('joinDate', null) is string && vmClassProgressDay(v.joinDate)));
+    }
+
     // 學生及主管保留完整進度；切換後老師只能讀下面的班級日摘要。
     // 整份學習紀錄的重置屆時交給主管，不能透過原路徑寫回或刪掉。
     match /vm_users/{id} {
@@ -688,16 +718,28 @@ service cloud.firestore {
         || (isTeacher() && !vmClassProgressEnforced());
       allow list, delete: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
       allow create: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
-        || (isVmStudent() && vmMe() == id && (!vmClassProgressEnforced()
-          || (request.resource.data.get('daily_progress', {}) is map && request.resource.data.get('daily_progress', {}).size() == 0)));
+        || (isVmStudent() && vmMe() == id && vmStudentProgressCreate());
       allow update: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
-        || (isVmStudent() && vmMe() == id
+        || (isVmStudent() && vmMe() == id && vmStudentProgressFields()
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['daily_progress'])
+            || (resource.data.get('daily_progress', null) == null && request.resource.data.get('daily_progress', null) == {})
             || !vmClassProgressEnforced() || vmVerifiedClassSummaryCommit(id)));
     }
 
     // 一班、一天、一生一份。寫入值只包含完成狀態及可核對的答對率，
     // 不存學生姓名、積分、錯字、另一班的欄位、或私人學習全文。
+    function vmDatePart(n) { return (n < 10 ? '0' : '') + string(n); }
+    function vmDateKey(t) {
+      return string(t.year()) + '-' + vmDatePart(t.month()) + '-' + vmDatePart(t.day());
+    }
+    function vmStudentProgressWindow(day) {
+      let taipei = request.time + duration.value(8, 'h');
+      // One previous Taiwan day for tasks left open or waiting to retry across midnight.
+      return day == vmDateKey(taipei) || day == vmDateKey(taipei - duration.value(1, 'd'));
+    }
+    function vmMutableProgressDay(before, key) {
+      return before.get(key, {}).get('quizDone', false) != true;
+    }
     function vmClassProgressDay(day) { return day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
     function vmValidClassProgress(day) {
       let v = request.resource.data;
@@ -717,10 +759,11 @@ service cloud.firestore {
       let before = resource.data.get('daily_progress', {});
       let after = request.resource.data.get('daily_progress', {});
       return key is map && key.keys().hasOnly(['classId','day']) && key.classId is string
-        && key.day is string && vmClassProgressDay(key.day)
+        && key.day is string && vmClassProgressDay(key.day) && vmStudentProgressWindow(key.day)
         && vmAccount(id).get('classes', []).hasAny([key.classId])
         && before is map && after is map
         && after.diff(before).affectedKeys().hasOnly([key.classId + '_' + key.day])
+        && vmMutableProgressDay(before, key.classId + '_' + key.day)
         && getAfter(/databases/$(db)/documents/vm_class_progress/$(key.classId)/days/$(key.day)/students/$(id)).data.updatedAt == request.time;
     }
     // 摘要必須和同一班同一天的來源一致；getAfter 支援前端和原紀錄同批寫入。
@@ -741,7 +784,8 @@ service cloud.firestore {
       allow get: if vmClassProgressDay(day) && (isAdmin() || (isTeacher() && classId in vmMyClasses())
         || vmClassProgressStudent(studentId, classId));
       allow create, update: if vmValidClassProgress(day) && isVmStudentId(studentId)
-        && (isAdmin() || (vmClassProgressStudent(studentId, classId) && vmClassProgressMatchesSource(studentId, classId, day)));
+        && (isAdmin() || (vmClassProgressStudent(studentId, classId) && vmStudentProgressWindow(day)
+          && vmClassProgressMatchesSource(studentId, classId, day)));
       allow delete: if isAdmin();
     }
 
@@ -771,6 +815,7 @@ service cloud.firestore {
       allow create, update: if isVmStudent() && vmMe() == id
         && request.resource.data.keys().hasOnly(['name','score','classes','learned','done','updatedAt'])
         && request.resource.data.score is number
+        && request.resource.data.score == getAfter(/databases/$(db)/documents/vm_users/$(id)).data.get('score', 0)
         && request.resource.data.name in [vmAccount(id).get('name', ''), id]
         && request.resource.data.classes == vmAccount(id).get('classes', []);
       allow update: if isAdmin() || vmRankWithRosterUpdate(id)
