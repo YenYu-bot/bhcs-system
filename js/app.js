@@ -8,7 +8,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework } from './homework-followup.mjs?v=20261209-journal-delete';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework } from './homework-followup.mjs?v=20261210-contact-overdue';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261209-supervisor-notice';
