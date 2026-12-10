@@ -663,7 +663,7 @@ service cloud.firestore {
       // 調班：學生目前要在這位老師負責的班裡（不能把別班的學生拉進自己班）
       allow update: if isAdmin() || (isTeacher() && resource.data.get('role', '') == 'student'
         && resource.data.get('classes', []).hasAny(vmMyClasses())
-        && (!vmClassProgressEnforced() || vmChangesOwnClassMembership())
+        && (!vmClassProgressEnforced() || (vmChangesOwnClassMembership() && vmRankFollowsClassChange(id)))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classes','upgradedAt','upgradedFrom']));
     }
 
@@ -745,21 +745,44 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 排名摘要：登入的學生與職員可讀。學生只能寫自己那筆，而且姓名、班級必須和帳號資料一致
+    function vmRankFollowsClassChange(id) {
+      let rank = /databases/$(db)/documents/vm_rank/$(id);
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['classes'])
+        || !exists(rank) || getAfter(rank).data.classes == request.resource.data.classes;
+    }
+    // 老師只為名冊操作讀取同班學生的單筆排名，不可以列出排名。
+    function vmTeacherRankMember(id) {
+      return isTeacher() && isVmStudentId(id) && vmAccount(id).get('role', '') == 'student'
+        && vmAccount(id).get('classes', []).hasAny(vmMyClasses());
+    }
+    function vmRankWithRosterUpdate(id) {
+      let before = vmAccount(id).get('classes', []);
+      let after = getAfter(/databases/$(db)/documents/vm_accounts/$(id)).data.get('classes', []);
+      return vmTeacherRankMember(id) && before is list && after is list && before != after
+        && after.toSet().difference(before.toSet()).hasOnly(vmMyClasses())
+        && before.toSet().difference(after.toSet()).hasOnly(vmMyClasses())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classes'])
+        && request.resource.data.classes == after;
+    }
+    // 學生保留班級榜和全校榜；主管保留排名管理。老師不能在不變更班籍時改排名。
     match /vm_rank/{id} {
-      allow read: if isVmUser();
+      allow get: if isAdmin() || isVmStudent() || vmTeacherRankMember(id);
+      allow list: if isAdmin() || isVmStudent();
       allow create, update: if isVmStudent() && vmMe() == id
         && request.resource.data.keys().hasOnly(['name','score','classes','learned','done','updatedAt'])
         && request.resource.data.score is number
         && request.resource.data.name in [vmAccount(id).get('name', ''), id]
         && request.resource.data.classes == vmAccount(id).get('classes', []);
-      allow update, delete: if isStaff();
+      allow update: if isAdmin() || vmRankWithRosterUpdate(id)
+        || (!vmClassProgressEnforced() && vmTeacherOwns(id)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score','updatedAt']));
+      allow delete: if isAdmin() || (!vmClassProgressEnforced() && vmTeacherOwns(id));
     }
 
     // 教材與班級設定：登入的學生與職員可讀，職員可改
     // vm_bundles：課程與單字打包後的文件（_index、courses、w_{課程id}），取代一個單字一份文件的 vm_words／vm_courses
     match /vm_bundles/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
-    match /vm_classes/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
+    match /vm_classes/{id}           { allow read: if isVmUser(); allow write: if isAdmin(); }
     match /vm_courses/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_words/{id}             { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_grammar_sets/{id}      { allow read: if isVmUser(); allow write: if isStaff(); }
