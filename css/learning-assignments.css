@@ -17,3 +17,4 @@
 .la-notice strong{color:var(--yellow);font-size:16px}
 .la-notice .la-note{margin:4px 0 0}
 .la-notice button{min-height:44px}
+.la-reminder{color:var(--yellow);font-weight:700}

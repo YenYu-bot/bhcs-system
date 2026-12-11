@@ -106,4 +106,7 @@ export function onSnapshot(target, onNext, onErr) {
 }
 export function serverTimestamp() { return Date.now(); }
 export const getDocFromServer = getDoc;
-export const getDocsFromServer = getDocs;
+export async function getDocsFromServer(q) {
+  if (window.__mockDeniedServerCollection === q.name) throw Object.assign(new Error('mock server unavailable'),{code:'unavailable'});
+  return getDocs(q);
+}

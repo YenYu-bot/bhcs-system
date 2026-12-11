@@ -1,5 +1,6 @@
 // Separate from the older photo tasks: a student's evaluation is private to the assignee and supervisors.
 import {addDoc,collection,doc,getDocsFromServer,query,runTransaction,serverTimestamp,where} from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261211-assignment';
 const C='learningAssignments';
 const activeMounts=new WeakMap();
 const statuses={assigned:'待回報',submitted:'待主管確認',returned:'需補充',reviewed:'已確認'};
@@ -107,8 +108,25 @@ export function renderLearningAssignments(root,{db,user,active,classes=[],teache
   async function transition(row,patch){
     await runTransaction(db,async tx=>{
       const ref=doc(db,C,row.id),snap=await tx.get(ref),old=snap.exists()?snap.data():null;
-      if(!alive()||!old||old.status!==row.status||!sameReviewVersion(old,row)||(!admin&&old.teacherId!==user.id))throw Object.assign(new Error(),{code:'STALE'});
+      if(!alive()||!old||old.status!==row.status||!sameReviewVersion(old,row)||(!admin&&(old.teacherId!==user.id||!sameAssignmentDetails(old,row,'instructions'))))throw Object.assign(new Error(),{code:'STALE'});
       tx.update(ref,patch);
+    });
+  }
+  const stale=()=>Object.assign(new Error(),{code:'STALE'});
+  async function editAssignment(row, details){
+    return runTransaction(db,async tx=>{
+      const ref=doc(db,C,row.id),snap=await tx.get(ref),old=snap.exists()?snap.data():null;
+      if(!alive()||!admin||!old||!sameAssignmentDetails(old,row,'instructions'))throw stale();
+      const patch=assignmentEditPatch(old,details,'instructions',serverTimestamp());
+      if(patch)tx.update(ref,patch);
+      return !!patch;
+    });
+  }
+  async function remind(row) {
+    await runTransaction(db,async tx=>{
+      const ref=doc(db,C,row.id),snap=await tx.get(ref),old=snap.exists()?snap.data():null;
+      if(!alive()||!admin||old?.status!=='assigned'||!canRemind(old.remindedAt))throw stale();
+      tx.update(ref,{remindedAt:serverTimestamp()});
     });
   }
   function card(row){
@@ -120,6 +138,23 @@ export function renderLearningAssignments(root,{db,user,active,classes=[],teache
     card.append(head,el('p',scope+(admin?'｜'+row.teacherName:''),'la-note'));
     if(row.dueDate)card.append(el('p','截止：'+row.dueDate,'la-note'));
     if(row.instructions)card.append(el('p',row.instructions,'la-copy'));
+    if(!admin&&row.status==='assigned'&&row.remindedAt){
+      card.append(el('p','主管催繳：請完成並回報。','la-reminder'));
+    }
+    if(admin){
+      if(row.remindedAt)card.append(el('p','上次站內催繳：'+assignmentStampLabel(row.remindedAt),'la-note'));
+      if(row.status==='assigned'){
+        const remindBtn=btn('提醒未回報'),note=statusLine();
+        if(!canRemind(row.remindedAt)){remindBtn.disabled=true;note.textContent='已提醒；15 分鐘後可再提醒。';}
+        remindBtn.onclick=()=>run(remindBtn,note,()=>remind(row),()=>load('已設定站內催繳，老師登入或重開交辦時會看到。'));
+        card.append(remindBtn,note);
+      }
+      addAssignmentEditor(card,row,{bodyKey:'instructions',bodyLabel:'修改交辦內容',bodyRequired:custom,save:async details=>{
+        const changed=await editAssignment(row,details);
+        if(changed)await load('已修改交辦，原有回報保留。');
+        return changed;
+      }});
+    }
     if(row.reviewNote&&row.status==='returned')card.append(el('p','主管請補充：'+row.reviewNote,'la-copy'));
     if(row.report&&(admin||row.status==='submitted'||row.status==='reviewed')){
       for(const [key,label] of [['performance',reportLabel],['difficulty','遇到的困難'],['followUp','建議的下一步']]){
