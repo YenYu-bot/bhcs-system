@@ -550,16 +550,37 @@ service cloud.firestore {
       }
       allow get, list: if isAdmin() || (isTeacher() && resource.data.teacherId == me());
       allow create: if isAdmin() && validAssignment(request.resource.data);
-      allow update: if isTeacher() && resource.data.teacherId == me()
-        && resource.data.status in ['assigned','returned']
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','report','submittedAt'])
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','report','submittedAt'])
+        && resource.data.status in ['assigned','returned'] && isTeacher() && resource.data.teacherId == me()
         && request.resource.data.status == 'submitted' && request.resource.data.submittedAt == request.time
         && validReport(request.resource.data.report) && validAssignmentTarget(resource.data);
-      allow update: if isAdmin() && resource.data.status == 'submitted'
+      function validAssignmentReview() {
+        return resource.data.status == 'submitted'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewedAt'])
         && request.resource.data.reviewedAt == request.time
         && ((request.resource.data.status == 'reviewed' && request.resource.data.reviewNote == '')
           || (request.resource.data.status == 'returned' && textLimit(request.resource.data.reviewNote,1,400)));
+      }
+      // Supervisor corrections retain the exact prior instructions; status, target and report stay immutable.
+      function validAssignmentEdit(before, after) {
+        return after.diff(before).affectedKeys().hasOnly(['title','instructions','dueDate','assignmentEditedAt','assignmentEditHistory'])
+          && after.diff(before).affectedKeys().hasAny(['title','instructions','dueDate'])
+          && textLimit(after.title,1,100) && after.title.matches('(?s).*\\S.*')
+          && textLimit(after.instructions,0,600)
+          && (before.get('kind','learning') != 'other' || after.instructions.matches('(?s).*\\S.*'))
+          && (after.dueDate == '' || (journalDateKey(after.dueDate) && journalDateValue(after.dueDate) is timestamp))
+          && after.assignmentEditedAt == request.time
+          && after.assignmentEditHistory == before.get('assignmentEditHistory',[]).concat([{
+            'title':before.title,'body':before.instructions,'dueDate':before.dueDate,'editedAt':before.get('assignmentEditedAt',null)
+          }]);
+      }
+      function validAssignmentReminder() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['remindedAt'])
+          && resource.data.status == 'assigned' && request.resource.data.remindedAt == request.time
+          && (resource.data.get('remindedAt',null) == null || resource.data.remindedAt + duration.value(15,'m') <= request.time);
+      }
+      allow update: if isAdmin() && (validAssignmentReview()
+        || validAssignmentEdit(resource.data,request.resource.data) || validAssignmentReminder());
       allow delete: if false;
     }
 
