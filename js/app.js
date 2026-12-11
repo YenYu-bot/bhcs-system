@@ -3560,9 +3560,9 @@ async function loadTasks() {
 
 async function loadTaskSubs(taskId) {
   try {
-    const snap = await getDocs(query(collection(db,'taskSubs'), where('taskId','==',taskId)));
+    const snap = await getDocsFromServer(query(collection(db,'taskSubs'), where('taskId','==',taskId)));
     taskSubsCache[taskId] = snap.docs.map(d => ({_id:d.id, ...d.data()}));
-  } catch(e) { console.error('loadTaskSubs:', e); taskSubsCache[taskId] = []; }
+  } catch(e) { console.warn('loadTaskSubs:', e); return null; }
   return taskSubsCache[taskId];
 }
 
@@ -3908,11 +3908,20 @@ async function showAdminAssignments(){
     renderLearningAssignments(root,{db,user,active,kind,classes,teachers:eligibleTeachers,hasAccess:(c,id)=>hasClassAccess(c,id,journalTaipeiDate())});
   }catch{if(active())root.textContent='無法讀取班級或老師，請退出交辦分頁再試。';}
 }
+function pendingHomeworkTargets(task,subs,targets=taskTargets(task)){
+  const byTeacher=new Map();
+  for(const sub of subs){
+    if(!byTeacher.has(sub.teacherId))byTeacher.set(sub.teacherId,[]);
+    byTeacher.get(sub.teacherId).push(sub);
+  }
+  return targets.filter(t=>{
+    const {need,photos}=homeworkProgress(task,byTeacher.get(t.teacherId)||[],t.teacherId);
+    return photos(t.classId||undefined)<need;
+  });
+}
 function pendingHomeworkTeachers(task,subs) {
   if(task.status==='closed')return [];
-  return [...new Set(taskTargets(task).map(t=>t.teacherId).filter(Boolean))].filter(id=>
-    !homeworkProgress(task,subs.filter(s=>s.teacherId===id),id).done
-  );
+  return [...new Set(pendingHomeworkTargets(task,subs).map(t=>t.teacherId).filter(Boolean))];
 }
 function addHomeworkAssignmentControls(host,task,subs,subsVerified,user){
   const active=()=>host.isConnected&&currentUser===user&&user?.isAdmin
@@ -3991,15 +4000,14 @@ window.renderAdminTasks = async function() {
     const snap = await getDocsFromServer(collection(db,'taskSubs'));
     subsAll = snap.docs.map(d => ({_id:d.id, ...d.data()}));
     subsVerified=true;
-  } catch(e) { console.error(e); }
+  } catch(e) { console.warn('loadAdminTaskSubmissions:',e); }
   if(currentUser!==user||document.getElementById('adminAssignmentType').value!=='homework')return;
   allTasks.forEach(t => { taskSubsCache[t._id] = subsAll.filter(s => s.taskId === t._id); });
 
   el.innerHTML = allTasks.map(t => {
     const target  = taskTargets(t);
     const subs    = taskSubsCache[t._id] || [];
-    const doneSet = new Set(subs.map(s => s.classId ? s.classId : 'T:'+s.teacherId));
-    const doneN   = target.filter(x => doneSet.has(x.classId || ('T:'+x.teacherId))).length;
+    const doneN   = subsVerified ? target.length-pendingHomeworkTargets(t,subs,target).length : 0;
     const pct     = target.length ? Math.round(doneN/target.length*100) : 0;
     const over    = isOverdue(t);
     const barCol  = pct === 100 ? 'var(--teal)' : over ? 'var(--red)' : 'var(--yellow)';
@@ -4024,12 +4032,12 @@ window.renderAdminTasks = async function() {
           <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="deleteTask('${t._id}','${esc(t.title)}')">🗑</button>
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:10px">
+      ${subsVerified?`<div style="display:flex;align-items:center;gap:10px">
         <div style="flex:1;height:8px;background:var(--surface3);border-radius:20px;overflow:hidden">
           <div style="width:${pct}%;height:100%;background:${barCol};transition:width .3s"></div>
         </div>
-        <div style="font-size:12px;font-weight:700;color:${barCol};min-width:78px;text-align:right">${doneN}/${target.length} 班已繳</div>
-      </div>
+        <div style="font-size:12px;font-weight:700;color:${barCol};min-width:78px;text-align:right">${doneN}/${target.length} ${t.targets?.length?'班':'位老師'}已交齊</div>
+      </div>`:''}
       <div data-assignment-control></div>
       <div id="taskDetail_${t._id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)"></div>
     </div>`;
@@ -4169,17 +4177,16 @@ window.toggleTaskDetail = async function(taskId) {
 
   const t = allTasks.find(x => x._id === taskId);
   const subs = await loadTaskSubs(taskId);
+  if(!subs){box.textContent='讀不到繳交紀錄，請關閉後重新檢視。';return;}
   if (PHOTO_BACKEND === 'firestore') await loadTaskPhotos(taskId);
 
-  const target  = taskTargets(t);
-  const doneSet = new Set(subs.map(s => s.classId ? s.classId : 'T:'+s.teacherId));
-  const missing = target.filter(x => !doneSet.has(x.classId || ('T:'+x.teacherId)))
-                        .map(x => x.className ? `${x.teacherName} · ${x.className}` : x.teacherName);
+  const missing = pendingHomeworkTargets(t,subs)
+    .map(x => x.className ? `${x.teacherName||x.teacherId} · ${x.className}` : x.teacherName||x.teacherId);
 
   box.innerHTML = `
     ${missing.length ? `
     <div style="background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.2);border-radius:10px;padding:12px;margin-bottom:12px">
-      <div style="font-size:13px;font-weight:700;color:var(--red);margin-bottom:8px">❌ 尚未繳交（${missing.length} 個班級）</div>
+      <div style="font-size:13px;font-weight:700;color:var(--red);margin-bottom:8px">尚未交齊（${missing.length} ${t.targets?.length?'個班級':'位老師'}）</div>
       <div>${missing.map(n=>`<span style="display:inline-block;background:rgba(255,107,107,.2);color:var(--red);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700;margin:2px">${esc(n)}</span>`).join('')}</div>
     </div>` : ''}
     ${subs.length ? subs.map(s => {

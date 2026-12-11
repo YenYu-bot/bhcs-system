@@ -17,7 +17,7 @@ const {launch}=require('./helpers');
         learning:{...base,kind:'learning',title:'學習交辦',classId:'c1',className:'合成班'}
       };
       window.__store.tasks={h:{title:'作業抽查',desc:'舊作業說明',status:'open',minPhotos:2,targets:[
-        {teacherId:'edit_a',classId:'c1'},{teacherId:'edit_a',classId:'c2'},{teacherId:'edit_b',classId:'c3'}]},
+        {teacherId:'edit_a',classId:'c1',className:'合成一班'},{teacherId:'edit_a',classId:'c2',className:'合成二班'},{teacherId:'edit_b',classId:'c3',className:'合成三班'}]},
         race:{title:'最新狀態核對',status:'open',minPhotos:1,assignees:['edit_b']},
         closed:{title:'已結束的作業',status:'closed',assignees:['edit_a']}};
       window.__store.taskSubs={
@@ -36,6 +36,10 @@ const {launch}=require('./helpers');
     await page.getByText('已無需要提醒的老師。',{exact:true}).waitFor();
     assert.equal((await t.store()).tasks.race.remindedAt,undefined);
     assert.equal(await card(homework,'已結束的作業').getByRole('button',{name:/提醒未回報/}).count(),0);
+    await h.getByText('2/3 班已交齊').waitFor();
+    await h.getByRole('button',{name:/檢視/}).click();
+    await h.getByText('尚未交齊（1 個班級）').waitFor();
+    await h.getByText('edit_a · 合成二班').waitFor();
     await h.getByRole('button',{name:'提醒未回報（1 位）'}).click();
     await h.getByText(/上次站內催繳/).waitFor();
     assert.deepEqual((await t.store()).tasks.h.reminderTeacherIds,['edit_a']);
@@ -48,6 +52,14 @@ const {launch}=require('./helpers');
     assert.equal((await t.store()).taskSubs.a2.photos.length,1);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=390));
     await page.setViewportSize({width:1280,height:900});
+    await t.seed(()=>{window.__mockDeniedServerCollection='taskSubs'});
+    await select('other');await select('homework');
+    await h.getByText('無法確認繳交狀態，暫不能催繳。').waitFor();
+    assert.equal(await h.getByText(/班已交齊/).count(),0);
+    assert.equal(await h.getByRole('button',{name:/提醒未回報/}).count(),0);
+    await h.getByRole('button',{name:/檢視/}).click();
+    await h.getByText('讀不到繳交紀錄，請關閉後重新檢視。').waitFor();
+    await t.seed(()=>{window.__mockDeniedServerCollection=null});
     await select('other');
     const pending=card(admin,'待回報交辦'),submitted=card(admin,'已送出交辦');
     await pending.getByRole('button',{name:'提醒未回報',exact:true}).click();
