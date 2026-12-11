@@ -2,7 +2,7 @@
 // 執行：firebase emulators:exec --config firebase.cleaning-emulator.json --only firestore "node test/vocab-rules.cjs"
 const fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orderBy,limit}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
   const env=await initializeTestEnvironment({projectId:'demo-bhcs-vocab',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -13,7 +13,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
   const stuB=as('uidB','bhcs00002@stu.bhcs.local');
   const orphan=as('uidGone','bhcs00009@stu.bhcs.local');     // Auth 使用者還在，但 vm_uids 已被主管刪除
   const guest=env.unauthenticatedContext().firestore();
-  const rank=(score,over={})=>({name:'合成生甲',score,classes:['國中-國一'],learned:3,done:0,updatedAt:1,...over});
+  const rank=(score,over={})=>({name:'合○甲',score,classes:['國中-國一'],learned:3,done:0,updatedAt:1,...over});
   try{
     await env.withSecurityRulesDisabled(async c=>{
       const db=c.firestore();
@@ -69,8 +69,11 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
 
     // 學生：排名摘要只能寫自己的，姓名與班級要和帳號一致
     await assertSucceeds(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10)));
-    await assertSucceeds(getDocs(collection(stuB,'vm_rank')));
-    await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00002'),rank(10,{name:'合成生乙'})));
+    await assertFails(getDocs(collection(stuB,'vm_rank')));
+    await assertSucceeds(getDocs(query(collection(stuB,'vm_rank'),where('classes','array-contains','國中-國一'))));
+    await assertSucceeds(getDocs(query(collection(stuB,'vm_rank'),orderBy('score','desc'),limit(30))));
+    await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10,{name:'合成生甲'})));
+    await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00002'),rank(10,{name:'合○乙'})));
     await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10,{name:'<img src=x onerror=alert(1)>'})));
     await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10,{classes:['高中-高三']})));
     await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank('很多')));
