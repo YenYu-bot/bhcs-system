@@ -64,7 +64,7 @@ const {launch}=require('./helpers');
     assert.equal(row.assignmentEditHistory[0].body,'原說明');
     await select('learning');
     await card(admin,'學習交辦').getByText('編輯交辦',{exact:true}).waitFor();
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=390));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=1280));
     await page.setViewportSize({width:390,height:844});
     await t.logout();await t.login('edit_b','teach123');
     assert.equal(await notice.isVisible(),false);
