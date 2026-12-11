@@ -872,8 +872,25 @@ service cloud.firestore {
     }
 
     // 通知（學生背完全部單字時通知主管）：學生只能新增自己的，主管讀取與處理
+    // 學生學完全部單字時通知主管：每人每班一份。內容會顯示在主管畫面，所以只收固定欄位與格式，
+    // 姓名、班級要和帳號一致（VocabMaster 前端也會把內容當純文字顯示）。
+    function vmCourseDoneNotice(id) {
+      let v = request.resource.data;
+      let me = vmMe();
+      let acct = vmAccount(me);
+      let fields = ['type','studentId','studentName','classId','className','learnedCount','createdAt','read'];
+      return v.keys().hasOnly(fields) && v.keys().hasAll(fields)
+        && v.type == 'course_completed' && v.studentId == me
+        && v.studentName in [acct.get('name', ''), me]
+        && v.classId is string && v.classId in acct.get('classes', [])
+        && id == me + '_' + v.classId + '_coursedone'
+        && v.className is string && v.className.size() <= 40
+        && !v.className.matches('.*[<>&"].*') && !v.className.matches(".*'.*")
+        && v.learnedCount is int && v.learnedCount >= 0 && v.learnedCount <= 100000
+        && v.createdAt is int && v.read == false;
+    }
     match /vm_notifications/{id} {
-      allow create: if isVmStudent() && request.resource.data.studentId == vmMe();
+      allow create: if isVmStudent() && vmCourseDoneNotice(id);
       allow read, update, delete: if isAdmin();
     }
   }

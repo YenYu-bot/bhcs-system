@@ -77,8 +77,23 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc}=require('fireba
     await assertFails(setDoc(doc(stuA,'vm_rank','bhcs00001'),rank(10,{extra:true})));
 
     // 學生：通知只能替自己新增，不能讀
-    await assertSucceeds(setDoc(doc(stuA,'vm_notifications','bhcs00001_x_coursedone'),{type:'course_completed',studentId:'bhcs00001'}));
-    await assertFails(setDoc(doc(stuA,'vm_notifications','bhcs00002_x_coursedone'),{type:'course_completed',studentId:'bhcs00002'}));
+    // 內容會顯示在主管畫面：只收固定欄位，姓名與班級要和帳號一致
+    const notice=(over={})=>({type:'course_completed',studentId:'bhcs00001',studentName:'合成生甲',classId:'國中-國一',
+      className:'國中 國一',learnedCount:120,createdAt:1,read:false,...over});
+    const N1='bhcs00001_國中-國一_coursedone';
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),{type:'course_completed',studentId:'bhcs00001'}));
+    await assertFails(setDoc(doc(stuA,'vm_notifications','bhcs00002_國中-國一_coursedone'),notice({studentId:'bhcs00002',studentName:'合成生乙'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({studentName:'<img src=x onerror=alert(1)>'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({className:'<b>國中</b>'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({className:"國中' onclick='x"})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({message:'<script>alert(1)</script>'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({type:'custom'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({learnedCount:'9'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications',N1),notice({read:true})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications','bhcs00001_高中-高三_coursedone'),notice({classId:'高中-高三'})));
+    await assertFails(setDoc(doc(stuA,'vm_notifications','bhcs00001_spam1'),notice()));
+    await assertSucceeds(setDoc(doc(stuA,'vm_notifications',N1),notice()));
+    await assertSucceeds(setDoc(doc(stuB,'vm_notifications','bhcs00002_國中-國一_coursedone'),notice({studentId:'bhcs00002',studentName:'bhcs00002'})));
     await assertFails(getDocs(collection(stuA,'vm_notifications')));
 
     // 學生：教室日誌、電訪、靈獸後台一律碰不到
