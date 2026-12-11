@@ -826,16 +826,31 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['classes'])
         && request.resource.data.classes == after;
     }
-    // 學生保留班級榜和全校榜；主管保留排名管理。老師不能在不變更班籍時改排名。
+    // 排名上只放遮過的名字：王小明 → 王○明，王明 → 王○，跟 app.js 的 rankName() 一致。
+    function vmRankName(n) {
+      return n.size() <= 1 ? n : (n.size() == 2 ? n[0:1] + '○' : n[0:1] + '○' + n[n.size() - 1:n.size()]);
+    }
+    // 第幾週：台灣時間週一 00:00 換週（1970-01-01 是週四，往回推 3 天 16 小時）。跟 app.js 的 rankWeek() 一致。
+    function vmRankWeek() { return int(math.floor((request.time.toMillis() - 316800000) / 604800000)); }
+    // 本週起點分數：同一週不能改；換週時只能是上一次存的分數，新建時等於現在的分數。
+    function vmRankWeekOk() {
+      let d = request.resource.data;
+      return !('week' in d) || (d.week is int && (d.week == vmRankWeek() || d.week == vmRankWeek() - 1)
+        && d.weekBase is number && d.weekBase == (resource == null ? d.score
+          : (resource.data.get('week', -1) == d.week ? resource.data.get('weekBase', -1) : resource.data.score)));
+    }
+    // 學生的班級榜只能查自己的班；全校榜一次最多 30 筆，名字都已遮過。主管保留排名管理。老師不能在不變更班籍時改排名。
     match /vm_rank/{id} {
       allow get: if isAdmin() || isVmStudent() || vmTeacherRankMember(id);
-      allow list: if isAdmin() || isVmStudent();
+      allow list: if isAdmin() || (isVmStudent()
+        && (resource.data.classes.hasAny(vmAccount(vmMe()).get('classes', [])) || request.query.limit <= 30));
       allow create, update: if isVmStudent() && vmMe() == id
-        && request.resource.data.keys().hasOnly(['name','score','classes','learned','done','updatedAt'])
+        && request.resource.data.keys().hasOnly(['name','score','classes','learned','done','updatedAt','week','weekBase'])
         && request.resource.data.score is number
         && request.resource.data.score == getAfter(/databases/$(db)/documents/vm_users/$(id)).data.get('score', 0)
-        && request.resource.data.name in [vmAccount(id).get('name', ''), id]
-        && request.resource.data.classes == vmAccount(id).get('classes', []);
+        && request.resource.data.name in [vmRankName(vmAccount(id).get('name', '')), id]
+        && request.resource.data.classes == vmAccount(id).get('classes', [])
+        && vmRankWeekOk();
       allow update: if isAdmin() || vmRankWithRosterUpdate(id)
         || (!vmClassProgressEnforced() && vmTeacherOwns(id)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score','updatedAt']));

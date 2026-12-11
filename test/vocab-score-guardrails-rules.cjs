@@ -40,7 +40,7 @@ const day = offset => new Date(Date.now()+(8+24*offset)*3600000).toISOString().s
     await assertSucceeds(updateDoc(user(p),{score:15})); // Grammar.
     await assertSucceeds(updateDoc(user(p),{notebook:['w1'],achievements:['first_word']}));
     await assertFails(updateDoc(user(p),{score:14}));
-    const rank={name:'Synthetic',score:15,classes:[cls,other],learned:0,done:0,updatedAt:1};
+    const rank={name:'S○c',score:15,classes:[cls,other],learned:0,done:0,updatedAt:1};
     await assertSucceeds(setDoc(score(p),rank));
     await assertFails(setDoc(score(p),{...rank,score:16}));
 
