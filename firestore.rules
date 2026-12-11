@@ -654,13 +654,18 @@ service cloud.firestore {
       allow list: if isAdmin() || (isTeacher() && (!vmClassProgressEnforced()
         || resource.data.classes.hasAny(vmMyClasses())));
       allow create: if isAdmin() || (isTeacher() && isVmStudentId(id)
-        && request.resource.data.keys().hasOnly(['role','name','nameKey','classes','uid','authEmail','createdAt','createdBy'])
+        && request.resource.data.keys().hasOnly(['role','name','nameKey','classes','uid','authEmail','createdAt','createdBy','mustChangePassword'])
+        && request.resource.data.get('mustChangePassword', false) is bool
         && request.resource.data.role == 'student'
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
         && request.resource.data.classes is list && request.resource.data.classes.size() > 0
         && request.resource.data.classes.hasOnly(vmMyClasses()));
       allow delete: if isAdmin() || vmTeacherOwns(id);
       // 調班：學生目前要在這位老師負責的班裡（不能把別班的學生拉進自己班）
+      // 學生換好自己的密碼後，只能把自己帳號上的「要換密碼」標記改成 false
+      allow update: if isVmStudent() && vmMe() == id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword'])
+        && request.resource.data.mustChangePassword == false;
       allow update: if isAdmin() || (isTeacher() && resource.data.get('role', '') == 'student'
         && resource.data.get('classes', []).hasAny(vmMyClasses())
         && (!vmClassProgressEnforced() || (vmChangesOwnClassMembership() && vmRankFollowsClassChange(id)))
