@@ -157,14 +157,33 @@ function decodeValue_(v) {
 }
 
 // ── LINE push ────────────────────────────────────────────────
-function linePush_(text) {
+function linePush_(text, dailyReport) {
+  var messages = [];
+  if (dailyReport) {
+    // 同一次推播最多五則文字；一般日報只需一則，長名單才分段。
+    while (text.length > 4900 && messages.length < 4) {
+      var cut = text.lastIndexOf('\n', 4900);
+      if (cut < 3500) {
+        cut = 4900;
+        if (/[\uD800-\uDBFF]/.test(text.charAt(cut - 1))) cut--;
+      }
+      messages.push({type:'text', text:text.slice(0, cut)});
+      text = text.slice(cut).replace(/^\n/, '');
+    }
+    if (text.length > 4900) {
+      var end = 4800;
+      if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+      text = text.slice(0, end) + '\n（通報超過長度上限，請到教室日誌確認完整資料。）';
+    }
+  }
+  messages.push({type:'text', text:text.slice(0, 4900)});
   var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + prop_('LINE_TOKEN') },
     payload: JSON.stringify({
       to: prop_('LINE_TARGET'),
-      messages: [{ type: 'text', text: text.slice(0, 4900) }]
+      messages: messages
     }),
     muteHttpExceptions: true
   });
@@ -255,6 +274,18 @@ function dailyCheckCore_() {
                iso + '（週' + weekday + '） 22:00',
                '課表：' + resolved.name, ''];
 
+  // 與日誌填寫檢查共用一次查詢；即使沒排課，仍納入當天實際登記的補班／加課。
+  var todayEntries = [];
+  try {
+    todayEntries = fsEntriesByDate_(iso);
+    lines.push(studentAbsenceSummary_(iso, todayEntries), '');
+  } catch (e) {
+    // 有排課時保留原本的失敗告警，不把查詢錯誤誤報成日誌未填。
+    if (scheduled.length) throw e;
+    Logger.log('今日學生缺課查詢失敗：' + e.message);
+    lines.push('📋 今日學生缺課：無法讀取，請到教室日誌核對。', '');
+  }
+
   // 教師環境整潔獨立讀取；若失敗不阻斷日誌、電訪或停課回報。
   try {
     lines.push(environmentSummary_(iso, teachers));
@@ -279,7 +310,7 @@ function dailyCheckCore_() {
       ? '今天排課的班級全部停課，日誌無需填寫。'
       : '今天沒有班級排課，日誌無需填寫。');
   } else {
-    var filing = journalFilingForDate_(scheduled, fsEntriesByDate_(iso), iso);
+    var filing = journalFilingForDate_(scheduled, todayEntries, iso);
     var missing = filing.missing, filed = filing.filed, uncertain = filing.uncertain;
 
     if (missing.length) {
@@ -334,8 +365,49 @@ function dailyCheckCore_() {
   }
 
   var msg = lines.join('\n');
-  Logger.log(msg);
-  linePush_(msg);
+  Logger.log(iso + ' 每日檢查完成，準備推播（' + msg.length + ' 字元）');
+  linePush_(msg, true);
+}
+
+function studentAbsenceSummary_(iso, entries) {
+  var header = '📋 今日學生缺課';
+  if (entries.length >= 500) return header + '：讀取已達上限，請到教室日誌核對完整名單。';
+  // 日期無年份的舊日誌不採計；同班同日多筆時，用最新保存的版本，不累加舊紀錄。
+  var latest = Object.create(null);
+  var absentStates = ['sick', 'leave', 'absent'];
+  function tidy(value) {
+    return String(value || '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g,' ').replace(/\s+/g,' ').trim();
+  }
+  entries.forEach(function (e) {
+    if (e.date !== iso || !e.classId) return;
+    var old = latest[e.classId], canonical = 'daily_' + iso + '_' + e.classId;
+    var at = Number(e.savedAt) || 0, prev = old && (Number(old.savedAt) || 0);
+    if (!old || at > prev || (at === prev && e._id === canonical)) latest[e.classId] = e;
+  });
+  var ids = Object.keys(latest);
+  if (!ids.length) return header + '：沒有可核對的當日日誌。';
+  var rows = [], active = 0, incomplete = false;
+  ids.sort().forEach(function (id) {
+    var e = latest[id], att = e.attendance;
+    if (!att || typeof att !== 'object' || Array.isArray(att)) { incomplete = true; return; }
+    active++;
+    // 新版日誌有保存當堂名冊，避免把已不在該筆名冊的舊出勤欄位當成缺課。
+    var roster = Array.isArray(e.students) && e.students.length ? e.students : Object.keys(att);
+    var seen = Object.create(null);
+    roster.forEach(function (name) {
+      if (typeof name !== 'string' || seen[name]) return;
+      seen[name] = true;
+      if (!Object.prototype.hasOwnProperty.call(att,name)) { incomplete = true; return; }
+      var status = att[name] === false ? 'absent' : att[name];
+      if (absentStates.indexOf(status) < 0) return;
+      rows.push('　· ' + (tidy(e.className) || '未記錄班名') + '｜' +
+                (tidy(name) || '未記錄姓名'));
+    });
+  });
+  if (!active) return header + '：當日日誌未記錄可核對的出勤。';
+  var suffix = incomplete ? '\n部分日誌沒有完整出勤，請到教室日誌核對。' : '';
+  if (!rows.length) return header + '：已登記的出勤中未列缺課。' + suffix;
+  return header + '（' + rows.length + ' 筆）\n' + rows.join('\n') + suffix;
 }
 
 function homeworkFollowupSummary_(iso, classes) {
