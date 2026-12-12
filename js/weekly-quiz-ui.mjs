@@ -1,4 +1,6 @@
-import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
+import {planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan} from './followup-plan.mjs?v=20261212-parent-photo';
+import {renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=20261212-parent-photo';
+import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261212-parent-photo';
 
 const el = (tag, label='', attrs={}) => {
   const node=document.createElement(tag);
@@ -19,7 +21,7 @@ const versions=new WeakMap();
 const quizClasses=classes=>classes.filter(cls=>!cls.archived&&!quizExemption(cls));
 
 export function renderTeacherQuiz(root, options) {
-  const {today, active, read, previous, write, initial, pullExam}=options;
+  const {today, active, read, previous, write, initial, pullExam, closeTutoring, readProof}=options;
   const classes=quizClasses(options.classes);
   const mount={}; versions.set(root,mount);
   const mounted=()=>versions.get(root)===mount && active();
@@ -77,19 +79,53 @@ export function renderTeacherQuiz(root, options) {
         box.append(el('legend',name));
         const target=input('number',{min:'60',max:'100',step:'1',placeholder:'60～100'});
         const score=input('number',{min:'0',max:'100',step:'0.01',placeholder:'百分制'});
-        const absent=input('checkbox'), action=select(), actionDate=input('date'), actionTime=input('time'), done=input('checkbox');
+        const absent=input('checkbox'), action=select(), actionDate=input('date'), actionTime=input('time'), done=input('checkbox'), parent=input('checkbox');
         target.value=old?.target??history.get(name)??'';
         score.value=old?.score??''; absent.checked=old?.absent===true;
-        actionDate.value=old?.actionDate||''; actionTime.value=old?.actionTime||''; done.checked=old?.done===true;
+        actionDate.value=old?.actionDate||''; actionTime.value=old?.actionTime||''; done.checked=old?.done===true;parent.checked=old?.parentConfirmed===true;
         const actionField=field('未達標處理',action), dateField=field('安排日期（選填）',actionDate);
         const timeField=field('輔導時間（必填，台灣時間）',actionTime);
         const parentReminder=msg('請先與家長確認輔導日期與時間，再安排學生到班。','warn');
+        const parentField=el('label','',{class:'wq-switch'}), planStatus=msg(), proofBox=el('div');
+        parentField.append(parent,document.createTextNode('已與家長確認'));
+        const before=planOf(old);
+        const planned=()=>({actionDate:actionDate.value,actionTime:actionTime.value,parentConfirmed:parent.checked});
+        const sameClosure=()=>old?.action==='tutoring'&&action.value==='tutoring'&&sameFollowupTime(before,planned())&&before.parentConfirmed===parent.checked;
+        const closed=()=>sameClosure()&&old.done===true;
+        if(old?.action==='tutoring'&&old.done&&old.proofRevision){
+          proofBox.append(photoViewer(()=>readProof(cls._id,week,i,old.proofRevision),isCurrent));
+        }else if(old?.action==='tutoring'&&!old.done&&!followupCloseBlock(old,'輔導')){
+          proofBox.append(renderTutoringPhotoClose({alive:isCurrent,isBusy:()=>busy,close:async file=>{
+            if(dirty)throw Object.assign(new Error('請先儲存這一週的修改，再上傳照片結案。'),{code:'DIRTY'});
+            busy=true;run.disabled=save.disabled=clsSel.disabled=day.disabled=true;
+            const editing=[...body.querySelectorAll('input,select,button')].filter(n=>!n.disabled);
+            editing.forEach(n=>n.disabled=true);
+            try{
+              await closeTutoring({classId:cls._id,week,position:i,revision:record.header.revision,student:name,type:'tutoring',...before},isCurrent,file);
+              busy=false;run.disabled=clsSel.disabled=day.disabled=false;
+              if(isCurrent())await open();
+            }finally{busy=false;run.disabled=save.disabled=clsSel.disabled=day.disabled=false;editing.forEach(n=>n.disabled=false);}
+          }}));
+        }
+        const syncPlan=()=>{
+          const tutoring=action.value==='tutoring';
+          parentField.hidden=planStatus.hidden=!tutoring;
+          proofBox.hidden=!sameClosure();
+          if(!tutoring){parent.checked=false;return;}
+          const reset=before.parentConfirmed&&!sameFollowupTime(before,planned());
+          parent.disabled=!validFollowupPlan(actionDate.value,actionTime.value,quizDay.value)||reset||closed();
+          if(reset)parent.checked=false;
+          planStatus.textContent=closed()?'已完成輔導'+(old?.proofRevision?' · 已有照片':'（舊紀錄）'):
+            reset?'時間已更改，儲存後請重新與家長確認。':
+            followupStatus(planned(),'輔導')+(parent.checked&&!before.parentConfirmed?'，請儲存這一週。':'')+
+            (!proofBox.childElementCount&&sameClosure()&&before.parentConfirmed?'。'+followupCloseBlock(planned(),'輔導'):'');
+        };
         const absentField=el('label','',{class:'wq-switch'}), doneField=el('label','',{class:'wq-switch'});
         absentField.append(absent,document.createTextNode('缺考（不算 0 分）'));
         doneField.append(done,document.createTextNode('輔導／練習已完成'));
         const hint=msg();
         inputs.append(field('個人目標',target),field('小考得分',score),actionField,dateField,timeField,absentField,doneField);
-        box.append(inputs,parentReminder,hint);rows.append(box);
+        box.append(inputs,parentReminder,parentField,planStatus,proofBox,hint);rows.append(box);
         const draw=(preferred=action.value)=>{
           const opts=quizActions(numberOrNull(target),numberOrNull(score));
           const needs=opts.some(Boolean)&&!absent.checked;
@@ -97,7 +133,8 @@ export function renderTeacherQuiz(root, options) {
           action.value=opts.includes(preferred)?preferred:'';
           actionField.hidden=!needs;
           const tutoring=action.value==='tutoring';
-          dateField.hidden=doneField.hidden=!action.value;
+          dateField.hidden=!action.value;
+          doneField.hidden=!action.value||tutoring;
           timeField.hidden=parentReminder.hidden=!tutoring;
           const dateLabel=tutoring?'輔導日期（必填）':'安排日期（選填）';
           dateField.querySelector('span').textContent=dateLabel;
@@ -105,6 +142,7 @@ export function renderTeacherQuiz(root, options) {
           actionDate.required=actionTime.required=tutoring;
           if(!tutoring)actionTime.value='';
           if(!action.value){actionDate.value='';done.checked=false;}
+          syncPlan();
           score.disabled=absent.checked;
           box.dataset.review=String(needs);
           hint.textContent=absent.checked?'缺考：不列入低分判定。':!opts.length?'':!needs?'已達標。':opts.length===1?'低於 60 分或距目標超過 15 分：只能安排輔導。':'距目標 15 分內且至少 60 分：可加發試卷或安排輔導。';
@@ -112,13 +150,18 @@ export function renderTeacherQuiz(root, options) {
         draw(old?.action||'');
         target.oninput=score.oninput=()=>{dirty=true;done.checked=false;draw();};
         absent.onchange=()=>{dirty=true;if(absent.checked)score.value='';done.checked=false;draw();};
-        action.onchange=()=>{dirty=true;actionDate.value='';actionTime.value='';done.checked=false;draw();};
-        actionDate.oninput=actionTime.oninput=()=>{dirty=true;done.checked=false;};
+        action.onchange=()=>{dirty=true;actionDate.value='';actionTime.value='';done.checked=parent.checked=false;draw();};
+        actionDate.oninput=actionTime.oninput=()=>{dirty=true;done.checked=false;syncPlan();};
+        parent.onchange=()=>{dirty=true;syncPlan();};
         done.onchange=()=>{dirty=true;};
-        const value=()=>({position:i,student:name,target:numberOrNull(target),score:numberOrNull(score),absent:absent.checked,action:action.value,actionDate:actionDate.value,actionTime:actionTime.value,done:done.checked});
-        return {target,score,absent,draw,name,value,box};
+        const value=()=>({
+          position:i,student:name,target:numberOrNull(target),score:numberOrNull(score),absent:absent.checked,
+          action:action.value,...planned(),done:action.value==='tutoring'?closed():done.checked,
+          ...(closed()&&old.proofRevision?{proofRevision:old.proofRevision}:{})
+        });
+        return {target,score,absent,draw,name,value,box,syncPlan};
       });
-      title.oninput=quizDay.oninput=()=>{dirty=true;};
+      title.oninput=()=>{dirty=true;};quizDay.oninput=()=>{dirty=true;controls.forEach(row=>row.syncPlan());};
       fill.onclick=()=>{
         if(!validQuizTarget(numberOrNull(targetAll))){note.textContent='請輸入 60～100 分的共用目標。';targetAll.focus();return;}
         for(const row of controls)if(row.target.value===''){row.target.value=targetAll.value;row.draw();dirty=true;}
@@ -170,7 +213,7 @@ export function renderTeacherQuiz(root, options) {
 export function canLeaveQuiz(root){return versions.get(root)?.canLeave?.()!==false;}
 export function resetWeeklyQuiz(root){if(root){versions.delete(root);root.replaceChildren();}}
 
-export function renderAdminQuiz(root,{today,classes,active,read,schedule}) {
+export function renderAdminQuiz(root,{today,classes,active,read,readProof,schedule}) {
   const mount={};versions.set(root,mount);
   const base=card('每週小考｜主管總覽'), day=input('date'), out=el('div'), toolbar=el('div','',{class:'wq-toolbar'}), reload=button('查詢這一週');
   day.value=validQuizDate(root.dataset.weekDay)?root.dataset.weekDay:today;
@@ -206,12 +249,30 @@ export function renderAdminQuiz(root,{today,classes,active,read,schedule}) {
       if(record.header.title)details.append(msg(record.header.title));
       for(const [i,name] of record.header.roster.entries()){
         const row=record.rows[i];
-        const label=row?`${name}：目標 ${row.target}；${row.absent?'缺考':row.score==null?'未登記成績':`得分 ${row.score}`}${row.action?'；'+actionLabels[row.action]+(row.actionDate?' '+row.actionDate:'')+(row.actionTime?' '+row.actionTime:'')+(row.done?'（已完成）':'（待跟進）'):''}`:`${name}：未登記`;
+        const label=row?`${name}：目標 ${row.target}；${row.absent?'缺考':row.score==null?'未登記成績':`得分 ${row.score}`}${row.action?'；'+actionLabels[row.action]+(row.actionDate?' '+row.actionDate:'')+(row.actionTime?' '+row.actionTime:'')+(row.done?'（已完成）':row.action==='tutoring'?(row.parentConfirmed?'（家長已確認，待結案）':'（待家長確認）'):'（待跟進）'):''}`:`${name}：未登記`;
         details.append(msg(label));
+        if(row?.action==='tutoring'&&row.done&&row.proofRevision)details.append(photoViewer(()=>readProof(cls._id,week,i,row.proofRevision),alive));
       }
       out.append(details);
     }
   };
   reload.onclick=day.onchange=render;
   render();
+}
+
+function photoViewer(read,alive){
+  const wrap=el('div'), toggle=button('查看輔導照片'), image=el('img','',{class:'hw-proof',alt:'輔導成果照片'}), note=msg();
+  image.hidden=true;wrap.append(toggle,note,image);
+  toggle.onclick=async()=>{
+    if(!alive()||toggle.disabled)return;
+    if(!image.hidden){image.hidden=true;image.removeAttribute('src');toggle.textContent='查看輔導照片';return;}
+    toggle.disabled=true;note.textContent='正在讀取照片…';
+    try{
+      const data=await read();
+      if(!alive()||!wrap.isConnected)return;
+      image.src=data;image.hidden=false;toggle.textContent='收起輔導照片';note.textContent='';
+    }catch{if(alive())note.textContent='讀不到輔導照片，請重試。';}
+    finally{toggle.disabled=false;}
+  };
+  return wrap;
 }

@@ -1,3 +1,5 @@
+import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=20261212-parent-photo';
+import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=20261212-parent-photo';
 // UI and sorting for teachers' open work. Data is always read from the original records.
 const types={homework:'缺繳作業',worksheet:'加發試卷',tutoring:'需要輔導',makeup:'缺席補課'};
 const contexts=new WeakMap();
@@ -25,7 +27,7 @@ export function orderStudentTasks(items,today) {
 export function clearStudentDashboard(root){
   if(root){contexts.delete(root);root.replaceChildren();}
 }
-export function renderStudentDashboard(root,{today,active,load,closeHomework,finishQuiz,saveMakeup}){
+export function renderStudentDashboard(root,{today,active,load,closeHomework,finishQuiz,planHomework,openQuiz,saveMakeup}){
   const ticket={};contexts.set(root,ticket);
   const alive=()=>contexts.get(root)===ticket&&active();
   const panel=el('section','','card sd-panel');
@@ -52,7 +54,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     }catch(e){
       if(alive())onError(e?.code==='STALE'?'紀錄已變更，請重新整理後再處理。':
         e?.code==='permission-denied'?'無法存檔：請確認你仍是這個班的任課老師。':
-        e?.code==='PHOTO'?e.message:'尚未確認完成，請重新整理再試。');
+        ['PHOTO','PLAN'].includes(e?.code)?e.message:'尚未確認完成，請重新整理再試。');
     }finally{busy=false;if(alive())refresh.disabled=false;}
   };
   function homeworkControls(task){
@@ -111,18 +113,39 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
       li.append(el('p',task.actionDate?'補課日期｜'+task.actionDate:'待登記補課日期','sd-due'),makeupControls(task));
       return li;
     }
-    if(task.actionDate) {
-      const due=task.type==='tutoring'&&task.actionDate===today?'今天輔導｜':task.actionDate<today?'已過安排日期｜':'預定｜';
-      li.append(el('p',due+task.actionDate+(task.actionTime?' '+task.actionTime:''),
-        'sd-due'+(task.actionDate<=today?' sd-attention':'')));
+    if(task.type==='homework'){
+      li.append(el('p',followupStatus(task,'留班'),'sd-note'));
+      li.append(renderFollowupPlanEditor({row:task,kind:'留班',minDay:task.date,alive,isBusy:()=>busy,save:async plan=>{
+        busy=true;refresh.disabled=true;
+        try{
+          await planHomework(task,plan,alive);
+          if(alive()){
+            current=current.map(item=>item.key===task.key?{...item,...plan}:item);
+            feedback.textContent=plan.parentConfirmed?'已記錄家長確認。':'已儲存留班安排，待家長確認。';draw();
+          }
+        }finally{busy=false;if(alive())refresh.disabled=false;}
+      }}));
+      const block=followupCloseBlock(task,'留班');
+      li.append(block?el('p',block,'sd-note'):homeworkControls(task));
+      return li;
     }
-    if(task.type==='homework'){li.append(homeworkControls(task));return li;}
-    if(task.type==='tutoring')li.append(el('p','請先與家長確認輔導日期和時間。','sd-note'));
-    const label=task.type==='tutoring'?'標記輔導已完成':'標記試卷已完成';
+    if(task.type==='tutoring'){
+      li.append(el('p',followupStatus(task,'輔導'),'sd-note'));
+      const block=followupCloseBlock(task,'輔導');
+      if(block)li.append(el('p',block,'sd-note'));
+      else li.append(renderTutoringPhotoClose({isBusy:()=>busy,alive,close:file=>
+        run(task,()=>finishQuiz(task,alive,file),message=>{feedback.textContent=message;},task.student+'的輔導已結案。')
+      }));
+      const edit=button('到每週小考看輔導安排');
+      edit.onclick=()=>{if(!busy&&alive())openQuiz(task);};
+      li.append(edit);return li;
+    }
+    if(task.actionDate)li.append(el('p','安排日期：'+task.actionDate,'sd-note'));
+    const label='標記試卷已完成';
     const done=button(label), note=statusLine();
     if(task.actionDate&&task.actionDate>today){done.disabled=true;note.textContent='尚未到安排日期。';}
     done.onclick=async()=>{
-      if(busy||!alive()||!window.confirm('確定「'+task.student+'」已完成'+(task.type==='tutoring'?'輔導':'試卷')+'？'))return;
+      if(busy||!alive()||!window.confirm('確定「'+task.student+'」已完成'+'試卷'+'？'))return;
       done.disabled=true;note.textContent='正在儲存…';
       await run(task,()=>finishQuiz(task,alive),message=>{note.textContent=message;},task.student+'的項目已移出待辦。');
       if(alive()&&done.isConnected)done.disabled=false;

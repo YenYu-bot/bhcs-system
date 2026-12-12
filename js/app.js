@@ -1,3 +1,5 @@
+import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=20261212-parent-photo';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 事件綁定走 inline onclick="fn()"，所以對外函式都掛在 window.*。
@@ -6,10 +8,10 @@ import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFrom
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
-import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
-import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework } from './homework-followup.mjs?v=20261210-contact-overdue';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261212-makeup-date';
+import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261212-parent-photo';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261212-parent-photo';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261212-parent-photo';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261212-followup-parent-photo';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=20261212-makeup-date';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261211-assignment';
@@ -441,13 +443,22 @@ async function previousQuiz(classId,week) {
   const first=(await getDocsFromServer(q)).docs[0];
   return first?readQuiz(classId,first.id,first):null;
 }
-async function writeQuiz(classId,header,rows,revision,user,alive=()=>true) {
+function tutoringProofRef(classId,week,position,revision){
+  return doc(db,'classes',classId,'weeklyQuizzes',week,'results','r'+position,'evidence','v'+revision);
+}
+async function readTutoringProof(classId,week,position,revision){
+  const snap=await getDocFromServer(tutoringProofRef(classId,week,position,revision));
+  if(!snap.exists()||!validProof(snap.data().image))throw Error('PHOTO');
+  return snap.data().image;
+}
+async function writeQuiz(classId,header,rows,revision,user,alive=()=>true,proof=null) {
   const ref=quizRef(classId,header.week);
   await runTransaction(db,async tx=>{
     const snap=await tx.get(ref);
     if(!alive()||currentUser!==user||(snap.exists()?snap.data().revision:0)!==revision)throw Error('WQ_CONFLICT');
     tx.set(ref,{...header,revision:revision+1,updatedBy:user.id,updatedAt:serverTimestamp()});
     for(const row of rows)tx.set(doc(db,'classes',classId,'weeklyQuizzes',header.week,'results','r'+row.position),{...row,quizDate:header.date,revision:revision+1,updatedBy:user.id,updatedAt:serverTimestamp()});
+    if(proof)tx.set(tutoringProofRef(classId,header.week,proof.position,revision+1),{image:proof.image});
   });
 }
 async function visibleDashboardClasses(user,today) {
@@ -485,7 +496,7 @@ async function loadStudentTasks(user,today,alive) {
         const row=d.data();
         if(row.classId!==cls._id||row.status!=='pending')continue;
         items.push({key:'hw:'+d.id,id:d.id,classId:cls._id,className:cls.name||'未命名班級',student:row.student,
-          type:'homework',date:row.date,detail:row.action==='test'?'留班寫考卷':'留班罰寫'});
+          type:'homework',date:row.date,detail:row.action==='test'?'留班寫考卷':'留班罰寫',...planOf(row)});
       }
     }catch{failures++;}
     if(!alive())return;
@@ -509,7 +520,7 @@ async function loadStudentTasks(user,today,alive) {
           ||d.id!=='r'+row.position||!['worksheet','tutoring'].includes(row.action))continue;
         items.push({key:'quiz:'+cls._id+':'+header.id+':'+d.id,classId:cls._id,className:cls.name||'未命名班級',
           type:row.action,week:header.id,position:row.position,revision:data.revision,student:row.student,date:data.date,
-          detail:data.title||'',actionDate:row.actionDate||'',actionTime:row.actionTime||''});
+          detail:data.title||'',...planOf(row)});
       }
     }catch{failures++;}
   });
@@ -518,15 +529,23 @@ async function loadStudentTasks(user,today,alive) {
 function dashboardStale(){
   const e=new Error('STALE');e.code='STALE';return e;
 }
-async function finishDashboardQuiz(task,user,alive){
+async function finishDashboardQuiz(task,user,alive,file=null){
   const record=await readQuiz(task.classId,task.week);
   const row=record?.rows[task.position];
   if(!alive()||!row||record.header.revision!==task.revision||row.student!==task.student||row.action!==task.type
     ||row.actionDate>journalTaipeiDate()||record.rows.some(r=>!r))throw dashboardStale();
   if(row.done)return record.header.revision;
   const {week,date,title,roster}=record.header;
-  const rows=record.rows.map((value,i)=>i===task.position?{...value,done:true}:value);
-  try {await writeQuiz(task.classId,{week,date,title,roster},rows,task.revision,user,alive);}
+  let proof=null;
+  if(row.action==='tutoring'){
+    if(!sameFollowupTime(row,task)||row.parentConfirmed!==task.parentConfirmed)throw dashboardStale();
+    const block=followupCloseBlock(row,'輔導');
+    if(block)throw Object.assign(new Error(block),{code:'PLAN'});
+    try{proof={position:task.position,image:await prepareFollowupPhoto(file,'輔導成果')};}
+    catch(e){throw Object.assign(new Error(e.message),{code:'PHOTO'});}
+  }
+  const rows=record.rows.map((value,i)=>i===task.position?{...value,done:true,...(proof?{proofRevision:task.revision+1}:{})}:value);
+  try {await writeQuiz(task.classId,{week,date,title,roster},rows,task.revision,user,alive,proof);}
   catch(e){if(e?.message==='WQ_CONFLICT')throw dashboardStale();throw e;}
   return task.revision+1;
 }
@@ -537,8 +556,10 @@ function showStudentDashboard(){
   renderStudentDashboard(document.getElementById('teacherStudentDashboard'),{
     today,active:()=>currentUser===user&&document.getElementById('tab-student-dashboard').style.display==='block',
     load:alive=>loadStudentTasks(user,journalTaipeiDate(),alive),
-    closeHomework:(task,file,alive)=>closeHomeworkWithPhoto({db,id:task.id,classId:task.classId,user,file,alive}),
-    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive),
+    closeHomework:(task,file,alive)=>closeHomeworkWithPhoto({db,id:task.id,classId:task.classId,user,file,alive,expectedPlan:planOf(task)}),
+    planHomework:(task,plan,alive)=>saveHomeworkPlan({db,id:task.id,classId:task.classId,user,plan,expectedPlan:planOf(task),alive}),
+    finishQuiz:(task,alive,file)=>finishDashboardQuiz(task,user,alive,file),
+    openQuiz:task=>{quizFromJournal={classId:task.classId,day:task.date};window.switchTab('quiz',document.getElementById('teacherQuizTab'));},
     saveMakeup:(task,day,alive)=>saveMakeupDate({db,user,task,day,alive})
   });
 }
@@ -555,6 +576,7 @@ function showTeacherQuiz() {
   renderTeacherQuiz(document.getElementById('teacherWeeklyQuiz'),{
     classes:myClasses,today:journalTaipeiDate(),active:()=>currentUser===user,read:readQuiz,previous:previousQuiz,initial,
     write:(id,header,rows,revision)=>writeQuiz(id,header,rows,revision,user),
+    closeTutoring:(task,alive,file)=>finishDashboardQuiz(task,user,alive,file),readProof:readTutoringProof,
     pullExam:(classId,day)=>{
       if(!initial||initial.classId!==classId||initial.day!==day)return null;
       for(const exam of exams) {
@@ -573,7 +595,7 @@ function showAdminQuiz() {
   const user=currentUser, root=document.getElementById('adminWeeklyQuiz');
   if(!user?.isAdmin)return;
   renderAdminQuiz(root,{
-    today:journalTaipeiDate(),classes:allClasses,read:readQuiz,active:()=>currentUser===user,
+    today:journalTaipeiDate(),classes:allClasses,read:readQuiz,readProof:readTutoringProof,active:()=>currentUser===user,
     schedule:(cls,days)=>{
       if(dutyOverviewState!=='ready')return null;
       let complete=true;

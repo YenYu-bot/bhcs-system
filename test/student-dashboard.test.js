@@ -3,7 +3,7 @@ const {launch}=require('./helpers');
 (async()=>{
   const t=await launch({viewport:{width:390,height:850}}), {page}=t;
   try{
-    await page.clock.setFixedTime(new Date('2026-12-08T10:00:00Z')); // Taiwan 18:00, a different week than the quiz.
+    await page.clock.setFixedTime(new Date('2026-12-08T12:00:00Z')); // Taiwan 20:00, a different week than the quiz.
     await t.setupAdmin();await t.addTeacher('合成負責老師','dashboard_a');await t.addTeacher('合成其他老師','dashboard_b');
     await t.seed(()=>{
       window.__store.classes={
@@ -29,8 +29,8 @@ const {launch}=require('./helpers');
       };
       seed('main','2026-12-04','2026-11-30','合成四則運算',[
         {student:'試卷乙',action:'worksheet'},
-        {student:'輔導丙',action:'tutoring',score:55,actionDate:'2026-12-08',actionTime:'19:00'},
-        {student:'輔導丁',action:'tutoring',score:55,actionDate:'2026-12-09',actionTime:'16:00'},
+        {student:'輔導丙',action:'tutoring',score:55,actionDate:'2026-12-08',actionTime:'19:00',parentConfirmed:true},
+        {student:'輔導丁',action:'tutoring',score:55,actionDate:'2026-12-09',actionTime:'16:00',parentConfirmed:true},
         {student:'已完成戊',action:'worksheet',done:true},
       ]);
       seed('main','2026-11-06','2026-11-02','早期歷史',[{student:'舊試卷庚',action:'worksheet'}]);
@@ -42,17 +42,28 @@ const {launch}=require('./helpers');
     const task=(name)=>ui.locator('li').filter({has:page.getByText(name,{exact:true})});
     for(const name of ['缺繳作業（2）','加發試卷（2）','需要輔導（2）'])await ui.getByRole('heading',{name,exact:true}).waitFor();
     for(const name of ['不相干學生','不相干小考學生','到期學生','已完成戊','已補交己'])assert.equal(await ui.getByText(name,{exact:true}).count(),0);
-    await task('輔導丙').getByText('今天輔導｜2026-12-08 19:00',{exact:true}).waitFor();
-    await task('輔導丙').getByText('請先與家長確認輔導日期和時間。').waitFor();
-    assert.equal(await task('輔導丁').getByRole('button',{name:'標記輔導已完成'}).isEnabled(),false);
+    await task('輔導丙').getByText('2026-12-08 19:00 · 已與家長確認',{exact:true}).waitFor();
+    assert.equal(await task('輔導丁').getByText('上傳輔導照片結案').count(),0);
+    await task('輔導丁').getByText('尚未到輔導時間，不能結案。').waitFor();
     await task('試卷乙').getByRole('button',{name:'標記試卷已完成'}).click();
     await task('試卷乙').waitFor({state:'hidden'});
-    await task('輔導丙').getByRole('button',{name:'標記輔導已完成'}).click();
+    const proof=await page.evaluate(()=>{const c=document.createElement('canvas');c.getContext('2d').fillRect(0,0,25,25);return c.toDataURL('image/png').split(',')[1];});
+    await task('輔導丙').getByText('上傳輔導照片結案').click();
+    const tutorClose=task('輔導丙').getByRole('button',{name:'上傳照片並結案'});
+    assert.equal(await tutorClose.isEnabled(),false);
+    await task('輔導丙').getByLabel('選擇輔導成果照片').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(proof,'base64')});
+    await tutorClose.click();
     await task('輔導丙').waitFor({state:'hidden'});
     const quiz=(await t.store())['classes/main/weeklyQuizzes/2026-11-30/results'];
     assert.equal(quiz.r0.done,true); assert.equal(quiz.r1.done,true); assert.equal(quiz.r1.actionTime,'19:00'); assert.equal(quiz.r2.done,false);
     assert.equal(quiz.r2.revision,3,'Can finish two items in one week without forced refresh');
     const hw=task('作業甲');
+    assert.equal(await hw.getByText('補交並上傳照片',{exact:true}).count(),0);
+    await hw.getByText('安排留班',{exact:true}).click();
+    await hw.getByLabel('留班日期',{exact:true}).fill('2026-12-08');
+    await hw.getByLabel('留班時間（台灣時間）').fill('16:00');
+    await hw.getByRole('checkbox',{name:'已與家長確認'}).check();
+    await hw.getByRole('button',{name:'儲存留班安排'}).click();
     await hw.getByText('補交並上傳照片',{exact:true}).click();
     const upload=hw.getByLabel('選擇作業照片'),save=hw.getByRole('button',{name:'上傳並結案'});
     assert.equal(await save.isEnabled(),false);
