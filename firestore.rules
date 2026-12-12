@@ -491,6 +491,35 @@ service cloud.firestore {
       }
     }
 
+    // 缺席補課：只寫補課日期，原始出勤是驗證來源，不會被修改。
+    match /classes/{classId}/makeupFollowups/{id} {
+      function wasAbsent(d) {
+        let e = get(/databases/$(db)/documents/entries/$(d.entryId)).data;
+        return e.classId == classId && e.date == d.date && d.student in e.get('students', [])
+          && e.get('attendance', {}).get(d.student, 'present') in [false, 'absent', 'sick', 'leave'];
+      }
+      function afterMakeupLaunch(date) {
+        let config = get(/databases/$(db)/documents/scheduleConfig/makeupTracking).data;
+        return journalDateKey(config.startOn) && journalDateValue(date) >= journalDateValue(config.startOn);
+      }
+      function validMakeupRegistration(d) {
+        return homeworkId(id) && d.keys().hasOnly(
+          ['entryId','date','student','status','makeupDate','updatedBy','updatedAt'])
+          && d.status == 'registered' && d.updatedAt == request.time && canCloseHomework(classId,d.updatedBy)
+          && d.entryId is string && d.entryId.size() > 0 && !d.entryId.matches('.*[/].*')
+          && d.student is string && d.student.size() > 0 && d.student.size() <= 100
+          && journalDateKey(d.date) && journalDateValue(d.date) <= journalTaipeiToday()
+          && afterMakeupLaunch(d.date)
+          && journalDateKey(d.makeupDate) && journalDateValue(d.makeupDate) >= journalDateValue(d.date)
+          && wasAbsent(d);
+      }
+      allow get, list: if canSeeHomework(classId);
+      allow create: if validMakeupRegistration(request.resource.data);
+      allow update: if resource.data.status == 'registered' && validMakeupRegistration(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['makeupDate','updatedBy','updatedAt']);
+      allow delete: if false;
+    }
+
     // 停課：老師只能替自己的班申請（status 由前端固定為 pending）；審核／刪除限主管
     match /closures/{id} {
       allow read: if isStaff();
@@ -501,7 +530,15 @@ service cloud.firestore {
 
     // 課表、任務設定：老師唯讀
     match /scheduleSets/{id}   { allow read: if isStaff(); allow write: if isAdmin(); }
-    match /scheduleConfig/{id} { allow read: if isStaff(); allow write: if isAdmin(); }
+    match /scheduleConfig/{id} {
+      allow read: if isStaff();
+      allow write: if id != 'makeupTracking' && isAdmin();
+    }
+    // 只在正式可用當天設定一次；後續發布不重設、不回填。
+    match /scheduleConfig/makeupTracking {
+      allow create: if isAdmin() && request.resource.data.keys().hasOnly(['startOn'])
+        && cleanToday(request.resource.data.startOn);
+    }
     match /schedule/{id}       { allow read: if isStaff(); allow write: if isAdmin(); }
     match /tasks/{id}          { allow read: if isStaff(); allow write: if isAdmin(); }
 

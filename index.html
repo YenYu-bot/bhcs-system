@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
-<link rel="stylesheet" href="css/student-dashboard.css?v=20261205-student-dashboard">
+<link rel="stylesheet" href="css/student-dashboard.css?v=20261212-makeup-date">
 <link rel="stylesheet" href="css/homework-followup.css?v=20261208-homework-inline">
 <link rel="stylesheet" href="css/admin-todo.css?v=20261208-admin-homework">
 <link rel="stylesheet" href="css/learning-assignments.css?v=20261211-assignment">
@@ -207,6 +207,7 @@
           </div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">點擊學生依序切換狀態</div>
           <div class="att-grid" id="attendanceGrid"></div>
+          <div id="makeupJournalHint" class="sd-note" hidden>病假、事假、曠課：儲存本日日誌後，到「學生待辦 → 缺席補課」登記補課日期（僅追蹤功能啟用後的缺課）。</div>
         </div>
 
         <!-- HOMEWORK – 3 levels -->
@@ -347,8 +348,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261211-assignment-progress"></script>
-<script type="module" src="js/contacts.js?v=20261210-contact-overdue"></script>
+<script type="module" src="js/app.js?v=20261212-makeup-date"></script>
+<script type="module" src="js/contacts.js?v=20261212-makeup-date"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1015,6 +1016,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261210-contact-overdue"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261212-makeup-date"></script>
 </body>
 </html>
