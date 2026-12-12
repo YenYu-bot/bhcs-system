@@ -58,7 +58,7 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(setDoc(record(owner,'action'),row({action:'unknown'})));
     await assertFails(setDoc(record(other,'forged'),row({createdBy:'other'})));
     await assertFails(setDoc(record(expired,'expired'),row({createdBy:'expired'})));
-    await assertSucceeds(setDoc(record(owner),row()));
+    await assertSucceeds(setDoc(record(owner),row({date:prev})));
     await assertFails(setDoc(record(owner),row()));
     await assertSucceeds(getDoc(record(owner)));
     await assertSucceeds(getDoc(record(co)));
@@ -76,6 +76,18 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(getDocs(collection(owner,'homeworkFollowups')));
     await assertFails(getDocs(query(collection(owner,'homeworkFollowups'),where('status','==','pending'))));
     await assertSucceeds(getDocs(query(collection(admin,'homeworkFollowups'),where('status','==','pending'))));
+    const plan=(actor,day,time,parentConfirmed=false)=>({actionDate:day,actionTime:time,parentConfirmed,planBy:actor,planAt:serverTimestamp()});
+    await assertFails(finish(owner)); // valid photo alone no longer closes an unscheduled record
+    await assertFails(updateDoc(record(other),plan('other',prev,'13:00')));
+    await assertFails(updateDoc(record(owner),plan('co',prev,'13:00')));
+    await assertFails(updateDoc(record(owner),plan('owner',prev,'24:00')));
+    await assertFails(updateDoc(record(owner),plan('owner',prev,'13:00','已確認')));
+    await assertSucceeds(updateDoc(record(owner),plan('owner',next,'13:00',true)));
+    await assertFails(finish(owner)); // not yet due
+    await assertFails(updateDoc(record(owner),plan('owner',prev,'13:00',true))); // cannot retain stale confirmation
+    await assertSucceeds(updateDoc(record(owner),plan('owner',prev,'13:00')));
+    await assertFails(finish(owner)); // still pending parent confirmation
+    await assertSucceeds(updateDoc(record(owner),plan('owner',prev,'13:00',true)));
     await assertFails(updateDoc(record(owner),close()));
     await assertFails(setDoc(proof(owner),photo));
     await assertFails(finish(owner,'one',close(),{image:'data:image/png;base64,abcd'}));
@@ -92,6 +104,7 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(deleteDoc(proof(admin)));
     await assertFails(setDoc(proof(owner),photo));
     await assertSucceeds(setDoc(record(owner,'two'),row({student:'另一位',action:'test',date:prev})));
+    await assertSucceeds(updateDoc(record(admin,'two'),plan('admin',prev,'12:00',true)));
     await assertSucceeds(finish(admin,'two',close('admin'),{image:'data:image/jpeg;base64,/9j/'+'A'.repeat(200000)}));
     const voidPatch=(actor='owner',from='pending',fields={})=>({status:'voided',voidedFrom:from,voidReason:'wrongAction',
       voidedDate:today,voidedAt:serverTimestamp(),voidedBy:actor,...fields});

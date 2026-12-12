@@ -1,6 +1,6 @@
 const fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,where}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,where,updateDoc,deleteDoc}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
   const env=await initializeTestEnvironment({projectId:'demo-bhcs-cleaning',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -19,12 +19,13 @@ const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,whe
       }
     });
     function write(db,actor,rev=1,opts={}) {
-      const {cls='normal',w=week,d=date,roster=names,patch={},first={},onlyFirst=false}=opts;
+      const {cls='normal',w=week,d=date,roster=names,patch={},first={},onlyFirst=false,proof=null,second={}}=opts;
       const ref=header(db,cls,w), batch=writeBatch(db);
       batch.set(ref,{week:w,date:d,roster,title:'合成小考',revision:rev,updatedAt:serverTimestamp(),updatedBy:actor,...patch});
       for(let i=0;i<(onlyFirst?1:names.length);i++){
-        batch.set(row(ref,i),{position:i,student:names[i],target:75,score:60,absent:false,action:'worksheet',actionDate:'',actionTime:'',done:false,quizDate:d,revision:rev,updatedAt:serverTimestamp(),updatedBy:actor,...(i===0?first:{})});
+        batch.set(row(ref,i),{position:i,student:names[i],target:75,score:60,absent:false,action:'worksheet',actionDate:'',actionTime:'',done:false,quizDate:d,revision:rev,updatedAt:serverTimestamp(),updatedBy:actor,...(i===0?first:i===1?second:{})});
       }
+      if(proof)batch.set(doc(db,'classes',cls,'weeklyQuizzes',w,'results','r0','evidence','v'+rev),proof);
       return batch.commit();
     }
     await assertSucceeds(write(lead,'lead'));
@@ -56,7 +57,36 @@ const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,whe
     await assertFails(write(lead,'lead',2,{onlyFirst:true,first:{actionTime:'18:30'}}));
     await assertSucceeds(write(co,'co',2,{first:{score:59,action:'tutoring',actionDate:date,actionTime:'18:30'}}));
     await assertSucceeds(write(lead,'lead',3,{first:{score:null,absent:true,action:''}}));
-    await assertSucceeds(write(lead,'lead',4,{first:{score:0,action:'tutoring',actionDate:'2026-12-04',actionTime:'09:00',done:true}}));
+    const tutoring={score:0,action:'tutoring',actionDate:date,actionTime:'09:00'};
+    const photo={image:'data:image/jpeg;base64,/9j/2Q=='};
+    const proof=(db,r)=>doc(db,'classes','normal','weeklyQuizzes',week,'results','r0','evidence','v'+r);
+    await assertFails(write(lead,'lead',4,{first:{...tutoring,done:true,proofRevision:4,parentConfirmed:true},proof:photo,onlyFirst:true}));
+    await assertSucceeds(write(lead,'lead',4,{first:tutoring}));
+    await assertFails(setDoc(proof(lead,5),photo)); // no action+proof write
+    await assertFails(write(lead,'lead',5,{first:{...tutoring,done:true,proofRevision:5,parentConfirmed:true},proof:photo,onlyFirst:true}));
+    await assertSucceeds(write(lead,'lead',5,{first:{...tutoring,parentConfirmed:true}}));
+    await assertFails(write(lead,'lead',6,{first:{...tutoring,parentConfirmed:true,actionTime:'09:01'},onlyFirst:true}));
+    await assertFails(write(lead,'lead',6,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:6},onlyFirst:true}));
+    await assertFails(write(lead,'lead',6,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:6},proof:{image:'not a photo'},onlyFirst:true}));
+    await assertSucceeds(write(lead,'lead',6,{first:{...tutoring,actionDate:'2099-01-01'}})); // schedule changes reset
+    await assertSucceeds(write(lead,'lead',7,{first:{...tutoring,actionDate:'2099-01-01',parentConfirmed:true}}));
+    await assertFails(write(lead,'lead',8,{first:{...tutoring,actionDate:'2099-01-01',parentConfirmed:true,done:true,proofRevision:8},proof:photo,onlyFirst:true}));
+    await assertSucceeds(write(lead,'lead',8,{first:tutoring}));
+    await assertSucceeds(write(lead,'lead',9,{first:{...tutoring,parentConfirmed:true}}));
+    await assertSucceeds(write(co,'co',10,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:10},proof:photo}));
+    await assertSucceeds(getDoc(proof(lead,10)));
+    await assertSucceeds(getDoc(proof(admin,10)));
+    await assertFails(getDoc(proof(other,10)));
+    await assertFails(getDoc(proof(expired,10)));
+    await assertFails(getDoc(proof(guest,10)));
+    await assertFails(getDocs(collection(header(co),'results','r0','evidence')));
+    await assertFails(updateDoc(proof(lead,10),photo));
+    await assertFails(deleteDoc(proof(admin,10)));
+    // Grandfather a pre-rollout completed tutoring row without a proof; don't reset its completed state.
+    await env.withSecurityRulesDisabled(async c=>{
+      const db=c.firestore();await updateDoc(row(header(db),1),{...tutoring,done:true});
+    });
+    await assertSucceeds(write(lead,'lead',11,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:10},second:{...tutoring,done:true}}));
     for(const cls of ['wu','liu','hs','cn','social'])await assertFails(write(lead,'lead',1,{cls,onlyFirst:true}));
     console.log('Weekly quiz rules PASS: 32-student atomic updates, score branches, exact exemptions, scope and guardrails.');
   }finally{await env.cleanup();}

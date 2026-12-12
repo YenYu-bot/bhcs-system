@@ -337,8 +337,43 @@ service cloud.firestore {
         && d.roster.size() > 0 && d.roster.size() <= 100 && d.roster.toSet().size() == d.roster.size()
         && d.revision is int && d.updatedAt == request.time;
     }
+    function followupSlot(date,time,earliest) {
+      return date is string && journalDateKey(date) && journalDateValue(date) >= journalDateValue(earliest)
+        && time is string && time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+    function followupDue(date,time) {
+      let clock = time.split(':');
+      return journalDateValue(date) + duration.value(int(clock[0]) * 60 + int(clock[1]),'m')
+        <= request.time + duration.value(8,'h');
+    }
+    function sameFollowupSlot(a,b) {
+      return a.get('actionDate','') == b.get('actionDate','') && a.get('actionTime','') == b.get('actionTime','');
+    }
+    function validConfirmation(d,before) {
+      return d.get('parentConfirmed',false) is bool
+        && (!d.get('parentConfirmed',false) || !before.get('parentConfirmed',false) || sameFollowupSlot(d,before));
+    }
+    function quizTutoringClose(d,before,proof) {
+      return (before.get('done',false) && before.get('action','') == 'tutoring'
+          && sameFollowupSlot(d,before) && d.get('parentConfirmed',false) == before.get('parentConfirmed',false)
+          && d.get('proofRevision',0) == before.get('proofRevision',0))
+        || (!before.get('done',false) && before.get('action','') == 'tutoring'
+          && before.get('parentConfirmed',false) && d.get('parentConfirmed',false)
+          && sameFollowupSlot(d,before) && followupDue(d.actionDate,d.actionTime)
+          && d.get('proofRevision',0) == d.revision && !exists(proof) && existsAfter(proof)
+          && validHomeworkProof(getAfter(proof).data));
+    }
+    function quizFollowup(classId,week,row,d,before) {
+      let proofId = 'v' + string(d.get('proofRevision',0));
+      let proof = /databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week)/results/$(row)/evidence/$(proofId);
+      return validConfirmation(d,before)
+        && d.get('proofRevision',0) is int && d.get('proofRevision',0) >= 0
+        && (d.action == 'tutoring' ?
+          (d.done ? quizTutoringClose(d,before,proof) : !('proofRevision' in d)) :
+          (!d.get('parentConfirmed',false) && !('proofRevision' in d)));
+    }
     function quizResult(row, d, h) {
-      return d.keys().hasOnly(['position','student','target','score','absent','action','actionDate','actionTime','done','quizDate','revision','updatedBy','updatedAt'])
+      return d.keys().hasOnly(['position','student','target','score','absent','action','actionDate','actionTime','done','quizDate','revision','updatedBy','updatedAt','parentConfirmed','proofRevision'])
         && d.position is int && d.position >= 0 && d.position < h.roster.size() && row == 'r' + string(d.position)
         && d.student == h.roster[d.position] && d.quizDate == h.date && d.revision == h.revision && h.updatedAt == request.time
         && d.updatedBy == h.updatedBy && d.updatedAt == request.time
@@ -348,7 +383,7 @@ service cloud.firestore {
             d.action == 'tutoring' || (d.action == 'worksheet' && d.score >= 60 && d.target - d.score <= 15))))
         && ((d.score == null && !d.absent) || journalDateValue(h.date) <= journalTaipeiToday())
         && (d.actionDate == '' || (d.action != '' && journalDateKey(d.actionDate) && journalDateValue(d.actionDate) >= journalDateValue(h.date)))
-        && (d.action == 'tutoring' ? (d.actionDate != '' && d.actionTime is string && d.actionTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')) : d.actionTime == '')
+        && (d.action == 'tutoring' ? followupSlot(d.actionDate,d.actionTime,h.date) : d.actionTime == '')
         && (!d.done || (d.action != '' && (d.actionDate == '' || journalDateValue(d.actionDate) <= journalTaipeiToday())));
     }
     match /classes/{classId}/weeklyQuizzes/{week} {
@@ -362,9 +397,25 @@ service cloud.firestore {
       allow delete: if false;
       match /results/{row} {
         allow read: if canSeeHomework(classId);
-        allow create, update: if canWriteQuiz(classId, request.resource.data.updatedBy)
-          && quizResult(row, request.resource.data, getAfter(/databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week)).data);
+        function quizParentPath() { return /databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week); }
+        allow create: if canWriteQuiz(classId, request.resource.data.updatedBy)
+          && quizResult(row, request.resource.data, getAfter(quizParentPath()).data)
+          && quizFollowup(classId,week,row,request.resource.data,{});
+        allow update: if canWriteQuiz(classId, request.resource.data.updatedBy)
+          && quizResult(row, request.resource.data, getAfter(quizParentPath()).data)
+          && quizFollowup(classId,week,row,request.resource.data,resource.data);
         allow delete: if false;
+        match /evidence/{id} {
+          function receivedProof(after) {
+            return after.updatedAt == request.time && after.action == 'tutoring' && after.done
+              && after.get('proofRevision',0) == after.revision && id == 'v' + string(after.revision)
+              && canWriteQuiz(classId,after.updatedBy);
+          }
+          allow get: if canSeeHomework(classId);
+          allow create: if validHomeworkProof(request.resource.data)
+            && receivedProof(getAfter(/databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week)/results/$(row)).data);
+          allow list, update, delete: if false;
+        }
       }
     }
 
@@ -471,10 +522,19 @@ service cloud.firestore {
         ? voidForJournalDelete(resource.data,request.resource.data)
         : validHomeworkVoid(id,request.resource.data,resource.data));
       allow update: if homeworkId(id) && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['actionDate','actionTime','parentConfirmed','planBy','planAt'])
+        && canCloseHomework(resource.data.classId,request.resource.data.planBy)
+        && request.resource.data.planAt == request.time && request.resource.data.parentConfirmed is bool
+        && followupSlot(request.resource.data.actionDate,request.resource.data.actionTime,resource.data.date)
+        && validConfirmation(request.resource.data,resource.data);
+      allow update: if homeworkId(id) && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','closedBy','closedAt','closedDate'])
         && request.resource.data.status == 'closed' && request.resource.data.closedAt == request.time
         && cleanToday(request.resource.data.closedDate)
         && canCloseHomework(resource.data.classId,request.resource.data.closedBy)
+        && resource.data.get('parentConfirmed',false)
+        && followupSlot(resource.data.actionDate,resource.data.actionTime,resource.data.date)
+        && followupDue(resource.data.actionDate,resource.data.actionTime)
         && !exists(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work)
         && existsAfter(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work)
         && validHomeworkProof(getAfter(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work).data);

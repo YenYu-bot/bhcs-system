@@ -1,10 +1,11 @@
 // 欠交作業：班級範圍內的追蹤，照片不與清單或通報一起讀取。
 import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, setDoc, where } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+import { planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan } from './followup-plan.mjs?v=20261212-parent-photo';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
+import { renderFollowupPlanEditor } from './followup-plan-ui.mjs?v=20261212-parent-photo';
 
 const ACTIONS = Object.freeze({copy:'留班罰寫',test:'留班寫考卷'});
 const mounts = new Map();
-const MAX_PROOF = 250000;
-const MAX_INPUT = 20 * 1024 * 1024;
 const C = 'homeworkFollowups';
 
 function taipeiDay() {
@@ -44,9 +45,6 @@ function status() {
 function message(x,text,error=false) {
   x.textContent=text; x.dataset.error=String(error);
 }
-function validProof(image) {
-  return typeof image === 'string' && image.length <= MAX_PROOF && /^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(image);
-}
 function imageRef(db,id) { return doc(db,C,id,'evidence','work'); }
 function rowRef(db,id) { return doc(db,C,id); }
 async function rowId(classId,day,student,generation=0) {
@@ -54,38 +52,14 @@ async function rowId(classId,day,student,generation=0) {
   const hash = await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(hash), x=>x.toString(16).padStart(2,'0')).join('');
 }
-async function photo(file) {
-  if (!file || file.size===0 || file.size>MAX_INPUT) throw Error('請選擇 20 MB 以內的作業照片。');
-  if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) throw Error('請使用 JPG、PNG 或 WebP 作業照片。');
-  let bitmap;
-  try { bitmap = await createImageBitmap(file); }
-  catch { throw Error('讀不到照片。請改用 JPG 或 PNG 重拍、上傳。'); }
-  try {
-    if (!bitmap.width || !bitmap.height) throw Error('讀不到照片。請重新拍攝。');
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d',{alpha:false});
-    if (!ctx) throw Error('這台裝置無法處理照片，請換一台裝置再試。');
-    // 重新畫成 JPEG：不保留原始相機資訊、GPS 或原始檔名。
-    for (const [max,quality] of [[1600,.82],[1400,.76],[1200,.69],[1024,.63]]) {
-      const ratio = Math.min(1,max/Math.max(bitmap.width,bitmap.height));
-      canvas.width = Math.max(1,Math.round(bitmap.width*ratio));
-      canvas.height = Math.max(1,Math.round(bitmap.height*ratio));
-      ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
-      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-      const data = canvas.toDataURL('image/jpeg',quality);
-      if (validProof(data)) return data;
-    }
-    throw Error('照片壓縮後仍太大。請只拍作業內容，再試一次。');
-  } finally { bitmap.close(); }
-}
 function shortError(e,fallback) {
   return e?.code==='permission-denied' ? '目前沒有權限，請確認班級與帳號。' : fallback;
 }
 
 // Shared by the journal and teacher dashboard; both preserve the same photo+close transaction.
-export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive}) {
+export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive,expectedPlan}) {
   let image;
-  try {image=await photo(file);}
+  try {image=await prepareFollowupPhoto(file);}
   catch(e){const issue=new Error(e.message);issue.code='PHOTO';throw issue;}
   const closedDate=taipeiDay();
   return runTransaction(db,async tx=>{
@@ -95,9 +69,30 @@ export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive}) {
     }
     if(old.data().status==='closed')return 'already';
     if(old.data().status!=='pending'){const issue=new Error('STALE');issue.code='STALE';throw issue;}
+    const plan=planOf(old.data());
+    if(!expectedPlan||!sameFollowupTime(plan,expectedPlan)||plan.parentConfirmed!==expectedPlan.parentConfirmed)
+      throw Object.assign(new Error('STALE'),{code:'STALE'});
+    const block=followupCloseBlock(plan,'留班');
+    if(block)throw Object.assign(new Error(block),{code:'PLAN'});
     tx.set(imageRef(db,id),{image});
     tx.update(ref,{status:'closed',closedDate,closedBy:user.id,closedAt:serverTimestamp()});
     return 'closed';
+  });
+}
+
+export async function saveHomeworkPlan({db,id,classId,user,plan:change,expectedPlan,alive}){
+  const {actionDate,actionTime,parentConfirmed}=change;
+  return runTransaction(db,async tx=>{
+    const ref=rowRef(db,id), snap=await tx.get(ref);
+    const row=snap.exists()?snap.data():null, before=planOf(row);
+    if(!alive()||!row||row.classId!==classId||row.status!=='pending'||
+       !sameFollowupTime(before,expectedPlan)||before.parentConfirmed!==expectedPlan.parentConfirmed)
+      throw Object.assign(new Error('STALE'),{code:'STALE'});
+    if(!validFollowupPlan(actionDate,actionTime,row.date)||typeof parentConfirmed!=='boolean')
+      throw Object.assign(new Error('請輸入完整的留班日期與時間。'),{code:'PLAN'});
+    if(before.parentConfirmed&&parentConfirmed&&!sameFollowupTime(before,change))
+      throw Object.assign(new Error('時間已更改，請先儲存，再重新與家長確認。'),{code:'PLAN'});
+    tx.update(ref,{actionDate,actionTime,parentConfirmed,planBy:user.id,planAt:serverTimestamp()});
   });
 }
 
@@ -202,7 +197,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
       visible.add(target);
       const existing=classRecords.find(x=>x.date===day&&x.student===name&&['pending','closed'].includes(x.status));
       const type=existing?.status??(missing&&canRegister&&roster.includes(name)?'register':'empty');
-      const key=JSON.stringify([name,type,existing?.id,existing?.action]);
+      const key=JSON.stringify([name,type,existing?.id,existing?.action,existing?.actionDate,existing?.actionTime,existing?.parentConfirmed]);
       let row=inlineControls.get(target);
       if(row?.key!==key){
         target.replaceChildren();
@@ -210,6 +205,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
         inlineControls.set(target,row);
         if(existing){
           target.append(el('p',ACTIONS[existing.action]+' · '+(type==='closed'?'已補交':'已登記，待補交'),'hw-help'));
+          if(type==='pending')target.append(el('p',followupStatus(existing,'留班')+'。可在下方待補交清單安排。','hw-help'));
           inlineDrafts.delete(name);
         }else if(type==='register'){
           const pick=el('select',null,'select-input');
@@ -342,8 +338,19 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
       };
       item.append(view,feedback,img,correctionFor(row,id)); return item;
     }
+    item.append(el('p',followupStatus(row,'留班'),'hw-help'));
+    if(writable) item.append(renderFollowupPlanEditor({row,kind:'留班',alive,minDay:row.date,isBusy:()=>writing||reading,
+      save:async plan=>{
+        writing=true;formButtons();
+        try{await saveHomeworkPlan({db,id,classId,user,plan,expectedPlan:planOf(row),alive});
+          if(alive())await load(plan.parentConfirmed?'已記錄家長確認。':'已儲存留班安排，待家長確認。');
+        }finally{writing=false;if(alive())formButtons();}
+      }
+    }));
     item.append(correctionFor(row,id));
     if (!writable) return item;
+    const block=followupCloseBlock(row,'留班');
+    if(block){item.append(el('p',block,'hw-help'));return item;}
     const box=el('details',null,'hw-completion');
     box.append(el('summary','已補交？上傳照片結案'));
     box.append(el('p','只拍清楚的作業內容，不要拍到學生的臉或其他個資。','hw-help'));
@@ -366,9 +373,9 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
       writing=true; formButtons(); save.disabled=picker.disabled=camera.disabled=true;
       message(feedback,'正在處理並上傳照片…');
       try {
-        const outcome=await closeHomeworkWithPhoto({db,id,classId,user,file,alive});
+        const outcome=await closeHomeworkWithPhoto({db,id,classId,user,file,alive,expectedPlan:planOf(row)});
         if (alive()) await load(outcome==='already'?'這筆作業已經結案。':'照片已上傳，這筆作業已結案。');
-      } catch(e) {if(alive())message(feedback,e?.code==='PHOTO'?e.message:shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
+      } catch(e) {if(alive())message(feedback,['PHOTO','PLAN'].includes(e?.code)?e.message:shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
       finally {writing=false; if(alive()) {save.disabled=!file;picker.disabled=camera.disabled=false;formButtons();}}
     };
     const files=el('div',null,'hw-files');
