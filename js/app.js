@@ -9,7 +9,8 @@ import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getD
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261205-quiz-tutoring';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261205-quiz-clean-list';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework } from './homework-followup.mjs?v=20261210-contact-overdue';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261205-teacher-onboarding';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261212-makeup-date';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=20261212-makeup-date';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261211-assignment';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261211-assignment';
@@ -470,7 +471,13 @@ async function forDashboardReads(values,alive,run) {
 }
 async function loadStudentTasks(user,today,alive) {
   const classes=await visibleDashboardClasses(user,today);
-  const items=[], weeks=[];let failures=0;
+  const items=[], weeks=[];let failures=0,makeupStart=null,makeupStatus='inactive';
+  if(classes.length&&alive()){
+    try{
+      makeupStart=await getMakeupLaunchDate(db);
+      makeupStatus=makeupStart?'active':'inactive';
+    }catch{failures++;makeupStatus='unavailable';}
+  }
   await forDashboardReads(classes,alive,async cls=>{
     try{
       const q=query(collection(db,'homeworkFollowups'),where('classId','==',cls._id),where('status','==','pending'));
@@ -481,6 +488,11 @@ async function loadStudentTasks(user,today,alive) {
           type:'homework',date:row.date,detail:row.action==='test'?'留班寫考卷':'留班罰寫'});
       }
     }catch{failures++;}
+    if(!alive())return;
+    if(makeupStart){
+      try{items.push(...await loadMakeupTasks(db,cls,alive,makeupStart));}
+      catch{failures++;makeupStatus='incomplete';}
+    }
     if(!alive())return;
     try{
       const headers=await getDocsFromServer(collection(db,'classes',cls._id,'weeklyQuizzes'));
@@ -501,7 +513,7 @@ async function loadStudentTasks(user,today,alive) {
       }
     }catch{failures++;}
   });
-  return {items,failures,classCount:classes.length};
+  return {items,failures,classCount:classes.length,makeupStatus};
 }
 function dashboardStale(){
   const e=new Error('STALE');e.code='STALE';return e;
@@ -524,9 +536,10 @@ function showStudentDashboard(){
   const today=journalTaipeiDate();
   renderStudentDashboard(document.getElementById('teacherStudentDashboard'),{
     today,active:()=>currentUser===user&&document.getElementById('tab-student-dashboard').style.display==='block',
-    load:alive=>loadStudentTasks(user,today,alive),
+    load:alive=>loadStudentTasks(user,journalTaipeiDate(),alive),
     closeHomework:(task,file,alive)=>closeHomeworkWithPhoto({db,id:task.id,classId:task.classId,user,file,alive}),
-    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive)
+    finishQuiz:(task,alive)=>finishDashboardQuiz(task,user,alive),
+    saveMakeup:(task,day,alive)=>saveMakeupDate({db,user,task,day,alive})
   });
 }
 let quizFromJournal=null;
@@ -848,6 +861,8 @@ let examIdCounter = 1;
 function renderAttendance() {
   const el = document.getElementById('attendanceGrid');
   if (!el) return;
+  const hint=document.getElementById('makeupJournalHint');
+  if(hint)hint.hidden=!currentStudents.some(s=>needsMakeup(attendance[s]));
   el.innerHTML = currentStudents.map(s => `
     <div class="att-chip ${ATT_CLASSES[attendance[s]||'present']}" onclick="cycleAtt('${s}')">
       <span class="chip-name">${s}</span>

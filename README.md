@@ -182,3 +182,10 @@ node test/contacts-admin.test.js                          # 單一檔
 開關位於既有的 `vm_settings/class_progress_rollout`：只有 `teacherSummariesOnly` 和 `writeClassWrongIds` 皆為 true 時，才接受同班同日完成摘要的 `wrongIds`。只接受與來源初次作答錯字 ID 完全一致的清單，不接受任意答題文字；沒有該欄是未記錄，空清單才表示這份完成紀錄沒有錯字。舊前端可繼續提交原本不含錯字欄位的摘要。不回填舊紀錄。
 
 權限與班級摘要相同：老師（與主管）有權讀取其班級摘要，所以規則層仍可讀到單一學生的錯字 ID；「全班易錯字」畫面不列出學生姓名或個人錯字。不能把全班報表當作匿名的資料儲存方式。錯字與原紀錄一致不代表已由後端驗證作答。未獲另行批准前不發佈規則、不啟用開關；若啟用，先讓相容前端與已驗證規則就緒，再單獨開啟。
+
+### 缺席補課（學生待辦）
+- 從功能正式啟用的台灣日期起（含當天）追蹤日誌上的病假、事假、曠課（含舊版的缺席狀態），不追溯舊日誌；遲到不列入。每筆原日誌和每名學生分開登記。
+- 老師在「學生待辦 → 缺席補課」只選補課日期，不能早於原缺課日。不填時間、不上傳照片。儲存後移到「已登記補課日期」，可再修正日期；已登記不代表已補課。原始出勤仍保留；若將原缺課改為出席，該筆不再顯示於待辦。
+- 日期另存於 `classes/{classId}/makeupFollowups`，沿用本班授權；不寫入出勤、不影響請假、核薪、電訪。晚間 LINE 缺課名單由獨立的通知程式處理。
+- 上線（只限 `bhcs-system`）：先比對線上 Firestore 規則與發布基底，保留線上獨有規則。確認 `entries` 集合索引包含 `classId ASC, date ASC`；若缺少只追加這一組並等待可用，不覆蓋既有索引。核准後讓正式站載入新版前端、發布相容的 Firestore 規則；當日確認功能可用後，才由主管一次建立 `scheduleConfig/makeupTracking`，欄位 `startOn` 為當天的台灣日期（`YYYY-MM-DD` 字串）。未設定不產生待辦；日後更新不重設起算日。不發布 Hosting、Auth 或其他專案。
+- 合成資料：`node test/makeup-followup.test.js`；規則：`npx firebase emulators:exec --only firestore --project demo-bhcs-rules --config firebase.cleaning-emulator.json 'node test/makeup-rules.cjs'`。

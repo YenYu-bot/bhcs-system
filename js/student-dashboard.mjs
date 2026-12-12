@@ -1,5 +1,5 @@
 // UI and sorting for teachers' open work. Data is always read from the original records.
-const types={homework:'缺繳作業',worksheet:'加發試卷',tutoring:'需要輔導'};
+const types={homework:'缺繳作業',worksheet:'加發試卷',tutoring:'需要輔導',makeup:'缺席補課'};
 const contexts=new WeakMap();
 function el(tag,text='',className='') {
   const n=document.createElement(tag);
@@ -25,7 +25,7 @@ export function orderStudentTasks(items,today) {
 export function clearStudentDashboard(root){
   if(root){contexts.delete(root);root.replaceChildren();}
 }
-export function renderStudentDashboard(root,{today,active,load,closeHomework,finishQuiz}){
+export function renderStudentDashboard(root,{today,active,load,closeHomework,finishQuiz,saveMakeup}){
   const ticket={};contexts.set(root,ticket);
   const alive=()=>contexts.get(root)===ticket&&active();
   const panel=el('section','','card sd-panel');
@@ -34,7 +34,8 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
   const feedback=statusLine();
   panel.append(header,el('p','集中查看自己負責班級尚未完成的項目，不限原登記日期。完成後會從這裡移除，原紀錄仍保留。','sd-note'),feedback,body);
   root.replaceChildren(panel);
-  let busy=false, current=[], failures=0, hadLoad=false;
+  let busy=false, current=[], failures=0, hadLoad=false, makeupStatus='inactive';
+  const isPending=task=>task.type!=='makeup'||!task.actionDate;
   const remove=task=>{current=current.filter(x=>x.key!==task.key);draw();refresh.focus();};
   const run=async(task,fn,onError,success)=>{
     if(!alive()||busy)return;
@@ -72,11 +73,44 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     form.append(el('p','只拍作業內容，不要拍到學生的臉或其他個資。','sd-note'),label,send,note);
     box.append(form);return box;
   }
+  function makeupControls(task){
+    const box=el('details','','sd-homework');
+    box.append(el('summary',task.actionDate?'更改補課日期':'登記補課日期'));
+    const form=el('div','','sd-file sd-makeup'), label=el('label','補課日期'), day=el('input');
+    const save=button('儲存補課日期'), note=statusLine();
+    day.type='date';day.min=task.date;day.value=task.actionDate||'';
+    day.setAttribute('aria-label','補課日期');label.append(day);
+    const sync=()=>{save.disabled=busy||!day.value||!day.validity.valid||day.value===task.actionDate;};
+    day.oninput=sync;
+    save.onclick=async()=>{
+      if(!alive()||busy||save.disabled)return;
+      const value=day.value;
+      busy=true;refresh.disabled=day.disabled=true;sync();
+      note.textContent='正在儲存…';
+      try{
+        await saveMakeup(task,value,alive);
+        if(!alive())return;
+        current=current.map(x=>x.key===task.key?{...x,actionDate:value}:x);
+        busy=false;draw();
+        feedback.textContent=task.student+'的補課日期已登記：'+value+'。';
+        const history=body.querySelector('.sd-makeup-history');
+        if(history){history.open=true;history.querySelector('summary').focus();}
+      }catch(e){
+        if(alive())note.textContent=e?.code==='STALE'?'出勤或補課日期已變更，請重新整理。':
+          e?.code==='INPUT'?e.message:'無法儲存補課日期，請確認連線與班級權限後再試。';
+      }finally{busy=false;if(alive()){refresh.disabled=day.disabled=false;sync();}}
+    };
+    form.append(label,save,note);box.append(form);sync();return box;
+  }
   function taskCard(task){
     const li=el('li','','sd-task');
     const main=el('div','','sd-info');
     main.append(el('strong',task.student),el('span',task.className,'sd-class'));
-    li.append(main,el('p',(task.type==='homework'?'登記日期 ':'小考日期 ')+task.date+(task.detail?' · '+task.detail:''),'sd-note'));
+    li.append(main,el('p',(task.type==='homework'?'登記日期 ':task.type==='makeup'?'原缺課日 ':'小考日期 ')+task.date+(task.detail?' · '+task.detail:''),'sd-note'));
+    if(task.type==='makeup'){
+      li.append(el('p',task.actionDate?'補課日期｜'+task.actionDate:'待登記補課日期','sd-due'),makeupControls(task));
+      return li;
+    }
     if(task.actionDate) {
       const due=task.type==='tutoring'&&task.actionDate===today?'今天輔導｜':task.actionDate<today?'已過安排日期｜':'預定｜';
       li.append(el('p',due+task.actionDate+(task.actionTime?' '+task.actionTime:''),
@@ -101,8 +135,14 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     if(!hadLoad)return;
     const groups=el('div','','sd-groups');
     for(const [key,label] of Object.entries(types)){
-      const group=el('section','','sd-group'), entries=orderStudentTasks(current.filter(x=>x.type===key),today);
-      group.append(el('h3',label+'（'+entries.length+'）'));
+      const group=el('section','','sd-group'), entries=orderStudentTasks(current.filter(x=>x.type===key&&isPending(x)),today);
+      if(key==='makeup'&&makeupStatus!=='active'){
+        group.append(el('h3',label));
+        const message=makeupStatus==='inactive'?'補課登記尚未啟用。':
+          makeupStatus==='unavailable'?'讀不到補課設定，請重新整理。':'有部分補課紀錄讀取失敗。';
+        group.append(el('p',message,'sd-note'));
+        if(!entries.length){groups.append(group);continue;}
+      }else group.append(el('h3',label+'（'+entries.length+'）'));
       if(!entries.length)group.append(el('p',failures?'目前讀到 0 筆。':'目前沒有這類待辦。','sd-note'));
       else{
         const list=el('ul','','sd-list');
@@ -112,6 +152,13 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
       groups.append(group);
     }
     body.append(groups);
+    const registered=orderStudentTasks(current.filter(x=>x.type==='makeup'&&x.actionDate),today);
+    if(registered.length){
+      const history=el('details','','sd-makeup-history'),list=el('ul','','sd-list');
+      history.append(el('summary','已登記補課日期（'+registered.length+'）'));
+      for(const task of registered)list.append(taskCard(task));
+      history.append(list);body.append(history);
+    }
   }
   async function reload(){
     if(!alive()||busy)return;
@@ -120,12 +167,13 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     try{
       const result=await load(alive);
       if(!alive())return;
-      current=result.items;failures=result.failures;hadLoad=true;
+      current=result.items;failures=result.failures;makeupStatus=result.makeupStatus;hadLoad=true;
       if(result.classCount===0&&!failures){
         feedback.textContent='尚未分配班級，請聯絡主管。';
         return;
       }
-      feedback.textContent=failures?'':current.length?'共 '+current.length+' 筆待辦。':'目前沒有待辦。';
+      const pending=current.filter(isPending).length;
+      feedback.textContent=failures?'':pending?'共 '+pending+' 筆待辦。':'目前沒有待辦。';
       draw();
     }catch{
       if(alive()){hadLoad=false;feedback.textContent='讀不到學生待辦，請按「重新整理」再試。';}
