@@ -2,7 +2,7 @@ import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mj
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
-// 事件綁定走 inline onclick="fn()"，所以對外函式都掛在 window.*。
+// 靜態按鈕保留既有介面；動態事件的文字與 ID 以資料傳入，不拼接事件程式碼。
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
@@ -145,11 +145,11 @@ function renderScoreCell(e, name) {
   if (!scores.length) return '—';
   return scores.map(s => {
     if (s.mode==='grade') {
-      return `<span style="color:${GRADE_COLORS[s.score]||'var(--text)'};font-weight:700">${s.score}</span>`;
+      return `<span style="color:${GRADE_COLORS[s.score]||'var(--text)'};font-weight:700">${esc(s.score)}</span>`;
     }
     const pct = Math.round(parseFloat(s.score)/s.max*100);
     const col = pct>=90?'var(--teal)':pct>=60?'var(--yellow)':'var(--red)';
-    return `<span style="color:${col};font-weight:700">${s.score}/${s.max}<br><span style="font-size:10px">${pct}%</span></span>`;
+    return `<span style="color:${esc(col)};font-weight:700">${esc(s.score)}/${esc(s.max)}<br><span style="font-size:10px">${pct}%</span></span>`;
   }).join('<br>');
 }
 
@@ -753,7 +753,7 @@ function refreshClassSelect() {
   if (!sel) return;
   const previousId = sel.value;
   sel.innerHTML = '<option value="">-- 請選擇班級 --</option>' +
-    myClasses.map(c => `<option value="${c._id}">${c.name}（${c.students.length}人）</option>`).join('');
+    myClasses.map(c => `<option value="${esc(c._id)}">${esc(c.name)}（${c.students.length}人）</option>`).join('');
   if (previousId && myClasses.some(c => c._id === previousId)) {
     sel.value = previousId;
     if (_lastSelectedClassId !== previousId) onClassSelect();
@@ -781,13 +781,13 @@ function renderClassList() {
   el.innerHTML = myClasses.map(c => `
     <div class="class-card">
       <div style="flex:1">
-        <div class="class-name">${c.name}</div>
-        <div class="class-meta">${c.students.length}人：${c.students.slice(0,5).join('、')}${c.students.length>5?'…':''}</div>
+        <div class="class-name">${esc(c.name)}</div>
+        <div class="class-meta">${c.students.length}人：${esc(c.students.slice(0,5).join('、'))}${c.students.length>5?'…':''}</div>
         ${c.teacherId !== currentUser.id ? '<div style="font-size:11px;color:var(--purple);margin-top:3px">👥 協作班級</div>' : ''}
       </div>
       <div style="display:flex;gap:6px">
-        <button class="btn btn-ghost btn-sm" onclick="openClassModal('${c._id}')">✏️ 編輯</button>
-        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="deleteClass('${c._id}','${c.name}')">🗑</button>
+        <button class="btn btn-ghost btn-sm" ${journalAction('click','openClassModal',c._id)}>✏️ 編輯</button>
+        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','deleteClass',c._id,c.name)}>🗑</button>
       </div>
     </div>`).join('');
 }
@@ -808,7 +808,7 @@ window.addClassStudent = function() { addClassStudentRow(''); };
 function addClassStudentRow(val='') {
   const row = document.createElement('div');
   row.className = 'student-build-row';
-  row.innerHTML = `<input class="student-build-input" placeholder="學生姓名" value="${val}" onkeydown="if(event.key==='Enter'){event.preventDefault();addClassStudent();}">
+  row.innerHTML = `<input class="student-build-input" placeholder="學生姓名" value="${esc(val)}" onkeydown="if(event.key==='Enter'){event.preventDefault();addClassStudent();}">
     <button class="btn-del" onclick="this.parentElement.remove()">✕</button>`;
   document.getElementById('classStudentList').appendChild(row);
   if (!val) row.querySelector('input').focus();
@@ -904,8 +904,8 @@ function renderAttendance() {
   const hint=document.getElementById('makeupJournalHint');
   if(hint)hint.hidden=!currentStudents.some(s=>needsMakeup(attendance[s]));
   el.innerHTML = currentStudents.map(s => `
-    <div class="att-chip ${ATT_CLASSES[attendance[s]||'present']}" onclick="cycleAtt('${s}')">
-      <span class="chip-name">${s}</span>
+    <div class="att-chip ${ATT_CLASSES[attendance[s]||'present']}" ${journalAction('click','cycleAtt',s)}>
+      <span class="chip-name">${esc(s)}</span>
       <span class="att-status">${ATT_LABELS[attendance[s]||'present']}</span>
     </div>`).join('');
 }
@@ -964,9 +964,9 @@ function renderRatingGrid() {
     }
     const r = classRating[s] || 0;
     return `<div class="rating-row">
-      <span class="rating-name">${s}</span>
+      <span class="rating-name">${esc(s)}</span>
       <div class="rating-stars">
-        ${[1,2,3,4,5].map(i=>`<button class="star-btn ${i<=r?'active':''}" onclick="setRating('${s}',${i})" title="${RATING_LABELS[i]}">⭐</button>`).join('')}
+        ${[1,2,3,4,5].map(i=>`<button class="star-btn ${i<=r?'active':''}" ${journalAction('click','setRating',s,i)} title="${RATING_LABELS[i]}">⭐</button>`).join('')}
       </div>
       <span class="rating-label" style="color:${r?RATING_COLORS[r]:'var(--muted)'}">${r?r+'分':'-'}</span>
     </div>`;
@@ -1000,28 +1000,28 @@ function renderExams() {
     const rows=currentStudents.map((s,si)=>{
       const val=ex.scores[s]||'';
       const input=isGrade
-        ? `<select id="ex_${ex.id}_${si}" style="width:90px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:14px;cursor:pointer;outline:none" onchange="updateExamScore(${ex.id},${si})"><option value="">—</option>${GRADES.map(g=>`<option value="${g}"${g===val?' selected':''}>${g}</option>`).join('')}</select>`
-        : `<input type="number" id="ex_${ex.id}_${si}" value="${val}" placeholder="—" min="0" style="width:72px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:14px;text-align:center;outline:none" oninput="updateExamScore(${ex.id},${si})">`;
+        ? `<select id="ex_${esc(ex.id)}_${si}" style="width:90px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:14px;cursor:pointer;outline:none" ${journalAction('change','updateExamScore',ex.id,si)}><option value="">—</option>${GRADES.map(g=>`<option value="${g}"${g===val?' selected':''}>${g}</option>`).join('')}</select>`
+        : `<input type="number" id="ex_${esc(ex.id)}_${si}" value="${esc(val)}" placeholder="—" min="0" style="width:72px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:14px;text-align:center;outline:none" ${journalAction('input','updateExamScore',ex.id,si)}>`;
       const d=getExamDisplay(val,ex.mode,ex.maxScore);
-      return `<tr><td style="font-weight:700;padding:8px 10px;border:1px solid var(--border)">${s}</td><td style="padding:6px 10px;border:1px solid var(--border)">${input}</td><td id="ex_disp_${ex.id}_${si}" style="padding:8px 10px;border:1px solid var(--border);font-size:12px;font-weight:700;color:${d.color}">${d.text}</td></tr>`;
+      return `<tr><td style="font-weight:700;padding:8px 10px;border:1px solid var(--border)">${esc(s)}</td><td style="padding:6px 10px;border:1px solid var(--border)">${input}</td><td id="ex_disp_${esc(ex.id)}_${si}" style="padding:8px 10px;border:1px solid var(--border);font-size:12px;font-weight:700;color:${d.color}">${esc(d.text)}</td></tr>`;
     }).join('');
     return `<div class="exam-block">
       <div class="exam-header">
         <span class="exam-label">📋 考試 ${ei+1}</span>
-        <input value="${ex.range||''}" placeholder="考試範圍（例：Unit 3 單字）"
+        <input value="${esc(ex.range||'')}" placeholder="考試範圍（例：Unit 3 單字）"
           style="flex:1;min-width:140px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:7px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none"
-          onblur="exams.find(e=>e.id===${ex.id}).range=this.value" onkeydown="if(event.key==='Enter')this.blur()">
+          ${journalAction('focusout','updateExamRange',ex.id)} onkeydown="if(event.key==='Enter')this.blur()">
         <div style="display:flex;gap:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:2px">
-          <button onclick="toggleExamMode(${ex.id},'score')" style="${!isGrade?'background:linear-gradient(135deg,var(--teal),#2ecc71);color:#0d1117;':'background:none;color:var(--muted);'}padding:5px 10px;border:none;border-radius:6px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer">🔢 分數</button>
-          <button onclick="toggleExamMode(${ex.id},'grade')" style="${isGrade?'background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;':'background:none;color:var(--muted);'}padding:5px 10px;border:none;border-radius:6px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer">🅰 等第</button>
+          <button ${journalAction('click','toggleExamMode',ex.id,'score')} style="${!isGrade?'background:linear-gradient(135deg,var(--teal),#2ecc71);color:#0d1117;':'background:none;color:var(--muted);'}padding:5px 10px;border:none;border-radius:6px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer">🔢 分數</button>
+          <button ${journalAction('click','toggleExamMode',ex.id,'grade')} style="${isGrade?'background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;':'background:none;color:var(--muted);'}padding:5px 10px;border:none;border-radius:6px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer">🅰 等第</button>
         </div>
-        ${!isGrade?`<div style="display:flex;align-items:center;gap:4px"><span style="font-size:11px;color:var(--muted)">滿分</span><input type="number" id="exmax_${ex.id}" value="${ex.maxScore}" min="1" max="9999" style="width:72px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:13px;text-align:center;outline:none" oninput="onExMaxChange(${ex.id})"><span style="font-size:11px;color:var(--muted)">分</span></div>`:''}
-        ${exams.length>1?`<button onclick="removeExam(${ex.id})" style="background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.3);border-radius:8px;padding:5px 10px;color:var(--red);font-family:inherit;font-size:11px;font-weight:700;cursor:pointer">✕</button>`:''}
+        ${!isGrade?`<div style="display:flex;align-items:center;gap:4px"><span style="font-size:11px;color:var(--muted)">滿分</span><input type="number" id="exmax_${esc(ex.id)}" value="${esc(ex.maxScore)}" min="1" max="9999" style="width:72px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:13px;text-align:center;outline:none" ${journalAction('input','onExMaxChange',ex.id)}><span style="font-size:11px;color:var(--muted)">分</span></div>`:''}
+        ${exams.length>1?`<button ${journalAction('click','removeExam',ex.id)} style="background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.3);border-radius:8px;padding:5px 10px;color:var(--red);font-family:inherit;font-size:11px;font-weight:700;cursor:pointer">✕</button>`:''}
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:13px">
         <thead><tr style="background:rgba(255,255,255,.05)">
           <th style="padding:8px 10px;text-align:left;border:1px solid var(--border)">學生</th>
-          <th style="padding:8px;border:1px solid var(--border)">${isGrade?'等第':`<span id="exhdr_${ex.id}">成績（/${ex.maxScore}）</span>`}</th>
+          <th style="padding:8px;border:1px solid var(--border)">${isGrade?'等第':`<span id="exhdr_${esc(ex.id)}">成績（/${esc(ex.maxScore)}）</span>`}</th>
           <th style="padding:8px;border:1px solid var(--border)">結果</th>
         </tr></thead><tbody>${rows}</tbody>
       </table>
@@ -1061,6 +1061,11 @@ window.updateExamScore = function(examId, si) {
   out.textContent=d.text; out.style.color=d.color;
 };
 
+window.updateExamRange = function(id, value) {
+  const exam = exams.find(e=>e.id===id);
+  if (exam) exam.range = value;
+};
+
 function renderExamRows(examList, sts) {
   return (examList||[]).map((ex,ei) => {
     const scored = sts.filter(s => ex.scores?.[s]!==''&&ex.scores?.[s]!=null);
@@ -1071,13 +1076,13 @@ function renderExamRows(examList, sts) {
       const isGrade = GRADES.includes(String(v));
       if (isGrade) {
         const col = GRADE_COLORS[v]||'var(--text)';
-        return '<span class="tag" style="background:rgba(255,255,255,.07);color:'+col+'">'+s+'：'+v+'</span>';
+        return '<span class="tag" style="background:rgba(255,255,255,.07);color:'+col+'">'+esc(s)+'：'+esc(v)+'</span>';
       }
       const pct = Math.round(parseFloat(v)/(ex.maxScore||100)*100);
       const tc  = pct>=90?'tag-green':pct>=60?'tag-yellow':'tag-red';
-      return '<span class="tag '+tc+'">'+s+'：'+v+'/'+(ex.maxScore||100)+'（'+pct+'%）</span>';
+      return '<span class="tag '+tc+'">'+esc(s)+'：'+esc(v)+'/'+esc(ex.maxScore||100)+'（'+pct+'%）</span>';
     }).join('');
-    return '<div class="detail-row"><div class="detail-label">'+label+'</div><div class="detail-value">'+tags+'</div></div>';
+    return '<div class="detail-row"><div class="detail-label">'+esc(label)+'</div><div class="detail-value">'+tags+'</div></div>';
   }).join('');
 }
 
@@ -1243,7 +1248,7 @@ function renderClosureCards() {
     ${mine.slice(0,10).map(c => `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;background:rgba(255,255,255,.04);border:1px dashed var(--border);border-radius:10px;margin-bottom:6px;flex-wrap:wrap">
         <div>
-          <span style="font-size:13px;font-weight:700">${closureRangeText(c)}</span>
+          <span style="font-size:13px;font-weight:700">${esc(closureRangeText(c))}</span>
           <span style="font-size:12px;color:var(--muted);margin-left:8px">${esc(closureScopeText(c))}　${esc(c.reason||'')}</span>
         </div>
         ${c.status==='pending' ? '<span style="background:rgba(255,209,102,.15);color:var(--yellow);border-radius:20px;padding:2px 10px;font-size:11px;font-weight:700">待確認</span>' : ''}
@@ -1270,8 +1275,8 @@ function renderHistory() {
       <div class="entry-header" onclick="toggleE(${i})">
         <div>
           <span class="entry-date">${esc(journalDateLabel(e))}</span>
-          <span style="font-size:12px;color:var(--muted);margin-left:8px">星期${e.weekday}</span><br>
-          <span style="font-size:13px;color:var(--purple);font-weight:700">${e.className||''}</span>
+          <span style="font-size:12px;color:var(--muted);margin-left:8px">星期${esc(e.weekday)}</span><br>
+          <span style="font-size:13px;color:var(--purple);font-weight:700">${esc(e.className||'')}</span>
           ${e.teacherId && e.teacherId !== currentUser.id
             ? `<span style="font-size:11px;color:var(--muted);margin-left:6px">· ${esc(e.teacherName||'')} 填寫</span>` : ''}
           ${e.lastEditedBy && e.lastEditedBy !== e.teacherId
@@ -1287,14 +1292,14 @@ function renderHistory() {
         </div>
       </div>
       <div class="entry-body" id="body-${i}">
-        <div class="detail-row"><div class="detail-label">出勤</div><div class="detail-value">${sts.map(s=>`<span class="tag ${ATT_TAG[normAtt(attMap[s])]}">${s}：${ATT_LABELS[normAtt(attMap[s])]}</span>`).join('')}</div></div>
+        <div class="detail-row"><div class="detail-label">出勤</div><div class="detail-value">${sts.map(s=>`<span class="tag ${ATT_TAG[normAtt(attMap[s])]}">${esc(s)}：${ATT_LABELS[normAtt(attMap[s])]}</span>`).join('')}</div></div>
         <div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${sts.map(s=>renderJournalHomeworkTag(e,s)).join('')}</div></div>
-        ${ratedStudents.length?`<div class="detail-row"><div class="detail-label">上課評分</div><div class="detail-value">${ratedStudents.map(s=>{const r=ratingMap[s];return `<span class="tag" style="background:rgba(255,255,255,.07);color:${RATING_COLORS[r]}">${s}：${'⭐'.repeat(r)}（${r}分）</span>`;}).join('')}</div></div>`:''}
+        ${ratedStudents.length?`<div class="detail-row"><div class="detail-label">上課評分</div><div class="detail-value">${ratedStudents.map(s=>{const r=ratingMap[s];return `<span class="tag" style="background:rgba(255,255,255,.07);color:${RATING_COLORS[r]}">${esc(s)}：${'⭐'.repeat(r)}（${r}分）</span>`;}).join('')}</div></div>`:''}
         ${hasScores?renderExamRows(entryExams,sts):''}
-        ${e.todayProgress?`<div class="detail-row"><div class="detail-label">進度</div><div class="detail-value">${e.todayProgress}</div></div>`:''}
-        ${e.todayHomework?`<div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${e.todayHomework}</div></div>`:''}
-        ${e.nextExam?`<div class="detail-row"><div class="detail-label">考試</div><div class="detail-value" style="color:var(--red);font-weight:700">${e.nextExam}</div></div>`:''}
-        ${e.notes?`<div class="detail-row"><div class="detail-label">備註</div><div class="detail-value" style="color:var(--muted)">${e.notes}</div></div>`:''}
+        ${e.todayProgress?`<div class="detail-row"><div class="detail-label">進度</div><div class="detail-value">${esc(e.todayProgress)}</div></div>`:''}
+        ${e.todayHomework?`<div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${esc(e.todayHomework)}</div></div>`:''}
+        ${e.nextExam?`<div class="detail-row"><div class="detail-label">考試</div><div class="detail-value" style="color:var(--red);font-weight:700">${esc(e.nextExam)}</div></div>`:''}
+        ${e.notes?`<div class="detail-row"><div class="detail-label">備註</div><div class="detail-value" style="color:var(--muted)">${esc(e.notes)}</div></div>`:''}
         <div style="margin-top:10px;display:flex;gap:8px">
           <button class="btn btn-ghost btn-sm" onclick="editEntry(${i})">✏️ 編輯</button>
           <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="delEntry(${i})">🗑 刪除</button>
@@ -1384,9 +1389,9 @@ function renderReportClassList() {
   const el = document.getElementById('reportClassList');
   if (!myClasses.length) { el.innerHTML='<div style="color:var(--muted);font-size:13px">請先在「班級管理」新增班級</div>'; return; }
   el.innerHTML = myClasses.map(c => `
-    <label class="class-check" id="cc_${c._id}">
-      <input type="checkbox" value="${c._id}" onchange="toggleClassCheck('${c._id}')">
-      <span class="class-check-label">${c.name}</span>
+    <label class="class-check" id="cc_${esc(c._id)}">
+      <input type="checkbox" value="${esc(c._id)}" ${journalAction('change','toggleClassCheck',c._id)}>
+      <span class="class-check-label">${esc(c.name)}</span>
     </label>`).join('');
 }
 window.toggleClassCheck = function(id) {
@@ -1400,7 +1405,7 @@ function renderStudentQuickPick() {
   const el = document.getElementById('studentQuickPick');
   if (!allNames.length) { el.innerHTML='<span style="color:var(--muted);font-size:13px">尚無學生資料</span>'; return; }
   el.innerHTML = allNames.map(n => `
-    <button onclick="selectStudent('${n}')" style="background:var(--surface3);border:1px solid var(--border);border-radius:20px;padding:5px 14px;color:var(--text);font-family:inherit;font-size:13px;cursor:pointer;"
+    <button ${journalAction('click','selectStudent',n)} style="background:var(--surface3);border:1px solid var(--border);border-radius:20px;padding:5px 14px;color:var(--text);font-family:inherit;font-size:13px;cursor:pointer;"
       onmouseover="this.style.borderColor='var(--teal)';this.style.color='var(--teal)'"
       onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text)'">${n}</button>`).join('');
 }
@@ -1487,7 +1492,7 @@ window.generateReport = function() {
 
   const outEl = document.getElementById('reportOutput');
   if (!filtered.length) {
-    outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center;">此範圍內無資料（${startDate}～${endDate}）</div>`;
+    outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center;">此範圍內無資料（${esc(startDate)}～${esc(endDate)}）</div>`;
     outEl.classList.add('show'); return;
   }
 
@@ -1503,7 +1508,7 @@ window.generateReport = function() {
     const dates = es.map(e=>journalDateLabel(e));
     const allStudents = [...new Set(es.flatMap(e=>e.students||[]))];
 
-    html += `<div style="margin-bottom:24px"><div style="font-size:18px;font-weight:900;color:var(--purple);margin-bottom:14px">🏫 ${cls.name}</div>`;
+    html += `<div style="margin-bottom:24px"><div style="font-size:18px;font-weight:900;color:var(--purple);margin-bottom:14px">🏫 ${esc(cls.name)}</div>`;
 
     if (showAtt) {
       html += buildAttTable(es, dates, allStudents);
@@ -1536,7 +1541,7 @@ function buildAttTable(es, dates, students) {
   students.forEach(s => {
     const stList = es.map(e=>normAtt(e.attendance?.[s]));
     const pCount = stList.filter(st=>st==='present').length;
-    t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
+    t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${esc(s)}</td>
       ${stList.map(st=>`<td style="padding:6px;border:1px solid var(--border);text-align:center;background:${attBg[st]};font-size:14px">${ATT_EMOJI[st]}</td>`).join('')}
       <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:#56ccb2">${pCount}</td>
       <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${(es.length-pCount)>0?'#ff6b6b':'var(--muted)'}">${es.length-pCount}</td>
@@ -1557,7 +1562,7 @@ function buildHwTable(es, dates, students) {
     const hwList = es.map(e=>journalHomework(e,s));
     const done   = hwList.filter(h=>h==='good').length;
     const miss   = hwList.filter(h=>h!==null && h!=='good').length;
-    t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
+    t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${esc(s)}</td>
       ${hwList.map(h=>{
         if (h===null) return `<td style="padding:6px;border:1px solid var(--border);text-align:center">${JOURNAL_LEAVE_NA}</td>`;
         const bg=h==='good'?'rgba(86,204,178,.2)':h==='partial'?'rgba(255,209,102,.2)':'rgba(255,107,107,.2)';
@@ -1574,15 +1579,15 @@ function buildScoreTable(scoreEntries, students) {
   let t=`<div style="margin-bottom:20px"><div style="font-size:14px;font-weight:700;color:var(--teal);margin-bottom:10px">🏆 考試成績</div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead><tr style="background:rgba(255,255,255,.06)">
       <th style="padding:8px 10px;text-align:left;border:1px solid var(--border)">學生</th>
-      ${scoreEntries.map(e=>`<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${esc(journalDateLabel(e))}<br><span style="font-size:10px;color:var(--muted)">滿分${e.maxScore||100}</span></th>`).join('')}
+      ${scoreEntries.map(e=>`<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${esc(journalDateLabel(e))}<br><span style="font-size:10px;color:var(--muted)">滿分${esc(e.maxScore||100)}</span></th>`).join('')}
       <th style="padding:8px;border:1px solid var(--border);text-align:center">平均%</th>
     </tr></thead><tbody>`;
   students.forEach(s => {
     const pcts = scoreEntries.filter(e=>e.scores?.[s]!==''&&e.scores?.[s]!=null).map(e=>Math.round(e.scores[s]/(e.maxScore||100)*100));
     const avg  = pcts.length ? Math.round(pcts.reduce((a,b)=>a+b,0)/pcts.length) : null;
     const avgColor = avg===null?'var(--muted)':avg>=90?'#56ccb2':avg>=60?'#ffd166':'#ff6b6b';
-    t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
-      ${scoreEntries.map(e=>{const v=e.scores?.[s];const has=v!==''&&v!=null;const pct=has?Math.round(v/(e.maxScore||100)*100):null;const bg=!has?'':pct>=90?'rgba(86,204,178,.25)':pct>=60?'rgba(255,209,102,.2)':'rgba(255,107,107,.25)';const tc=!has?'var(--muted)':pct>=90?'#56ccb2':pct>=60?'#ffd166':'#ff6b6b';return `<td style="padding:8px 6px;border:1px solid var(--border);text-align:center;background:${bg};color:${tc};font-weight:700">${has?`${v}<br><span style="font-size:10px">${pct}%</span>`:'—'}</td>`;}).join('')}
+    t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${esc(s)}</td>
+      ${scoreEntries.map(e=>{const v=e.scores?.[s];const has=v!==''&&v!=null;const pct=has?Math.round(v/(e.maxScore||100)*100):null;const bg=!has?'':pct>=90?'rgba(86,204,178,.25)':pct>=60?'rgba(255,209,102,.2)':'rgba(255,107,107,.25)';const tc=!has?'var(--muted)':pct>=90?'#56ccb2':pct>=60?'#ffd166':'#ff6b6b';return `<td style="padding:8px 6px;border:1px solid var(--border);text-align:center;background:${bg};color:${tc};font-weight:700">${has?`${esc(v)}<br><span style="font-size:10px">${pct}%</span>`:'—'}</td>`;}).join('')}
       <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:900;font-size:15px;color:${avgColor}">${avg!==null?avg+'%':'—'}</td>
     </tr>`;
   });
@@ -1602,7 +1607,7 @@ window.generateStudentReport = function() {
   }).sort(compareJournalDates);
 
   const outEl = document.getElementById('studentReportOutput');
-  if (!studentEntries.length) { outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center">找不到「${name}」的任何記錄</div>`; outEl.classList.add('show'); return; }
+  if (!studentEntries.length) { outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center">找不到「${esc(name)}」的任何記錄</div>`; outEl.classList.add('show'); return; }
 
   const byClass={};
   studentEntries.forEach(e=>{const k=e.className||'未知';if(!byClass[k])byClass[k]=[];byClass[k].push(e);});
@@ -1617,7 +1622,7 @@ window.generateStudentReport = function() {
   const avgRating    = ratingList.length ? (ratingList.reduce((a,e)=>a+(e.classRating[name]||0),0)/ratingList.length).toFixed(1) : null;
 
   let html=`<div style="background:rgba(192,132,252,.08);border:1px solid rgba(192,132,252,.25);border-radius:14px;padding:18px;margin-bottom:18px">
-    <div style="font-size:22px;font-weight:900;color:var(--purple);margin-bottom:6px">👤 ${name}</div>
+    <div style="font-size:22px;font-weight:900;color:var(--purple);margin-bottom:6px">👤 ${esc(name)}</div>
     <div style="font-size:13px;color:var(--muted);margin-bottom:16px">共 ${studentEntries.length} 筆記錄　跨 ${Object.keys(byClass).length} 個班級${startDate||endDate?`　${startDate||'不限起日'}～${endDate||'不限迄日'}`:'（全部時間）'}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:var(--teal)">${totalPresent}</div><div style="font-size:12px;color:var(--muted)">出勤次數</div></div>
@@ -1648,19 +1653,19 @@ window.generateStudentReport = function() {
       const rating = journalRating(e,name);
       const rColor = rating?RATING_COLORS[rating]:'var(--muted)';
       html+=`<tr>
-        <td style="padding:8px 10px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${e.weekday||''}</td>
+        <td style="padding:8px 10px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${esc(e.weekday||'')}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${ATT_BG[st]}">${ATT_EMOJI[st]} <span style="font-size:11px">${ATT_LABELS[st]}</span></td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${hw===null?JOURNAL_LEAVE_NA:`${HW_EMOJI[hw]} <span style="font-size:11px">${HW_LABELS[hw]}</span>`}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;line-height:1.6">${renderScoreCell(e,name)}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${rColor}">${rating===null?JOURNAL_LEAVE_NA:rating?`${'⭐'.repeat(rating)} ${rating}分`:'—'}</td>
-        <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${e.todayProgress||'—'}</td>
-        <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${e.todayHomework||'—'}</td>
+        <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${esc(e.todayProgress||'—')}</td>
+        <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${esc(e.todayHomework||'—')}</td>
       </tr>`;
     });
     html+=`</tbody></table></div></div>`;
   });
 
-  document.getElementById('printArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${name}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
+  document.getElementById('printArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
   outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆記錄`);
@@ -1830,9 +1835,9 @@ function adminPopulateFilters() {
   const names   = [...new Set(allEntries.map(e=>e.teacherName))].sort();
   const classes = [...new Set(allEntries.map(e=>e.className).filter(Boolean))].sort();
   const dates   = [...new Set(allEntries.map(e=>e.date))].sort().reverse();
-  document.getElementById('filterTeacher').innerHTML = '<option value="">所有老師</option>'+names.map(n=>`<option>${n}</option>`).join('');
-  document.getElementById('filterClass').innerHTML   = '<option value="">所有班級</option>'+classes.map(c=>`<option>${c}</option>`).join('');
-  document.getElementById('filterDate').innerHTML    = '<option value="">所有日期</option>'+dates.map(d=>`<option>${d}</option>`).join('');
+  document.getElementById('filterTeacher').innerHTML = '<option value="">所有老師</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('');
+  document.getElementById('filterClass').innerHTML   = '<option value="">所有班級</option>'+classes.map(c=>`<option>${esc(c)}</option>`).join('');
+  document.getElementById('filterDate').innerHTML    = '<option value="">所有日期</option>'+dates.map(d=>`<option>${esc(d)}</option>`).join('');
 }
 
 async function populateClassReportSelect() {
@@ -1854,7 +1859,7 @@ async function populateClassReportSelect() {
     ...entryClasses
   ]);
   sel.innerHTML = '<option value="">-- 請選擇班級 --</option>' +
-    [...classNames].sort().map(c=>`<option value="${c}">${c}</option>`).join('');
+    [...classNames].sort().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
 }
 
 window.adminRenderEntries = function() {
@@ -1875,24 +1880,24 @@ function adminEntryCard(e, prefix) {
   const entryExams = e.exams?.length ? e.exams : (Object.keys(e.scores||{}).some(k=>e.scores[k]!==''&&e.scores[k]!=null) ? [{id:0,range:'',mode:'score',maxScore:e.maxScore||100,scores:e.scores||{}}] : []);
   const hasSc  = entryExams.some(ex=>sts.some(s=>ex.scores?.[s]!==''&&ex.scores?.[s]!=null));
   return `<div class="entry-card">
-    <div class="entry-header" onclick="adminToggle('${prefix}')">
-      <div><span class="entry-date">${esc(journalDateLabel(e))}</span><span class="entry-teacher">${e.teacherName||''}</span><span style="font-size:12px;color:var(--purple);margin-left:6px">${e.className||''}</span></div>
+    <div class="entry-header" ${journalAction('click','adminToggle',prefix)}>
+      <div><span class="entry-date">${esc(journalDateLabel(e))}</span><span class="entry-teacher">${esc(e.teacherName||'')}</span><span style="font-size:12px;color:var(--purple);margin-left:6px">${esc(e.className||'')}</span></div>
       <div class="entry-badges">
         ${absent.length?`<span class="ebadge ebadge-red">缺${absent.length}</span>`:''}
         ${hwMiss.length?`<span class="ebadge ebadge-yellow">作業${hwMiss.length}人</span>`:''}
-        <span class="chevron" id="chev-${prefix}">▼</span>
+        <span class="chevron" id="chev-${esc(prefix)}">▼</span>
       </div>
     </div>
-    <div class="entry-body" id="body-${prefix}">
-      <div class="detail-row"><div class="detail-label">出勤</div><div class="detail-value">${sts.map(s=>`<span class="tag ${ATT_TAG[normAtt(e.attendance?.[s])]}">${s}：${ATT_LABELS[normAtt(e.attendance?.[s])]}</span>`).join('')}</div></div>
+    <div class="entry-body" id="body-${esc(prefix)}">
+      <div class="detail-row"><div class="detail-label">出勤</div><div class="detail-value">${sts.map(s=>`<span class="tag ${ATT_TAG[normAtt(e.attendance?.[s])]}">${esc(s)}：${ATT_LABELS[normAtt(e.attendance?.[s])]}</span>`).join('')}</div></div>
       <div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${sts.map(s=>renderJournalHomeworkTag(e,s)).join('')}</div></div>
       ${hasSc?renderExamRows(entryExams,sts):''}
-      ${e.todayProgress?`<div class="detail-row"><div class="detail-label">進度</div><div class="detail-value">${e.todayProgress}</div></div>`:''}
-      ${e.todayHomework?`<div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${e.todayHomework}</div></div>`:''}
-      ${e.nextExam?`<div class="detail-row"><div class="detail-label">考試</div><div class="detail-value" style="color:var(--red);font-weight:700">${e.nextExam}</div></div>`:''}
-      ${e.notes?`<div class="detail-row"><div class="detail-label">備註</div><div class="detail-value" style="color:var(--muted)">${e.notes}</div></div>`:''}
+      ${e.todayProgress?`<div class="detail-row"><div class="detail-label">進度</div><div class="detail-value">${esc(e.todayProgress)}</div></div>`:''}
+      ${e.todayHomework?`<div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${esc(e.todayHomework)}</div></div>`:''}
+      ${e.nextExam?`<div class="detail-row"><div class="detail-label">考試</div><div class="detail-value" style="color:var(--red);font-weight:700">${esc(e.nextExam)}</div></div>`:''}
+      ${e.notes?`<div class="detail-row"><div class="detail-label">備註</div><div class="detail-value" style="color:var(--muted)">${esc(e.notes)}</div></div>`:''}
       <div style="margin-top:10px">
-        <button class="btn btn-ghost btn-sm" onclick="openAdminEditModal('${e._id}')">✏️ 編輯此日誌</button>
+        <button class="btn btn-ghost btn-sm" ${journalAction('click','openAdminEditModal',e._id)}>✏️ 編輯此日誌</button>
       </div>
     </div>
   </div>`;
@@ -1929,9 +1934,9 @@ function renderAdminStudentPick() {
   const el = document.getElementById('adminStudentPick');
   if (!el) return;
   el.innerHTML = allNames.map(n=>`
-    <button onclick="pickAdminStudent('${n}')" style="background:var(--surface3);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:5px 14px;color:var(--text);font-family:inherit;font-size:13px;cursor:pointer"
+    <button ${journalAction('click','pickAdminStudent',n)} style="background:var(--surface3);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:5px 14px;color:var(--text);font-family:inherit;font-size:13px;cursor:pointer"
       onmouseover="this.style.borderColor='#c084fc';this.style.color='#c084fc'"
-      onmouseout="this.style.borderColor='rgba(255,255,255,.1)';this.style.color='var(--text)'">${n}</button>`).join('') || '<span style="color:var(--muted);font-size:13px">尚無資料</span>';
+      onmouseout="this.style.borderColor='rgba(255,255,255,.1)';this.style.color='var(--text)'">${esc(n)}</button>`).join('') || '<span style="color:var(--muted);font-size:13px">尚無資料</span>';
 }
 window.pickAdminStudent = function(name) { document.getElementById('adminStudentInput').value=name; adminStudentSearch(); };
 window.adminFilterStudentPick = function() {
@@ -1952,7 +1957,7 @@ window.adminStudentSearch = function() {
   }).sort(compareJournalDates);
 
   const outEl = document.getElementById('adminStudentOutput');
-  if (!studentEntries.length) { outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center">找不到「${name}」的任何記錄</div>`; return; }
+  if (!studentEntries.length) { outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + `<div style="color:var(--muted);padding:20px;text-align:center">找不到「${esc(name)}」的任何記錄</div>`; return; }
 
   const byGroup={};
   studentEntries.forEach(e=>{
@@ -1970,7 +1975,7 @@ window.adminStudentSearch = function() {
   const avgColor     = avgPct===null?'var(--muted)':avgPct>=90?'var(--teal)':avgPct>=60?'var(--yellow)':'var(--red)';
 
   let html=`<div style="background:rgba(192,132,252,.08);border:1px solid rgba(192,132,252,.25);border-radius:14px;padding:18px;margin-bottom:18px">
-    <div style="font-size:22px;font-weight:900;color:var(--purple);margin-bottom:6px">👤 ${name}</div>
+    <div style="font-size:22px;font-weight:900;color:var(--purple);margin-bottom:6px">👤 ${esc(name)}</div>
     <div style="font-size:13px;color:var(--muted);margin-bottom:16px">共 ${studentEntries.length} 筆　跨 ${Object.keys(byGroup).length} 個班級</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:var(--teal)">${totalPresent}</div><div style="font-size:12px;color:var(--muted)">出勤次數</div></div>
@@ -1982,8 +1987,8 @@ window.adminStudentSearch = function() {
 
   Object.entries(byGroup).forEach(([groupName,g])=>{
     html+=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:14px">
-      <div style="font-size:15px;font-weight:900;color:var(--purple)">${g.cls}</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:12px">授課老師：${g.teacher}</div>
+      <div style="font-size:15px;font-weight:900;color:var(--purple)">${esc(g.cls)}</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:12px">授課老師：${esc(g.teacher)}</div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
         <thead><tr style="background:rgba(255,255,255,.05)">
           <th style="padding:8px;text-align:left;border:1px solid var(--border)">日期</th>
@@ -1999,18 +2004,18 @@ window.adminStudentSearch = function() {
       const hwBg  = hw===null?'transparent':hw==='good'?'rgba(86,204,178,.15)':hw==='partial'?'rgba(255,209,102,.15)':'rgba(255,107,107,.15)';
       const rating= journalRating(e,name);
       html+=`<tr>
-        <td style="padding:8px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${e.weekday||''}</td>
+        <td style="padding:8px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${esc(e.weekday||'')}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${ATT_BG[st]}">${ATT_EMOJI[st]}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${hw===null?JOURNAL_LEAVE_NA:HW_EMOJI[hw]}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;line-height:1.6">${renderScoreCell(e,name)}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;color:${rating?RATING_COLORS[rating]:'var(--muted)'}">${rating===null?JOURNAL_LEAVE_NA:rating?'⭐'.repeat(rating):'—'}</td>
-        <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${e.todayProgress||'—'}</td>
+        <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${esc(e.todayProgress||'—')}</td>
       </tr>`;
     });
     html+=`</tbody></table></div></div>`;
   });
 
-  document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${name}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
+  document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
   outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆跨班記錄`);
 };
@@ -2029,8 +2034,8 @@ let _alertParams  = {};
 function populateAlertFilters() {
   const classes = [...new Set(allEntries.map(e=>e.className).filter(Boolean))].sort();
   const names   = [...new Set(allEntries.map(e=>e.teacherName).filter(Boolean))].sort();
-  document.getElementById('alertClass').innerHTML   = '<option value="">所有班級</option>'+classes.map(c=>`<option>${c}</option>`).join('');
-  document.getElementById('alertTeacher').innerHTML = '<option value="">所有老師</option>'+names.map(n=>`<option>${n}</option>`).join('');
+  document.getElementById('alertClass').innerHTML   = '<option value="">所有班級</option>'+classes.map(c=>`<option>${esc(c)}</option>`).join('');
+  document.getElementById('alertTeacher').innerHTML = '<option value="">所有老師</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('');
   const today = new Date();
   const ago30 = new Date(today); ago30.setDate(ago30.getDate()-30);
   document.getElementById('alertEnd').value   = today.toISOString().slice(0,10);
@@ -2138,13 +2143,13 @@ window.runAlertSearch = function() {
   flagged.forEach(s => {
     const minScore = s.lowScore.length ? Math.min(...s.lowScore.map(r=>r.pct)) : null;
     const details = [
-      ...s.hwMiss.map(r=>`<span style="color:var(--yellow)">${r.date} ${r.class} ${r.status}</span>`),
-      ...s.lowScore.map(r=>`<span style="color:var(--red)">${r.date} ${r.class}${r.range?' ('+r.range+')':''} ${r.pct}%</span>`),
-      ...s.absent.map(r=>`<span style="color:var(--muted)">${r.date} ${r.class} ${r.status}</span>`)
+      ...s.hwMiss.map(r=>`<span style="color:var(--yellow)">${r.date} ${esc(r.class)} ${esc(r.status)}</span>`),
+      ...s.lowScore.map(r=>`<span style="color:var(--red)">${r.date} ${esc(r.class)}${r.range?' ('+esc(r.range)+')':''} ${esc(r.pct)}%</span>`),
+      ...s.absent.map(r=>`<span style="color:var(--muted)">${r.date} ${esc(r.class)} ${esc(r.status)}</span>`)
     ];
     html += `<tr>
-      <td style="padding:10px 12px;border:1px solid var(--border);font-weight:700">${s.name}</td>
-      <td style="padding:10px 12px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${[...s.classes].join('<br>')}</td>
+      <td style="padding:10px 12px;border:1px solid var(--border);font-weight:700">${esc(s.name)}</td>
+      <td style="padding:10px 12px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${[...s.classes].map(esc).join('<br>')}</td>
       ${p.checkHw    ? `<td style="padding:10px 12px;border:1px solid var(--border);text-align:center;font-weight:700;color:${s.hwMiss.length?'var(--yellow)':'var(--muted)'}">${s.hwMiss.length||'—'}</td>` : ''}
       ${p.checkScore ? `<td style="padding:10px 12px;border:1px solid var(--border);text-align:center;font-weight:700;color:${s.lowScore.length?'var(--red)':'var(--muted)'}">${s.lowScore.length||'—'}</td>
         <td style="padding:10px 12px;border:1px solid var(--border);text-align:center;font-weight:700;color:${minScore!==null?(minScore>=60?'var(--yellow)':'var(--red)'):'var(--muted)'}">${minScore!==null?minScore+'%':'—'}</td>` : ''}
@@ -2227,16 +2232,16 @@ window.exportAlertCSV = function() {
   flagged.forEach(s => {
     const minScore = s.lowScore.length ? Math.min(...s.lowScore.map(r=>r.pct)) : null;
     html += `<tr>
-      <td class="student-name">${s.name}</td>
-      <td style="color:#555;font-size:12px">${[...s.classes].join('<br>')}</td>
+      <td class="student-name">${esc(s.name)}</td>
+      <td style="color:#555;font-size:12px">${[...s.classes].map(esc).join('<br>')}</td>
       ${p.checkHw    ? `<td style="text-align:center">${s.hwMiss.length ? `<span class="badge-hw">${s.hwMiss.length} 次</span>` : '—'}</td>` : ''}
       ${p.checkScore ? `<td style="text-align:center">${s.lowScore.length ? `<span class="badge-score">${s.lowScore.length} 次</span>` : '—'}</td>
         <td style="text-align:center;font-weight:700;color:${minScore!==null&&minScore<60?'#c00':'#856404'}">${minScore!==null?minScore+'%':'—'}</td>` : ''}
       ${p.checkAbsent? `<td style="text-align:center">${s.absent.length ? `<span class="badge-absent">${s.absent.length} 次</span>` : '—'}</td>` : ''}
       <td>
-        ${s.hwMiss.map(r=>`<span class="detail-item detail-hw">📝 ${r.date} ${r.class}　${r.status}</span>`).join('')}
-        ${s.lowScore.map(r=>`<span class="detail-item detail-score">📉 ${r.date} ${r.class}${r.range?' ('+r.range+')':''} ${r.score}/${r.max}（${r.pct}%）</span>`).join('')}
-        ${s.absent.map(r=>`<span class="detail-item detail-absent">❌ ${r.date} ${r.class}　${r.status}</span>`).join('')}
+        ${s.hwMiss.map(r=>`<span class="detail-item detail-hw">📝 ${r.date} ${esc(r.class)}　${esc(r.status)}</span>`).join('')}
+        ${s.lowScore.map(r=>`<span class="detail-item detail-score">📉 ${r.date} ${esc(r.class)}${r.range?' ('+esc(r.range)+')':''} ${esc(r.score)}/${esc(r.max)}（${esc(r.pct)}%）</span>`).join('')}
+        ${s.absent.map(r=>`<span class="detail-item detail-absent">❌ ${r.date} ${esc(r.class)}　${esc(r.status)}</span>`).join('')}
       </td>
     </tr>`;
   });
@@ -2351,7 +2356,7 @@ function renderScheduleSetBar() {
         <label class="field-label" style="margin:0;min-width:64px">編輯課表</label>
         <select class="select-input" id="scheduleSetSel" onchange="switchEditingSet(this.value)"
           style="margin:0;flex:1;min-width:180px">
-          ${scheduleSets.map(x => `<option value="${x._id}" ${x._id===editingSetId?'selected':''}>
+          ${scheduleSets.map(x => `<option value="${esc(x._id)}" ${x._id===editingSetId?'selected':''}>
             ${esc(x.name)}${x._id===activeSetId?'　★ 生效中':''}
           </option>`).join('')}
         </select>
@@ -2367,11 +2372,11 @@ function renderScheduleSetBar() {
         </div>
         <div>
           <label class="field-label">適用起日</label>
-          <input type="date" class="field-input" id="setStart" value="${cur?.startDate||''}" style="margin:0">
+          <input type="date" class="field-input" id="setStart" value="${esc(cur?.startDate||'')}" style="margin:0">
         </div>
         <div>
           <label class="field-label">適用迄日</label>
-          <input type="date" class="field-input" id="setEnd" value="${cur?.endDate||''}" style="margin:0">
+          <input type="date" class="field-input" id="setEnd" value="${esc(cur?.endDate||'')}" style="margin:0">
         </div>
       </div>
       <div style="font-size:12px;color:var(--muted);margin-top:8px">
@@ -2382,7 +2387,7 @@ function renderScheduleSetBar() {
         <label class="field-label" style="margin:0">生效方式</label>
         <select class="select-input" id="scheduleModeSel" onchange="setScheduleMode(this.value)" style="margin:0;flex:1;min-width:220px">
           <option value="auto" ${scheduleConfig.mode!=='manual'?'selected':''}>自動：依今天的日期判斷</option>
-          ${scheduleSets.map(x => `<option value="m:${x._id}" ${scheduleConfig.mode==='manual'&&scheduleConfig.activeSetId===x._id?'selected':''}>
+          ${scheduleSets.map(x => `<option value="m:${esc(x._id)}" ${scheduleConfig.mode==='manual'&&scheduleConfig.activeSetId===x._id?'selected':''}>
             手動固定套用：${esc(x.name)}
           </option>`).join('')}
         </select>
@@ -2406,7 +2411,7 @@ function renderScheduleEditor() {
 
   const dayBtns = (cid, days) => WEEKDAYS_LIST.map(d => {
     const on = days.includes(d);
-    return `<button onclick="toggleScheduleDay('${cid}','${d}')" id="sched_${cid}_${d}"
+    return `<button ${journalAction('click','toggleScheduleDay',cid,d)} id="sched_${esc(cid)}_${d}"
       style="${on
         ? 'background:linear-gradient(135deg,var(--teal),#2ecc71);color:#0d1117;border:none;'
         : 'background:var(--surface3);color:var(--muted);border:1px solid var(--border);'}
@@ -2714,8 +2719,8 @@ window.openAdminEditModal = function(entryId) {
   document.getElementById('adminEditAttendance').innerHTML = sts.map(s=>{
     const st=normAtt(attMap[s]);
     return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-      <span style="min-width:60px;font-weight:700;font-size:14px">${s}</span>
-      <select id="adm_att_${s.replace(/\s/g,'_')}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
+      <span style="min-width:60px;font-weight:700;font-size:14px">${esc(s)}</span>
+      <select id="adm_att_${esc(s.replace(/\s/g,'_'))}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
         ${ATT_STATES.map(a=>`<option value="${a}"${a===st?' selected':''}>${ATT_LABELS[a]}</option>`).join('')}
       </select>
     </div>`;
@@ -2725,8 +2730,8 @@ window.openAdminEditModal = function(entryId) {
   document.getElementById('adminEditHomework').innerHTML = sts.map(s=>{
     const hw=journalHomework(entry,s) ?? 'good';
     return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-      <span style="min-width:60px;font-weight:700;font-size:14px">${s}</span>
-      <select id="adm_hw_${s.replace(/\s/g,'_')}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
+      <span style="min-width:60px;font-weight:700;font-size:14px">${esc(s)}</span>
+      <select id="adm_hw_${esc(s.replace(/\s/g,'_'))}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
         <option value="" disabled hidden>${JOURNAL_LEAVE_NA}</option>
         ${HW_STATES.map(h=>`<option value="${h}"${h===hw?' selected':''}>${HW_LABELS[h]}</option>`).join('')}
       </select>
@@ -2737,8 +2742,8 @@ window.openAdminEditModal = function(entryId) {
   document.getElementById('adminEditRating').innerHTML = sts.map(s=>{
     const r=journalRating(entry,s) ?? 0;
     return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-      <span style="min-width:60px;font-weight:700;font-size:14px">${s}</span>
-      <select id="adm_rat_${s.replace(/\s/g,'_')}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
+      <span style="min-width:60px;font-weight:700;font-size:14px">${esc(s)}</span>
+      <select id="adm_rat_${esc(s.replace(/\s/g,'_'))}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
         <option value="" disabled hidden>${JOURNAL_LEAVE_NA}</option>
         <option value="0"${r===0?' selected':''}>未評分</option>
         ${[1,2,3,4,5].map(i=>`<option value="${i}"${r===i?' selected':''}>${'⭐'.repeat(i)} ${i}分</option>`).join('')}
@@ -2768,7 +2773,7 @@ window.openAdminEditModal = function(entryId) {
     return `<div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
         <span style="font-size:13px;font-weight:700;color:var(--teal)">考試 ${ei+1}</span>
-        <input value="${ex.range||''}" placeholder="考試範圍"
+        <input value="${esc(ex.range||'')}" placeholder="考試範圍"
           id="adm_ex_range_${ei}"
           style="flex:1;min-width:120px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none">
         <span style="font-size:12px;color:var(--muted)">模式：${isGrade?'等第':'分數'}　滿分：${ex.maxScore||100}</span>
@@ -2776,9 +2781,9 @@ window.openAdminEditModal = function(entryId) {
       ${sts.map(s=>{
         const val=ex.scores?.[s]||'';
         const input=isGrade
-          ? `<select id="adm_sc_${ei}_${s.replace(/\s/g,'_')}" style="width:90px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:13px;cursor:pointer;outline:none"><option value="">—</option>${GRADES.map(g=>`<option value="${g}"${g===val?' selected':''}>${g}</option>`).join('')}</select>`
-          : `<input type="number" id="adm_sc_${ei}_${s.replace(/\s/g,'_')}" value="${val}" placeholder="—" min="0" style="width:72px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:14px;text-align:center;outline:none">`;
-        return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="min-width:60px;font-weight:700;font-size:14px">${s}</span>${input}</div>`;
+          ? `<select id="adm_sc_${ei}_${esc(s.replace(/\s/g,'_'))}" style="width:90px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:13px;cursor:pointer;outline:none"><option value="">—</option>${GRADES.map(g=>`<option value="${g}"${g===val?' selected':''}>${g}</option>`).join('')}</select>`
+          : `<input type="number" id="adm_sc_${ei}_${esc(s.replace(/\s/g,'_'))}" value="${esc(val)}" placeholder="—" min="0" style="width:72px;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:14px;text-align:center;outline:none">`;
+        return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="min-width:60px;font-weight:700;font-size:14px">${esc(s)}</span>${input}</div>`;
       }).join('')}
     </div>`;
   }).join('');
@@ -2907,8 +2912,8 @@ window.generateClassReport = function() {
   const className = normalizedEntries[0].className||classId;
   const teacherName = normalizedEntries[0].teacherName||'';
 
-  let html = `<div style="font-size:16px;font-weight:900;color:var(--purple);margin-bottom:4px">🏫 ${className}</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:16px">授課老師：${teacherName}　共 ${normalizedEntries.length} 筆記錄　${startStr||''}${startStr&&endStr?' ～ ':''}${endStr||''}</div>`;
+  let html = `<div style="font-size:16px;font-weight:900;color:var(--purple);margin-bottom:4px">🏫 ${esc(className)}</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:16px">授課老師：${esc(teacherName)}　共 ${normalizedEntries.length} 筆記錄　${startStr||''}${startStr&&endStr?' ～ ':''}${endStr||''}</div>`;
 
   html += buildAttTable(normalizedEntries, dates, allStus);
   html += buildHwTable(normalizedEntries, dates, allStus);
@@ -2940,7 +2945,7 @@ function buildRatingTable(es, dates, students) {
     const vals=es.map(e=>journalRating(e,s));
     const rated=vals.filter(v=>v>0);
     const avg=rated.length?(rated.reduce((a,b)=>a+b,0)/rated.length).toFixed(1):null;
-    t+=`<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
+    t+=`<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${esc(s)}</td>
       ${vals.map(v=>`<td style="padding:6px;border:1px solid var(--border);text-align:center;color:${v?RATING_COLORS[v]:'var(--muted)'}">${v===null?JOURNAL_LEAVE_NA:v?'⭐'.repeat(v):'-'}</td>`).join('')}
       <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${avg?RATING_COLORS[Math.round(parseFloat(avg))]:'var(--muted)'}">${avg?avg+'分':'-'}</td>
     </tr>`;
@@ -2949,17 +2954,17 @@ function buildRatingTable(es, dates, students) {
 }
 
 function adminBuildScoreTable(scoreEntries, students, examIdx, label) {
-  let t=`<div style="margin-bottom:20px"><div style="font-size:14px;font-weight:700;color:var(--teal);margin-bottom:10px">🏆 ${label}</div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+  let t=`<div style="margin-bottom:20px"><div style="font-size:14px;font-weight:700;color:var(--teal);margin-bottom:10px">🏆 ${esc(label)}</div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead><tr style="background:rgba(255,255,255,.06)">
       <th style="padding:8px 10px;text-align:left;border:1px solid var(--border)">學生</th>
-      ${scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];return `<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${esc(journalDateLabel(e))}<br><span style="font-size:10px;color:var(--muted)">${ex?.mode==='grade'?'等第':'滿分'+(ex?.maxScore||100)}</span></th>`;}).join('')}
+      ${scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];return `<th style="padding:8px 6px;border:1px solid var(--border);min-width:70px;text-align:center">${esc(journalDateLabel(e))}<br><span style="font-size:10px;color:var(--muted)">${ex?.mode==='grade'?'等第':'滿分'+esc(ex?.maxScore||100)}</span></th>`;}).join('')}
       <th style="padding:8px;border:1px solid var(--border);text-align:center">平均%</th>
     </tr></thead><tbody>`;
   students.forEach(s=>{
     const pcts=scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];const v=ex?.scores?.[s];if(!v)return null;if(GRADES.includes(String(v)))return null;return Math.round(parseFloat(v)/(ex.maxScore||100)*100);}).filter(p=>p!==null);
     const avg=pcts.length?Math.round(pcts.reduce((a,b)=>a+b,0)/pcts.length):null;
-    t+=`<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
-      ${scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];const v=ex?.scores?.[s];const has=v!==''&&v!=null;const isGrade=has&&GRADES.includes(String(v));if(isGrade){return `<td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${GRADE_COLORS[v]||'var(--text)'}">${v}</td>`;}const pct=has?Math.round(parseFloat(v)/(ex.maxScore||100)*100):null;const bg=!has?'':pct>=90?'rgba(86,204,178,.25)':pct>=60?'rgba(255,209,102,.2)':'rgba(255,107,107,.25)';const tc=!has?'var(--muted)':pct>=90?'#56ccb2':pct>=60?'#ffd166':'#ff6b6b';return `<td style="padding:8px;border:1px solid var(--border);text-align:center;background:${bg};color:${tc};font-weight:700">${has?`${v}<br><span style="font-size:10px">${pct}%</span>`:'—'}</td>`;}).join('')}
+    t+=`<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${esc(s)}</td>
+      ${scoreEntries.map(e=>{const ex=(e.exams||[])[examIdx];const v=ex?.scores?.[s];const has=v!==''&&v!=null;const isGrade=has&&GRADES.includes(String(v));if(isGrade){return `<td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${GRADE_COLORS[v]||'var(--text)'}">${esc(v)}</td>`;}const pct=has?Math.round(parseFloat(v)/(ex.maxScore||100)*100):null;const bg=!has?'':pct>=90?'rgba(86,204,178,.25)':pct>=60?'rgba(255,209,102,.2)':'rgba(255,107,107,.25)';const tc=!has?'var(--muted)':pct>=90?'#56ccb2':pct>=60?'#ffd166':'#ff6b6b';return `<td style="padding:8px;border:1px solid var(--border);text-align:center;background:${bg};color:${tc};font-weight:700">${has?`${esc(v)}<br><span style="font-size:10px">${pct}%</span>`:'—'}</td>`;}).join('')}
       <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:900;color:${avg===null?'var(--muted)':avg>=90?'#56ccb2':avg>=60?'#ffd166':'#ff6b6b'}">${avg!==null?avg+'%':'—'}</td>
     </tr>`;
   });
@@ -3031,7 +3036,7 @@ window.openMemberPanel = function(classId) {
                 ${m.type==='sub' ? '🔄 職務代理' : '👥 共同授課'}
               </span>
               ${m.type==='sub' ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">
-                ${m.from||'不限'} ～ ${m.to||'不限'}${on?'':'　·　已失效'}
+                ${esc(m.from||'不限')} ～ ${esc(m.to||'不限')}${on?'':'　·　已失效'}
               </div>` : ''}
             </div>
             <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="removeMember(${i})">移除</button>
@@ -3130,31 +3135,31 @@ function renderPromoteClassList() {
 
   el.innerHTML = Object.values(byTeacher).map(g => `
     <div style="margin-bottom:16px;">
-      <div style="font-size:12px;font-weight:700;color:var(--muted);letter-spacing:1px;margin-bottom:8px;">👤 ${g.name}</div>
+      <div style="font-size:12px;font-weight:700;color:var(--muted);letter-spacing:1px;margin-bottom:8px;">👤 ${esc(g.name)}</div>
       ${g.classes.map(c => {
         const isArchived = c.archived;
         return `<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:${isArchived?'rgba(255,255,255,.03)':'rgba(255,255,255,.05)'};border:1px solid ${isArchived?'var(--border)':'rgba(86,204,178,.15)'};border-radius:10px;margin-bottom:6px;opacity:${isArchived?'.5':'1'}">
           <div style="flex:1">
-            <span style="font-size:14px;font-weight:700">${c.name}</span>
+            <span style="font-size:14px;font-weight:700">${esc(c.name)}</span>
             ${isArchived?'<span style="margin-left:8px;font-size:11px;background:rgba(255,255,255,.1);border-radius:10px;padding:2px 8px;color:var(--muted)">已封存</span>':''}
             <div style="font-size:12px;color:var(--muted);margin-top:2px">${(c.students||[]).length}人：${(c.students||[]).slice(0,4).join('、')}${(c.students||[]).length>4?'…':''}</div>
             ${(c.members||[]).length ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px">
               ${c.members.map(m => {
                 const on = m.type!=='sub' || ((!m.from||m.from<=todayISO()) && (!m.to||todayISO()<=m.to));
                 const col = m.type==='sub' ? 'var(--yellow)' : 'var(--purple)';
-                return `<span style="font-size:11px;font-weight:700;border-radius:20px;padding:2px 9px;background:${col}1f;color:${col};opacity:${on?1:.4}">
+                return `<span style="font-size:11px;font-weight:700;border-radius:20px;padding:2px 9px;background:${esc(col)}1f;color:${esc(col)};opacity:${on?1:.4}">
                   ${m.type==='sub'?'🔄':'👥'} ${esc(m.teacherName)}${m.type==='sub'&&m.to?`（至 ${m.to}）`:''}${on?'':'　已失效'}
                 </span>`;
               }).join('')}
             </div>` : ''}
           </div>
           ${!isArchived ? `
-            <button onclick="openAdminClassModal('${c._id}')" style="background:rgba(255,255,255,.07);border:1px solid var(--border);border-radius:8px;padding:7px 12px;color:var(--muted);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">✏️ 編輯</button>
-            <button onclick="openMemberPanel('${c._id}')" style="background:rgba(123,97,255,.15);border:1px solid rgba(123,97,255,.3);border-radius:8px;padding:7px 12px;color:var(--purple);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">👥 協作</button>
-            <button onclick="openPromotePanel('${c._id}')" style="background:linear-gradient(135deg,var(--teal),#2ecc71);border:none;border-radius:8px;padding:7px 14px;color:#0d1117;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">🎓 升班</button>
-            <button onclick="archiveClass('${c._id}','${c.name.replace(/'/g,"\\'")}') " style="background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.3);border-radius:8px;padding:7px 12px;color:var(--red);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">📦 封存</button>
+            <button ${journalAction('click','openAdminClassModal',c._id)} style="background:rgba(255,255,255,.07);border:1px solid var(--border);border-radius:8px;padding:7px 12px;color:var(--muted);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">✏️ 編輯</button>
+            <button ${journalAction('click','openMemberPanel',c._id)} style="background:rgba(123,97,255,.15);border:1px solid rgba(123,97,255,.3);border-radius:8px;padding:7px 12px;color:var(--purple);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">👥 協作</button>
+            <button ${journalAction('click','openPromotePanel',c._id)} style="background:linear-gradient(135deg,var(--teal),#2ecc71);border:none;border-radius:8px;padding:7px 14px;color:#0d1117;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">🎓 升班</button>
+            <button ${journalAction('click','archiveClass',c._id,c.name)} style="background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.3);border-radius:8px;padding:7px 12px;color:var(--red);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">📦 封存</button>
           ` : `
-            <button onclick="unarchiveClass('${c._id}','${c.name.replace(/'/g,"\\'")}') " style="background:rgba(255,255,255,.07);border:1px solid var(--border);border-radius:8px;padding:7px 12px;color:var(--muted);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">🔓 解封</button>
+            <button ${journalAction('click','unarchiveClass',c._id,c.name)} style="background:rgba(255,255,255,.07);border:1px solid var(--border);border-radius:8px;padding:7px 12px;color:var(--muted);font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">🔓 解封</button>
           `}
         </div>`;
       }).join('')}
@@ -3176,7 +3181,7 @@ window.openPromotePanel = function(classId) {
   // Teacher select
   const tSel = document.getElementById('promoteNewTeacher');
   tSel.innerHTML = '<option value="">-- 沿用原老師 --</option>' +
-    teachers.map(t=>`<option value="${t.userId}"${t.userId===cls.teacherId?' selected':''}>${t.name}</option>`).join('');
+    teachers.map(t=>`<option value="${esc(t.userId)}"${t.userId===cls.teacherId?' selected':''}>${esc(t.name)}</option>`).join('');
 
   // Student list (editable)
   renderPromoteStudents([...cls.students]);
@@ -3191,7 +3196,7 @@ function renderPromoteStudents(list) {
   const el = document.getElementById('promoteStudentList');
   el.innerHTML = promoteStudents.map((s,i) => `
     <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
-      <input value="${s}" placeholder="學生姓名"
+      <input value="${esc(s)}" placeholder="學生姓名"
         style="flex:1;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:8px 10px;color:var(--text);font-family:inherit;font-size:14px;outline:none"
         oninput="promoteStudents[${i}]=this.value">
       <button onclick="removePromoteStudent(${i})" style="background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.3);border-radius:8px;padding:6px 10px;color:var(--red);font-family:inherit;cursor:pointer;font-size:13px;">✕</button>
@@ -3288,8 +3293,8 @@ function populateTransferSelects() {
   const activeCls = allClasses.filter(c=>!c.archived);
   const cSel = document.getElementById('transferClassSelect');
   const tSel = document.getElementById('transferTeacherSelect');
-  cSel.innerHTML = '<option value="">-- 選擇班級 --</option>'+activeCls.map(c=>`<option value="${c._id}">${c.name}（${teachers.find(t=>t.userId===c.teacherId)?.name||c.teacherId}）</option>`).join('');
-  tSel.innerHTML = '<option value="">-- 選擇新老師 --</option>'+teachers.map(t=>`<option value="${t.userId}">${t.name}</option>`).join('');
+  cSel.innerHTML = '<option value="">-- 選擇班級 --</option>'+activeCls.map(c=>`<option value="${esc(c._id)}">${esc(c.name)}（${esc(teachers.find(t=>t.userId===c.teacherId)?.name||c.teacherId)}）</option>`).join('');
+  tSel.innerHTML = '<option value="">-- 選擇新老師 --</option>'+teachers.map(t=>`<option value="${esc(t.userId)}">${esc(t.name)}</option>`).join('');
 }
 
 window.transferClass = async function(mode) {
@@ -3344,14 +3349,14 @@ function renderTeachers() {
   document.getElementById('teacherList').innerHTML = teachers.length ? teachers.map(t=>`
     <div class="teacher-card">
       <div class="teacher-info">
-        <div class="teacher-name-big">${t.name}</div>
-        <div class="teacher-meta">帳號：${t.userId}　日誌：${allEntries.filter(e=>e.teacherId===t.userId).length} 筆${(t.aliases||[]).length?`　點名表姓名：${esc(t.aliases.join('、'))}`:''}${t.mustChangePassword?'　<span class="tag tag-yellow">登入會提醒改密碼</span>':''}</div>
+        <div class="teacher-name-big">${esc(t.name)}</div>
+        <div class="teacher-meta">帳號：${esc(t.userId)}　日誌：${allEntries.filter(e=>e.teacherId===t.userId).length} 筆${(t.aliases||[]).length?`　點名表姓名：${esc(t.aliases.join('、'))}`:''}${t.mustChangePassword?'　<span class="tag tag-yellow">登入會提醒改密碼</span>':''}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-ghost btn-sm" title="點名表上印的姓名與帳號不同時，在這裡設定以便匯入時自動對應" onclick="setTeacherAliases('${t._id}')">🏷 點名表姓名</button>
-        <button class="btn btn-ghost btn-sm" onclick="renameTeacher('${t._id}','${t.userId}','${t.name.replace(/'/g,"\\'")}')">✏️ 改名</button>
-        <button class="btn btn-ghost btn-sm" onclick="resetPassword('${t._id}','${t.name}')">🔑 重設密碼</button>
-        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="promptDelete('${t._id}','${t.name}')">🗑 刪除</button>
+        <button class="btn btn-ghost btn-sm" title="點名表上印的姓名與帳號不同時，在這裡設定以便匯入時自動對應" ${journalAction('click','setTeacherAliases',t._id)}>🏷 點名表姓名</button>
+        <button class="btn btn-ghost btn-sm" ${journalAction('click','renameTeacher',t._id,t.userId,t.name)}>✏️ 改名</button>
+        <button class="btn btn-ghost btn-sm" ${journalAction('click','resetPassword',t._id,t.name)}>🔑 重設密碼</button>
+        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','promptDelete',t._id,t.name)}>🗑 刪除</button>
       </div>
     </div>`).join('') : '<div class="empty"><div class="empty-icon">👤</div><div>尚無老師帳號</div></div>';
 }
@@ -3408,7 +3413,7 @@ async function renderBackupAdmins() {
     box.innerHTML = list.length ? list.map(a => `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border);font-size:13px">
         <span>📧 ${esc(a.email)}${a._id===currentUser.uid?' <span class="tag tag-green">目前登入</span>':''}</span>
-        <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="removeBackupAdmin('${a._id}','${esc(a.email)}')">移除</button>
+        <button class="btn btn-ghost btn-sm" style="color:var(--red)" ${journalAction('click','removeBackupAdmin',a._id,a.email)}>移除</button>
       </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">尚未設定。建議至少建一個，否則主管密碼忘了只能到 Firebase 主控台處理。</div>';
   } catch(e) { box.innerHTML = `<div style="font-size:12px;color:var(--red)">❌ ${esc(authErrMsg(e))}（規則可能尚未更新）</div>`; }
 }
@@ -3528,6 +3533,76 @@ function esc(v) {
     .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 window.esc = esc;
+
+// Only this fixed set of UI handlers may receive arguments from a generated control.
+const journalActions = new Set([
+  'adminToggle',
+  'archiveClass',
+  'ctDeleteContact',
+  'ctDeleteStudent',
+  'ctOpenForm',
+  'ctOpenStudentModal',
+  'ctRemoveMyStudent',
+  'ctResolveFlag',
+  'ctRestoreSnapshot',
+  'ctTogglePair',
+  'ctToggleStudent',
+  'ctToggleStudentActive',
+  'cycleAtt',
+  'deleteArchive',
+  'deleteClass',
+  'deleteClosure',
+  'deleteTask',
+  'downloadArchive',
+  'onExMaxChange',
+  'openAdminClassModal',
+  'openAdminEditModal',
+  'openClassModal',
+  'openMemberPanel',
+  'openPhotoView',
+  'openPromotePanel',
+  'openTaskUpload',
+  'pickAdminStudent',
+  'promptDelete',
+  'removeBackupAdmin',
+  'removeExam',
+  'renameTeacher',
+  'resetPassword',
+  'restoreArchive',
+  'reviewClosure',
+  'reviewSub',
+  'selectStudent',
+  'setRating',
+  'setTeacherAliases',
+  'toggleClassCheck',
+  'toggleExamMode',
+  'toggleScheduleDay',
+  'toggleTaskDetail',
+  'toggleTaskStatus',
+  'toggleTeacherClasses',
+  'unarchiveClass',
+  'updateExamRange',
+  'updateExamScore',
+]);
+function journalAction(type, name, ...args) {
+  return `data-journal-${type}="${name}" data-journal-args="${esc(JSON.stringify(args))}"`;
+}
+for (const type of ['click','change','input','focusout']) {
+  document.addEventListener(type, event => {
+    const attr = 'data-journal-' + type;
+    const control = event.target.closest?.('['+attr+']');
+    if (!control || control.disabled) return;
+    const name = control.getAttribute(attr);
+    if (!journalActions.has(name) || typeof window[name] !== 'function') return;
+    let args;
+    try { args = JSON.parse(control.dataset.journalArgs); } catch { return; }
+    if (!Array.isArray(args)) return;
+    if (name === 'ctTogglePair') args.push(control.checked);
+    if (name === 'updateExamRange') args.push(control.value);
+    window[name](...args);
+  });
+}
+
 
 // ── State ──
 let allTasks       = [];   // admin: 所有任務
@@ -3795,7 +3870,7 @@ window.renderTeacherTasks = async function() {
         <div style="flex:1;min-width:200px">
           <div style="font-size:15px;font-weight:700;margin-bottom:4px">${esc(t.title)}</div>
           <div style="font-size:12px;color:var(--muted);line-height:1.6">
-            ${t.dueDate ? `截止：${t.dueDate}　` : ''}每班需 ${need} 張
+            ${t.dueDate ? `截止：${esc(t.dueDate)}　` : ''}每班需 ${need} 張
           </div>
           ${hasHomeworkReminder(t,subs,user.id)?'<p class="la-reminder">主管催繳：請完成未繳交的作業抽查。</p>':''}
           ${myTargets.length ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:5px">
@@ -3810,7 +3885,7 @@ window.renderTeacherTasks = async function() {
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">
           <span class="badge" style="background:${color}22;color:${color};border:1px solid ${color}55">${state}</span>
-          <button class="btn btn-teal btn-sm" onclick="openTaskUpload('${t._id}')">📷 上傳作業</button>
+          <button class="btn btn-teal btn-sm" ${journalAction('click','openTaskUpload',t._id)}>📷 上傳作業</button>
         </div>
       </div>
       ${subs.length ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
@@ -3825,7 +3900,7 @@ window.renderTeacherTasks = async function() {
               const src = p.kind==='url' ? p.url : (taskPhotoCache[p.id]||'');
               const key = p.kind==='url' ? p.url : p.id;
               return src
-                ? `<img src="${src}" onclick="openPhotoView('${p.kind}','${esc(key)}')" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:zoom-in">`
+                ? `<img src="${esc(src)}" ${journalAction('click','openPhotoView',p.kind,key)} style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:zoom-in">`
                 : '';
             }).join('')}
           </div>${s.reviewNote ? `<div style="font-size:12px;color:var(--red);padding-bottom:6px">主管備註：${esc(s.reviewNote)}</div>` : ''}`;
@@ -3861,7 +3936,7 @@ window.openTaskUpload = function(taskId) {
       <label class="field-label">班級${allowedIds ? '（本次抽查指定）' : ''}</label>
       <select class="select-input" id="taskClassSel" onchange="renderTaskStudentSel()" style="margin-bottom:12px">
         <option value="">-- 請選擇班級 --</option>
-        ${selectable.map(c => `<option value="${c._id}">${esc(c.name)}</option>`).join('')}
+        ${selectable.map(c => `<option value="${esc(c._id)}">${esc(c.name)}</option>`).join('')}
       </select>
 
       <label class="field-label">學生（選填，可只上傳全班一組）</label>
@@ -4114,9 +4189,9 @@ window.renderAdminTasks = async function() {
           </div>
         </div>
         <div style="display:flex;gap:6px">
-          <button class="btn btn-ghost btn-sm" onclick="toggleTaskDetail('${t._id}')">📂 檢視</button>
-          <button class="btn btn-ghost btn-sm" onclick="toggleTaskStatus('${t._id}')">${t.status==='closed'?'♻️ 重啟':'🔒 結束'}</button>
-          <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="deleteTask('${t._id}','${esc(t.title)}')">🗑</button>
+          <button class="btn btn-ghost btn-sm" ${journalAction('click','toggleTaskDetail',t._id)}>📂 檢視</button>
+          <button class="btn btn-ghost btn-sm" ${journalAction('click','toggleTaskStatus',t._id)}>${t.status==='closed'?'♻️ 重啟':'🔒 結束'}</button>
+          <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','deleteTask',t._id,t.title)}>🗑</button>
         </div>
       </div>
       ${subsVerified?`<div style="display:flex;align-items:center;gap:10px">
@@ -4126,7 +4201,7 @@ window.renderAdminTasks = async function() {
         <div style="font-size:12px;font-weight:700;color:${barCol};min-width:78px;text-align:right">${doneN}/${target.length} ${t.targets?.length?'班':'位老師'}已交齊</div>
       </div>`:''}
       <div data-assignment-control></div>
-      <div id="taskDetail_${t._id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)"></div>
+      <div id="taskDetail_${esc(t._id)}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)"></div>
     </div>`;
   }).join('');
   el.querySelectorAll('[data-assignment-control]').forEach((host,i)=>{
@@ -4158,7 +4233,7 @@ function renderTaskAssigneePicker() {
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
         <span style="font-size:13px;font-weight:700">${esc(t.name)}</span>
         <button class="btn btn-ghost btn-sm" style="padding:2px 10px;font-size:11px"
-          onclick="toggleTeacherClasses('${esc(t.userId)}')">切換全部</button>
+          ${journalAction('click','toggleTeacherClasses',t.userId)}>切換全部</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:4px">
         ${mine.map(c => `
@@ -4290,14 +4365,14 @@ window.toggleTaskDetail = async function(taskId) {
             const src = p.kind==='url' ? p.url : (taskPhotoCache[p.id]||'');
             const key = p.kind==='url' ? p.url : p.id;
             return src
-              ? `<img src="${src}" onclick="openPhotoView('${p.kind}','${esc(key)}')" title="點擊放大" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in">`
+              ? `<img src="${esc(src)}" ${journalAction('click','openPhotoView',p.kind,key)} title="點擊放大" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in">`
               : `<div style="width:96px;height:96px;border-radius:8px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)">載入失敗</div>`;
           }).join('') || '<span style="font-size:12px;color:var(--muted)">無照片</span>'}
         </div>
         ${s.reviewNote ? `<div style="font-size:12px;color:var(--red);margin-bottom:8px">主管備註：${esc(s.reviewNote)}</div>` : ''}
         <div style="display:flex;gap:8px">
-          <button class="btn btn-teal btn-sm" onclick="reviewSub('${s._id}','approved')">✅ 通過</button>
-          <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="reviewSub('${s._id}','rejected')">❗ 要求補件</button>
+          <button class="btn btn-teal btn-sm" ${journalAction('click','reviewSub',s._id,'approved')}>✅ 通過</button>
+          <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','reviewSub',s._id,'rejected')}>❗ 要求補件</button>
         </div>
       </div>`;
     }).join('') : '<div style="font-size:13px;color:var(--muted)">尚無老師繳交</div>'}`;
@@ -4643,8 +4718,8 @@ window.renderResetPanel = async function() {
       ${Object.entries(RESET_TARGETS).map(([k,v]) => `
         <label style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface3);border:1px solid var(--border);border-radius:8px;margin-bottom:6px;font-size:13px;cursor:pointer">
           <input type="checkbox" class="resetTarget" value="${k}" style="accent-color:var(--yellow)">
-          <span>${v.label}</span>
-          <span style="margin-left:auto;font-size:11px;color:var(--muted)">${v.cols.join(' / ')}</span>
+          <span>${esc(v.label)}</span>
+          <span style="margin-left:auto;font-size:11px;color:var(--muted)">${esc(v.cols.join(' / '))}</span>
         </label>`).join('')}
     </div>
 
@@ -4661,18 +4736,18 @@ window.renderResetPanel = async function() {
             <div style="flex:1;min-width:180px">
               <div style="font-size:14px;font-weight:700">${esc(a.name)}</div>
               <div style="font-size:12px;color:var(--muted);margin-top:3px">
-                ${new Date(a.createdAt).toLocaleString('zh-TW')}　共 ${a.totalDocs||0} 筆
+                ${new Date(a.createdAt).toLocaleString('zh-TW')}　共 ${esc(a.totalDocs||0)} 筆
                 ${a.cleared ? '' : '　·　未清空'}
               </div>
               <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">
                 ${Object.entries(a.counts||{}).filter(([,n])=>n>0).map(([col,n]) =>
-                  `<span style="font-size:11px;background:rgba(255,255,255,.07);border-radius:20px;padding:2px 9px;color:var(--muted)">${col} ${n}</span>`).join('')}
+                  `<span style="font-size:11px;background:rgba(255,255,255,.07);border-radius:20px;padding:2px 9px;color:var(--muted)">${esc(col)} ${esc(n)}</span>`).join('')}
               </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-ghost btn-sm" onclick="downloadArchive('${a._id}')">⬇️ 下載</button>
-              <button class="btn btn-ghost btn-sm" onclick="restoreArchive('${a._id}')">♻️ 還原</button>
-              <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="deleteArchive('${a._id}')">🗑</button>
+              <button class="btn btn-ghost btn-sm" ${journalAction('click','downloadArchive',a._id)}>⬇️ 下載</button>
+              <button class="btn btn-ghost btn-sm" ${journalAction('click','restoreArchive',a._id)}>♻️ 還原</button>
+              <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','deleteArchive',a._id)}>🗑</button>
             </div>
           </div>
         </div>`).join('')
@@ -4919,7 +4994,7 @@ window.openTeacherClosure = function() {
 
       <label class="field-label">班級</label>
       <select class="select-input" id="closureClass" style="margin-bottom:12px">
-        ${myClasses.map(c => `<option value="${c._id}">${esc(c.name)}</option>`).join('')}
+        ${myClasses.map(c => `<option value="${esc(c._id)}">${esc(c.name)}</option>`).join('')}
       </select>
 
       <label class="field-label">停課原因</label>
@@ -4953,7 +5028,7 @@ async function renderMyClosures() {
     ${mine.slice(0,8).map(c => {
       const st = CLOSURE_STATUS[c.status] || CLOSURE_STATUS.pending;
       return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;font-size:12px;flex-wrap:wrap">
-        <span style="color:var(--muted)">${closureRangeText(c)}　${esc(closureScopeText(c))}${c.reason?'　'+esc(c.reason):''}</span>
+        <span style="color:var(--muted)">${esc(closureRangeText(c))}　${esc(closureScopeText(c))}${c.reason?'　'+esc(c.reason):''}</span>
         <span style="background:${st.color}22;color:${st.color};border-radius:20px;padding:2px 10px;font-weight:700">${st.label}</span>
       </div>${c.reviewNote?`<div style="font-size:11px;color:var(--red);padding-bottom:6px">主管：${esc(c.reviewNote)}</div>`:''}`;
     }).join('')}`;
@@ -5000,11 +5075,11 @@ window.renderClosureAdmin = async function() {
       <div style="font-size:13px;font-weight:700;color:var(--yellow);margin-bottom:10px">⏳ 待確認的停課申請（${pending.length}）</div>
       ${pending.map(c => `
         <div style="background:var(--surface3);border:1px solid var(--border);border-radius:10px;padding:11px;margin-bottom:8px">
-          <div style="font-size:13px;font-weight:700;margin-bottom:3px">${closureRangeText(c)}　${esc(closureScopeText(c))}</div>
+          <div style="font-size:13px;font-weight:700;margin-bottom:3px">${esc(closureRangeText(c))}　${esc(closureScopeText(c))}</div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:9px">${esc(c.reason||'')}　·　${esc(c.createdByName||'')} 申請</div>
           <div style="display:flex;gap:8px">
-            <button class="btn btn-teal btn-sm" onclick="reviewClosure('${c._id}','approved')">✅ 確認</button>
-            <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="reviewClosure('${c._id}','rejected')">❌ 駁回</button>
+            <button class="btn btn-teal btn-sm" ${journalAction('click','reviewClosure',c._id,'approved')}>✅ 確認</button>
+            <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','reviewClosure',c._id,'rejected')}>❌ 駁回</button>
           </div>
         </div>`).join('')}
     </div>` : ''}
@@ -5022,7 +5097,7 @@ window.renderClosureAdmin = async function() {
       </select>
       <div id="admClosureClasses" style="display:none;margin-bottom:10px;max-height:180px;overflow-y:auto">
         ${active.map(c => `<label style="display:inline-flex;align-items:center;gap:6px;background:var(--surface3);border:1px solid var(--border);border-radius:20px;padding:6px 12px;font-size:13px;cursor:pointer;margin:3px">
-          <input type="checkbox" class="admClosureCls" value="${c._id}" style="accent-color:var(--teal)">${esc(c.name)}
+          <input type="checkbox" class="admClosureCls" value="${esc(c._id)}" style="accent-color:var(--teal)">${esc(c.name)}
         </label>`).join('') || '<div style="font-size:12px;color:var(--muted)">尚無班級</div>'}
       </div>
       <label class="field-label">停課原因</label>
@@ -5035,11 +5110,11 @@ window.renderClosureAdmin = async function() {
       const st = CLOSURE_STATUS[c.status] || CLOSURE_STATUS.approved;
       return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:10px;margin-bottom:6px;flex-wrap:wrap">
         <div style="flex:1;min-width:180px">
-          <div style="font-size:13px;font-weight:700">${closureRangeText(c)}　${esc(closureScopeText(c))}</div>
+          <div style="font-size:13px;font-weight:700">${esc(closureRangeText(c))}　${esc(closureScopeText(c))}</div>
           <div style="font-size:12px;color:var(--muted)">${esc(c.reason||'')}${c.createdByName?`　·　${esc(c.createdByName)}`:''}</div>
         </div>
         <span style="background:${st.color}22;color:${st.color};border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700">${st.label}</span>
-        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" onclick="deleteClosure('${c._id}')">🗑</button>
+        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','deleteClosure',c._id)}>🗑</button>
       </div>`;
     }).join('') : '<div style="font-size:13px;color:var(--muted)">尚無停課記錄</div>'}`;
 };
@@ -5122,10 +5197,10 @@ window.openPhotoView = function(kind, key) {
   }
 
   ov.innerHTML = `
-    <img src="${src}" style="max-width:100%;max-height:84vh;object-fit:contain;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,.6);cursor:default">
+    <img src="${esc(src)}" style="max-width:100%;max-height:84vh;object-fit:contain;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,.6);cursor:default">
     <button onclick="closePhotoView()" aria-label="關閉"
       style="position:absolute;top:18px;right:22px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer;line-height:1;">✕</button>
-    <a href="${src}" download="作業抽查.jpg"
+    <a href="${esc(src)}" download="作業抽查.jpg"
       style="position:absolute;bottom:24px;left:50%;transform:translateX(-50%);background:rgba(255,255,255,.15);color:#fff;text-decoration:none;border-radius:20px;padding:9px 22px;font-size:13px;font-weight:700;">⬇️ 下載原圖</a>`;
   ov.style.display = 'flex';
   document.body.style.overflow = 'hidden';
@@ -5236,4 +5311,4 @@ window.runMigration = async function() {
 
 
 // ── 供 js/contacts.js 使用 ──
-export { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO };
+export { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO };

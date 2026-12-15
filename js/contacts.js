@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, query, setDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-leave-participation";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-journal-safe-text";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -411,8 +411,8 @@ function ctHistoryHtml(list, canEdit, showTeacher) {
           ${showTeacher ? `<span style="color:var(--muted);font-size:11px;margin-left:4px">${esc(c.teacherName||c.teacherId)}</span>` : ''}
         </div>
         ${canEdit ? `<div style="display:flex;gap:6px">
-          <button class="btn btn-ghost btn-sm" onclick="ctOpenForm('${c.studentId}','${c._id}')">✏️</button>
-          <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="ctDeleteContact('${c._id}')">🗑</button></div>` : ''}
+          <button class="btn btn-ghost btn-sm" ${journalAction('click','ctOpenForm',c.studentId,c._id)}>✏️</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--red)" ${journalAction('click','ctDeleteContact',c._id)}>🗑</button></div>` : ''}
       </div>
       <div style="white-space:pre-wrap;margin-top:4px;line-height:1.6">${esc(c.content)}</div>
       ${c.followUp ? `<div style="color:var(--yellow);margin-top:4px">📌 待追蹤：${esc(c.followUp)}</div>` : ''}
@@ -485,7 +485,7 @@ function ctStudentCard(s, from, to, showClasses) {
   const owes = overdue < ctPeriodYm(today);
   const open = ctOpenStudentId === s._id;
   return `<div class="card" style="padding:12px 14px;margin-bottom:8px;border-left:3px solid ${done?'var(--teal)':'var(--red)'}">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer" onclick="ctToggleStudent('${s._id}')">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer" ${journalAction('click','ctToggleStudent',s._id)}>
       <div>
         <div style="font-weight:700;font-size:15px">${esc(s.name)}
           <span class="tag ${done?'tag-green':'tag-red'}" style="margin-left:6px">${done?'已填':(tries?`未填（已嘗試 ${tries} 次）`:'未填')}</span>
@@ -497,9 +497,9 @@ function ctStudentCard(s, from, to, showClasses) {
         <div style="font-size:11px;color:var(--muted);margin-top:3px">最近電訪：${last ? esc(last.date)+'　'+esc(CT_METHODS[last.method]||'') : '尚無'}　共 ${mine.length} 筆</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center">
-        <button class="btn btn-ghost btn-sm" title="編輯學生資料" onclick="event.stopPropagation();ctOpenStudentModal('${s._id}')">✏️</button>
-        <button class="btn btn-ghost btn-sm" title="從我的名單移除" style="color:var(--red)" onclick="event.stopPropagation();ctRemoveMyStudent('${s._id}')">🗑</button>
-        <button class="btn btn-teal btn-sm" onclick="event.stopPropagation();ctOpenForm('${s._id}')">＋ 新增電訪</button>
+        <button class="btn btn-ghost btn-sm" title="編輯學生資料" ${journalAction('click','ctOpenStudentModal',s._id)}>✏️</button>
+        <button class="btn btn-ghost btn-sm" title="從我的名單移除" style="color:var(--red)" ${journalAction('click','ctRemoveMyStudent',s._id)}>🗑</button>
+        <button class="btn btn-teal btn-sm" ${journalAction('click','ctOpenForm',s._id)}>＋ 新增電訪</button>
       </div>
     </div>
     ${open ? ctHistoryHtml(mine, true, false) : ''}
@@ -750,11 +750,11 @@ window.ctRenderPairs = function() {
       <td style="font-weight:700;white-space:nowrap">${esc(s.name)}${nameCount[s.name]>1?' <span class="tag tag-yellow" title="名冊裡有同名學生">同名</span>':''}${s.active===false?' <span class="tag tag-red">停用</span>':''}</td>
       <td style="font-size:12px;color:var(--muted)">${esc((s.sourceClasses||[]).join('、'))}</td>
       <td style="font-size:12px">${(s.phones||[]).map(esc).join('<br>')}</td>
-      ${teachers.map(t => `<td style="text-align:center"><input type="checkbox" style="accent-color:var(--purple);width:16px;height:16px;cursor:pointer" ${(s.teacherIds||[]).includes(t.userId)?'checked':''} onchange="ctTogglePair('${s._id}','${esc(t.userId)}',this.checked)"></td>`).join('')}
+      ${teachers.map(t => `<td style="text-align:center"><input type="checkbox" style="accent-color:var(--purple);width:16px;height:16px;cursor:pointer" ${(s.teacherIds||[]).includes(t.userId)?'checked':''} ${journalAction('change','ctTogglePair',s._id,t.userId)}></td>`).join('')}
       <td style="white-space:nowrap;text-align:right">
-        <button class="btn btn-ghost btn-sm" onclick="ctOpenStudentModal('${s._id}')">✏️</button>
-        <button class="btn btn-ghost btn-sm" title="${s.active===false?'啟用':'停用'}" onclick="ctToggleStudentActive('${s._id}')">${s.active===false?'✅':'🚫'}</button>
-        <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="ctDeleteStudent('${s._id}')">🗑</button>
+        <button class="btn btn-ghost btn-sm" ${journalAction('click','ctOpenStudentModal',s._id)}>✏️</button>
+        <button class="btn btn-ghost btn-sm" title="${s.active===false?'啟用':'停用'}" ${journalAction('click','ctToggleStudentActive',s._id)}>${s.active===false?'✅':'🚫'}</button>
+        <button class="btn btn-ghost btn-sm" style="color:var(--red)" ${journalAction('click','ctDeleteStudent',s._id)}>🗑</button>
       </td>
     </tr>`).join('') + '</tbody></table></div>';
 };
@@ -924,9 +924,9 @@ window.ctAdminRenderRecords = function() {
           ${c.lastEditedName?`<span style="color:var(--muted);font-size:11px;margin-left:6px">（${esc(c.lastEditedName)} 編輯）</span>`:''}
         </div>
         <div style="display:flex;gap:6px">
-          ${c.flag ? (c.flagResolvedAt ? `<button class="btn btn-ghost btn-sm" onclick="ctResolveFlag('${c._id}',false)">↩ 改回待處理</button>` : `<button class="btn btn-teal btn-sm" onclick="ctResolveFlag('${c._id}',true)">✓ 已處理</button>`) : ''}
-          <button class="btn btn-ghost btn-sm" onclick="ctOpenForm('${c.studentId}','${c._id}')">✏️</button>
-          <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="ctDeleteContact('${c._id}')">🗑</button>
+          ${c.flag ? (c.flagResolvedAt ? `<button class="btn btn-ghost btn-sm" ${journalAction('click','ctResolveFlag',c._id,false)}>↩ 改回待處理</button>` : `<button class="btn btn-teal btn-sm" ${journalAction('click','ctResolveFlag',c._id,true)}>✓ 已處理</button>`) : ''}
+          <button class="btn btn-ghost btn-sm" ${journalAction('click','ctOpenForm',c.studentId,c._id)}>✏️</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--red)" ${journalAction('click','ctDeleteContact',c._id)}>🗑</button>
         </div>
       </div>
       <div style="white-space:pre-wrap;margin-top:6px;font-size:13px;line-height:1.6">${esc(c.content)}</div>
@@ -1136,7 +1136,7 @@ window.ctRenderSnapshots = async function() {
     box.innerHTML = all.length ? all.map(x => `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border);font-size:12px">
         <span>${esc(new Date(x.createdAt).toLocaleString('zh-TW'))}　${esc(x.label||'')}　<span style="color:var(--muted)">${x.count} 位</span></span>
-        <button class="btn btn-ghost btn-sm" onclick="ctRestoreSnapshot('${x._id}')">↩ 還原到這份</button>
+        <button class="btn btn-ghost btn-sm" ${journalAction('click','ctRestoreSnapshot',x._id)}>↩ 還原到這份</button>
       </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">尚無快照（第一次匯入時會自動建立）</div>';
   } catch(e) { box.innerHTML = `<div style="font-size:12px;color:var(--red)">❌ ${esc(authErrMsg(e))}（規則可能尚未更新）</div>`; }
 };
