@@ -50,6 +50,16 @@ const {doc,getDoc,setDoc,updateDoc}=require('firebase/firestore');
       await assertFails(updateDoc(target(lead,dkey),duty(['學生甲'],[])));
     }
     await assertFails(setDoc(target(lead,'daily_'+d+'_normal'),{...base,classId:'normal'}));
+    const admin=env.authenticatedContext('admin',{email:'admin@bhcs.local'}).firestore();
+    const cls=(db,id)=>doc(db,'classes',id);
+    await assertFails(updateDoc(cls(lead,'normal'),{dutyExempt:true}));
+    await assertSucceeds(updateDoc(cls(admin,'normal'),{dutyExempt:true,weeklyQuizExempt:false}));
+    await assertSucceeds(setDoc(target(lead,'daily_'+d+'_normal'),{...base,classId:'normal'}));
+    await assertSucceeds(updateDoc(cls(admin,'c1'),{dutyExempt:true}));
+    await assertSucceeds(updateDoc(target(lead),{notes:'既有值日生保留'}));
+    await assertSucceeds(updateDoc(cls(admin,'skip1'),{dutyExempt:false}));
+    await assertFails(setDoc(target(lead,'daily_2026-12-06_skip1'),{...base,date:'2026-12-06',classId:'skip1'}));
+    await assertSucceeds(setDoc(target(lead,'daily_2026-12-06_skip1'),{...base,date:'2026-12-06',classId:'skip1',...duty(['學生甲'],[])}));
     console.log('Daily duty rules: mandatory roster-backed selection, fixed daily key and preserved legacy dates PASS.');
   } finally { await env.cleanup(); }
 })().catch(e=>{console.error(e);process.exit(1)});

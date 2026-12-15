@@ -8,9 +8,10 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261215-savebar';
-import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261212-parent-photo';
-import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261212-parent-photo';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261215-class-exemptions2';
+import {classroomDutyExemption} from './class-exemptions.mjs?v=20261215-class-exemptions2';
+import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261215-class-exemptions2';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261215-class-exemptions2';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261212-parent-photo';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261212-followup-parent-photo';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=20261212-makeup-date';
@@ -950,6 +951,14 @@ window.saveClass = async function() {
   const students = [...document.querySelectorAll('.student-build-input')].map(i=>i.value.trim()).filter(Boolean);
   if (!students.length) { showToast('請至少新增一位學生','error'); return; }
   const classId = document.getElementById('editClassId').value;
+  const prior = myClasses.find(c=>c._id===classId);
+  if(prior) {
+    const next={...prior,name};
+    if(classroomDutyExemption(prior)!==classroomDutyExemption(next)
+       || Boolean(quizExemption(prior))!==Boolean(quizExemption(next))) {
+      showToast('這次改名會影響值日生或小考免排，請由主管修改。','error');return;
+    }
+  }
   showLoading('儲存班級...');
   try {
     if (classId) {
@@ -4711,6 +4720,12 @@ window.openAdminClassModal = function(classId) {
       <textarea class="field-input" id="admClassStudents" rows="8"
         placeholder="王小明&#10;李小華&#10;張小美" style="margin-bottom:14px;resize:vertical;line-height:1.8">${esc((cls?.students||[]).join('\\n'))}</textarea>
 
+      ${cls ? `<fieldset style="margin:0 0 14px;padding:10px;border:1px solid var(--border);border-radius:8px">
+        <legend>班級免排</legend>
+        <label style="display:block;margin-bottom:6px"><input type="checkbox" id="admClassDutyExempt" ${classroomDutyExemption(cls)?'checked':''}> 免排教室值日生</label>
+        <label style="display:block"><input type="checkbox" id="admClassQuizExempt" ${quizExemption(cls)?'checked':''}> 免排每週小考</label>
+        <p style="font-size:12px;color:var(--muted);margin:8px 0 0">國文、社會科仍自動免排小考。免排不會刪掉原紀錄；已安排的小考練習、輔導可在「學生待辦」照常結案。</p>
+      </fieldset>` : ''}
       <button class="btn btn-teal" style="width:100%;padding:12px" onclick="saveAdminClass()">
         ${cls ? '💾 儲存變更' : '✅ 建立班級'}
       </button>
@@ -4737,7 +4752,11 @@ window.saveAdminClass = async function() {
   showLoading('儲存中...');
   try {
     if (adminEditClassId) {
-      await updateDoc(doc(db,'classes',adminEditClassId), { name, teacherId, students, updatedAt:Date.now() });
+      await updateDoc(doc(db,'classes',adminEditClassId), {
+        name,teacherId,students,updatedAt:Date.now(),
+        dutyExempt:document.getElementById('admClassDutyExempt').checked,
+        weeklyQuizExempt:document.getElementById('admClassQuizExempt').checked
+      });
       showToast('💾 班級已更新');
     } else {
       await addDoc(collection(db,'classes'), {
