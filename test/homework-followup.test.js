@@ -145,7 +145,7 @@ const {launch}=require('./helpers');
     await ui.getByRole('heading',{name:'不相干學生'}).waitFor();
     assert.equal(await ui.getByRole('heading',{name:/合成生/}).count(),0);
     await t.logout();await t.login('admin','admin123');
-    await page.getByRole('button',{name:/未繳交作業/}).click();
+    await page.getByRole('navigation',{name:'主管功能'}).getByRole('button',{name:'未繳交作業',exact:true}).click();
     const manager=page.locator('#adminHomeworkFollowup');
     await manager.getByRole('heading',{name:'尚未補交（3 筆）'}).waitFor();
     assert.equal(await page.locator('#adminHomeworkClass').inputValue(),'');
