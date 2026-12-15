@@ -35,7 +35,8 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await page.click('#appPage >> text=📞 電訪表'); await page.waitForTimeout(300);
   await page.fill('#ctTeacherMonth', '2026-09'); await page.dispatchEvent('#ctTeacherMonth', 'change'); await page.waitForTimeout(300);
   includes(await page.locator('#ctTeacherSummary').textContent(), '9 月份（9/11～10/10）');
-  eq(await page.locator('#ctTeacherList .card .tag').allTextContents(), ['已填', '已填'], 'Sep tags');
+  eq(await page.locator('#ctTeacherList .card .tag:not(.tag-orange)').allTextContents(), ['已填', '已填'], 'Sep completion tags');
+  eq(await page.locator('#ctTeacherList .card .tag-orange').count(), 2, 'current overdue reminders are separate from September completion');
   eq([await page.inputValue('#ctExpFrom'), await page.inputValue('#ctExpTo')], ['2026-09-11', '2026-10-10'], 'export range follows period');
   log('period.test OK');
   await t.finish();
