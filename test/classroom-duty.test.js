@@ -114,6 +114,7 @@ const {launch}=require('./helpers');
  assert.deepEqual((await daily(a1)).classroomDuty,{students:['合成生乙'],teachers:[]});
 
  await page.setViewportSize({width:1280,height:900});
+ await t.revealTeacherMore();
  await page.locator('#appPage .tab').getByText('歷史').click();
  const sameDayCard=page.locator('#historyList .entry-card').filter({hasText:day1}).filter({hasText:'合成英文班'});
  await sameDayCard.locator('.entry-header').click();
@@ -153,6 +154,7 @@ const {launch}=require('./helpers');
  assert.equal(stored.entries.old_journal.classroomDuty,undefined);
  assert.equal(stored['classes/duty_class/classroomDuty']['2026-12-04_17:00'].withdrawn,true);
  assert.equal(await view.evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth),true);
+ await t.revealTeacherMore();
  await page.locator('#appPage .tab').getByText('歷史').click();
  const oldCard=page.locator('#historyList .entry-card').filter({hasText:'12/04（年份未記錄）'});
  await oldCard.locator('.entry-header').click();
