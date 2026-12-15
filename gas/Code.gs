@@ -266,7 +266,8 @@ function dailyCheckCore_() {
   var nameOf = {};
   teachers.forEach(function (t) { nameOf[t.userId] = t.name; });
 
-  var classes = requiredReportList_('classes', '班級').filter(function (c) { return !c.archived; });
+  var allClasses = requiredReportList_('classes', '班級');
+  var classes = allClasses.filter(function (c) { return !c.archived; });
 
   var resolved = resolveScheduleSet_(iso, classes);
   var schedMap = resolved.classDays;
@@ -319,7 +320,7 @@ function dailyCheckCore_() {
 
   // 未繳交作業通報至原 LINE 對象：學生姓名、班級與處理方式，不讀或傳送照片。
   try {
-    lines.push(homeworkFollowupSummary_(iso, classes));
+    lines.push(homeworkFollowupSummary_(iso, allClasses, nameOf));
   } catch (e) {
     Logger.log('未繳交作業讀取失敗：' + e.message);
     lines.push('📒 未繳交作業：無法讀取，請至主管頁核對。');
@@ -434,7 +435,7 @@ function studentAbsenceSummary_(iso, entries) {
   return header + '（' + rows.length + ' 筆）\n' + rows.join('\n') + suffix;
 }
 
-function homeworkFollowupSummary_(iso, classes) {
+function homeworkFollowupSummary_(iso, classes, teacherNames) {
   var cap = 2000;
   // One indexed field per query; evidence lives below a different document path.
   var pending = fsQuery_('homeworkFollowups', [{field:'status',op:'EQUAL',value:'pending'}], cap);
@@ -442,8 +443,9 @@ function homeworkFollowupSummary_(iso, classes) {
   if (pending.length >= cap || closed.length >= cap) {
     return '📒 未繳交作業：資料超出通報上限，請至主管頁查看完整紀錄。';
   }
-  var classNames = Object.create(null);
-  (classes || []).forEach(function (cls) { if (cls._id) classNames[cls._id] = cls.name; });
+  var classById = Object.create(null);
+  var groups = Object.create(null);
+  (classes || []).forEach(function (cls) { if (cls._id) classById[cls._id] = cls; });
   function tidy(value, max) {
     return Array.from(String(value || '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g,' ').replace(/\s+/g,' ').trim())
       .slice(0,max).join('');
@@ -454,9 +456,19 @@ function homeworkFollowupSummary_(iso, classes) {
       if (row.status !== status) return;
       if (row.action !== 'copy' && row.action !== 'test') throw new Error('作業處理方式不符');
       var name = tidy(row.student,100) || '（姓名未記錄）';
-      var cls = tidy(classNames[row.classId],36);
+      var record = classById[row.classId];
+      var cls = tidy(record && record.name,36);
+      var label = name + (cls ? '（' + cls + (record.archived ? '・已封存' : '') + '）' : '（班級待核對）');
       result.total++;
-      result[row.action].push(name + (cls ? '（' + cls + '）' : ''));
+      result[row.action].push(label);
+      if (status !== 'pending') return;
+      // 用目前班級負責人，不把登記人或代課老師誤認為應處理的人。
+      var id = (record && record.teacherId) || '';
+      var group = groups[id] || (groups[id] = {
+        name: tidy(teacherNames && Object.prototype.hasOwnProperty.call(teacherNames, id) ? teacherNames[id] : id,36) || '負責老師待核對',
+        rows: []
+      });
+      group.rows.push(label + '・' + (row.action === 'copy' ? '留班罰寫' : '留班寫考卷'));
     });
     return result;
   }
@@ -474,10 +486,27 @@ function homeworkFollowupSummary_(iso, classes) {
       (extra ? '；另有 ' + extra + ' 筆，請至主管頁查看完整名單' : '');
   }
   var p = tally(pending,'pending'), c = tally(closed,'closed');
-  return '📒 未繳交作業：待補交 ' + p.total + ' 筆（留班罰寫 ' + p.copy.length + '、留班寫考卷 ' + p.test.length +
-    '）；今日拍照結案 ' + c.total + ' 筆（留班罰寫 ' + c.copy.length + '、留班寫考卷 ' + c.test.length + '）。' +
-    namesLine('待補交','留班罰寫',p.copy) + namesLine('待補交','留班寫考卷',p.test) +
-    namesLine('已補交','留班罰寫',c.copy) + namesLine('已補交','留班寫考卷',c.test);
+  var out = ['📒 未繳交作業：待補交 ' + p.total + ' 筆（留班罰寫 ' + p.copy.length + '、留班寫考卷 ' + p.test.length +
+    '）；今日拍照結案 ' + c.total + ' 筆（留班罰寫 ' + c.copy.length + '、留班寫考卷 ' + c.test.length + '）。'];
+  var ids = Object.keys(groups).sort(function (a,b) {
+    if (!a || !b) return a ? -1 : (b ? 1 : 0);
+    return groups[b].rows.length - groups[a].rows.length || groups[a].name.localeCompare(groups[b].name,'zh-TW') || a.localeCompare(b);
+  });
+  if (ids.length) out.push('\n待補交｜按負責老師');
+  var used = 0, remaining = p.total;
+  ids.forEach(function (id) {
+    var g = groups[id], title = '\n　' + g.name + '｜' + g.rows.length + ' 筆：';
+    g.rows.sort(function (a,b) { return a.localeCompare(b,'zh-TW'); });
+    var shown = [];
+    for (var i = 0, length = title.length; i < g.rows.length; i++) {
+      var next = g.rows[i].length + (shown.length ? 1 : 0);
+      if (used + length + next > 1100) break;
+      shown.push(g.rows[i]); length += next;
+    }
+    if (shown.length) { out.push(title + shown.join('、')); used += length; remaining -= shown.length; }
+  });
+  if (remaining) out.push('\n另有 ' + remaining + ' 筆，請至主管頁查看完整名單');
+  return out.join('') + namesLine('已補交','留班罰寫',c.copy) + namesLine('已補交','留班寫考卷',c.test);
 }
 
 function environmentPreviousDay_(iso) {
