@@ -98,16 +98,25 @@ service cloud.firestore {
       return get(/databases/$(db)/documents/classes/$(classId)).data.teacherId == me();
     }
 
-    // 班級：主導老師可新增／改／刪；共同授課或代課老師可改名單；主管全權
+    function isClassOpenForTeacher(classId) {
+      return get(/databases/$(db)/documents/classes/$(classId)).data.get('archived', false) == false;
+    }
+
+    // 班級：主導老師可新增，任課老師可更新未封存班級；主管負責封存／解封及維護。
     match /classes/{id} {
       allow read: if isStaff();
-      allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me());
+      allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
+        && request.resource.data.get('archived', false) == false
+        && !request.resource.data.keys().hasAny(['archivedAt', 'archivedNote']));
       allow update: if isAdmin() || (isTeacher()
+        && resource.data.get('archived', false) == false
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote'])
         && (resource.data.teacherId == me() || me() in resource.data.get('memberIds', []))
         && request.resource.data.teacherId == resource.data.teacherId          // 老師不能把班級轉給別人
         && request.resource.data.get('memberIds', []) == resource.data.get('memberIds', [])
         && request.resource.data.get('members', []) == resource.data.get('members', []));  // 也不能改代理期間
-      allow delete: if isAdmin() || (isTeacher() && resource.data.teacherId == me());
+      // 日常使用封存；保留主管既有的整批維護權限。
+      allow delete: if isAdmin();
     }
 
     // 日誌：填寫者、該班主導老師、該班協作老師可新增／改／刪；主管全權
@@ -167,6 +176,7 @@ service cloud.firestore {
       allow create: if (isAdmin() && (!request.resource.data.keys().hasAny(['classroomDuty']) || dailyDutyOnWrite(request.resource.data)))
                     || (isTeacher() && request.resource.data.teacherId == me()
                       && (isClassOwner(request.resource.data.classId) || isClassMember(request.resource.data.classId))
+                      && isClassOpenForTeacher(request.resource.data.classId)
                       && id == 'daily_' + request.resource.data.date + '_' + request.resource.data.classId
                       && dailyDutyOnWrite(request.resource.data));
       allow update: if (isAdmin() && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['classroomDuty'])
