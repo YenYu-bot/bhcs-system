@@ -100,7 +100,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   includes(await toast(), '已還原');
   S = await t.store();
   eq(Object.values(S.ctStudents).find(s => s.name === '洪語喬').active, true, 'restored');
-  ok(!Object.values(S.ctStudents).some(s => s.name === '新同學'), 'new student without records removed');
+  eq(Object.values(S.ctStudents).find(s => s.name === '新同學').active, false, 'new student without records disabled, not deleted');
   log('contacts-admin.test OK');
   await t.finish();
 })().catch(e => { console.error('FAILED', e); process.exit(1); });

@@ -1,6 +1,6 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, limit, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-class-exemptions";
 
 // ══════════════════════════════════════════════════════════════
@@ -1166,11 +1166,6 @@ function ctDropClass(s, className) {
 }
 // ── 名冊快照（匯入前自動存，保留最近 CT_SNAPSHOT_KEEP 份）──
 const CT_SNAPSHOT_KEEP = 3;
-async function ctSaveSnapshot(label) {
-  const students = ctStudents.map(s => ({ ...s }));
-  await addDoc(collection(db,'ctSnapshots'), { label, createdAt:Date.now(), createdBy:currentUser.id, count:students.length, students });
-  await ctPruneSnapshots();
-}
 async function ctPruneSnapshots() {
   const snap = await getDocs(collection(db,'ctSnapshots'));
   const all = snap.docs.map(d => ({ _id:d.id, ...d.data() })).sort((a,b) => (b.createdAt||0)-(a.createdAt||0));
@@ -1188,29 +1183,66 @@ window.ctRenderSnapshots = async function() {
       </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">尚無快照（第一次匯入時會自動建立）</div>';
   } catch(e) { box.innerHTML = `<div style="font-size:12px;color:var(--red)">❌ ${esc(authErrMsg(e))}（規則可能尚未更新）</div>`; }
 };
-// 還原：快照裡的學生整筆寫回；快照之後才新增、且沒有電訪紀錄的學生會刪除
+// 還原與還原前快照一起提交；不刪學生文件、也不寫電訪紀錄。
 window.ctRestoreSnapshot = async function(id) {
-  const ds = await getDoc(doc(db,'ctSnapshots',id)); if (!ds.exists()) return;
-  const snapData = ds.data();
-  if (!confirm(`還原名冊到「${new Date(snapData.createdAt).toLocaleString('zh-TW')}」的狀態（${snapData.count} 位）？\n這之後匯入的新學生若沒有電訪紀錄會被刪除；電訪紀錄本身不受影響。`)) return;
-  showLoading('還原中...');
+  if (!currentUser?.isAdmin || ctImportInFlight) return;
+  const owner = currentUser;
+  ctImportInFlight = true;
+  let loading = false;
   try {
-    await ctSaveSnapshot('還原前');
-    const ids = new Set();
+    const ds = await getDocFromServer(doc(db,'ctSnapshots',id));
+    if (currentUser !== owner) return;
+    if (!ds.exists()) { showToast('這份名冊快照已不存在，請更新清單。','error'); return; }
+    const snapData = ds.data();
+    const target = new Map();
+    if (!Array.isArray(snapData.students) || snapData.count !== snapData.students.length)
+      throw new Error('這份名冊快照不完整，沒有還原。');
     for (const st of snapData.students) {
-      const { _id, ...data } = st; ids.add(_id);
-      await setDoc(doc(db,'ctStudents',_id), data);
+      if (!st || typeof st._id !== 'string' || !st._id || /[/]/.test(st._id) || target.has(st._id))
+        throw new Error('這份快照有無效或重複的學生編號，沒有還原。');
+      const {_id,...data} = st;
+      target.set(_id,data);
     }
-    let removed = 0;
-    for (const s of ctStudents.filter(x => !ids.has(x._id))) {
-      const n = (await getDocs(query(collection(db,'contacts'), where('studentId','==',s._id)))).size;
-      if (!n) { await deleteDoc(doc(db,'ctStudents',s._id)); removed++; }
+    if (!confirm('還原到「'+new Date(snapData.createdAt).toLocaleString('zh-TW')+'」的名冊（'+target.size+' 位）？\n'
+      +'快照之後新增且尚無電訪紀錄的學生會停用，不會刪除；已有電訪紀錄的學生會保留。還原前會備份目前的名冊。')) return;
+    showLoading('核對目前名冊…'); loading = true;
+    const roster = collection(db,'ctStudents');
+    const live = (await getDocsFromServer(roster)).docs.map(d=>({...d.data(),_id:d.id}));
+    const extras = live.filter(s=>!target.has(s._id) && s.active !== false);
+    if (target.size+extras.length > CT_IMPORT_MAX_STUDENTS)
+      throw new Error('這份還原涉及超過 '+CT_IMPORT_MAX_STUDENTS+' 位學生，為避免部分還原，本次沒有寫入。');
+    const inactive = [];
+    for (let i=0;i<extras.length;i+=12) {
+      const checks = await Promise.all(extras.slice(i,i+12).map(async s=>{
+        const logs = await getDocsFromServer(query(collection(db,'contacts'),where('studentId','==',s._id),limit(1)));
+        return logs.empty ? s._id : null;
+      }));
+      inactive.push(...checks.filter(Boolean));
     }
-    showToast(`↩ 已還原 ${snapData.count} 位${removed?`，刪除 ${removed} 位快照後新增的學生`:''}`);
-    await ctAdminLoad(); ctAdminSwitch('pairs');
-  } catch(e) { showToast('❌ '+authErrMsg(e),'error'); console.error(e); }
-  hideLoading();
+    if (currentUser !== owner) return;
+    const ts = Date.now();
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db,'ctSnapshots')),{label:'還原前',createdAt:ts,createdBy:owner.id,count:live.length,students:live});
+    for (const [id,data] of target) batch.set(doc(roster,id),data);
+    for (const id of inactive) batch.update(doc(roster,id),{active:false,updatedAt:ts});
+    await batch.commit();
+    if (currentUser !== owner) return;
+    const updated = new Map(live.map(s=>[s._id,s]));
+    for (const [id,data] of target) updated.set(id,{...data,_id:id});
+    for (const id of inactive) updated.set(id,{...updated.get(id),active:false,updatedAt:ts});
+    ctStudents = [...updated.values()];
+    ctImportPages.forEach(page=>page.students.forEach(s=>{ delete s.decision; }));
+    ctAdminSwitch('pairs');
+    showToast('已還原 '+target.size+' 位'+(inactive.length?'，停用 '+inactive.length+' 位快照後新增的學生':''));
+    try { await ctPruneSnapshots(); } catch(e) { console.warn('電訪名冊：舊快照清理失敗',e.code); }
+  } catch(e) {
+    if (currentUser === owner) showToast('還原未確認完成：'+authErrMsg(e),'error');
+  } finally {
+    ctImportInFlight = false;
+    if (loading) hideLoading();
+  }
 };
+
 
 const CT_IMPORT_MAX_STUDENTS = 400;
 let ctImportInFlight = false;
