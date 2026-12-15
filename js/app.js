@@ -1,3 +1,4 @@
+import {setupJournalArchive} from './journal-archive.mjs?v=20261215-archive-clear-safe';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=20261212-parent-photo';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
@@ -187,6 +188,9 @@ window.addEventListener('beforeunload', event=>{
 
 // admin state
 let allEntries      = [];
+let adminJournalHistory = null;
+let adminFilingCheck = 0;
+const ADMIN_JOURNAL_WINDOW_DAYS = 90;
 let dutyOverviewState = "loading";
 let teachers        = [];
 let deleteTargetId  = null;
@@ -312,6 +316,7 @@ window.logout = async function() {
   currentStudents=[];attendance={};homework={};classRating={};exams=[];
   showJournalRosterState();
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
+  adminJournalHistory = null; adminFilingCheck++;
   resetAssignmentNotice();
   document.getElementById('teacherTaskList').replaceChildren();
   closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
@@ -1680,17 +1685,112 @@ window.printReport = function(outputId='reportOutput') {
 };
 
 // ── ADMIN ──
+
+function adminJournalState() {
+  if (adminJournalHistory?.user !== currentUser) {
+    adminJournalHistory = {user:currentUser, from:'', through:'', full:false, result:'idle', busy:null, todayLegacy:[], legacyOK:false};
+  }
+  return adminJournalHistory;
+}
+
+function journalDayKeys(iso) {
+  const [m,d] = iso.slice(5).split('-');
+  return [...new Set([iso,m+'/'+d,Number(m)+'/'+d,m+'/'+Number(d),Number(m)+'/'+Number(d),m+d,Number(m)+d])];
+}
+function journalWindowStart(iso) {
+  const d = new Date(iso+'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ADMIN_JOURNAL_WINDOW_DAYS + 1);
+  return d.toISOString().slice(0,10);
+}
+function journalRecords(snapshot) {
+  return snapshot.docs.map(d=>({...d.data(),_id:d.id}));
+}
+function renderAdminJournalScope() {
+  const host = document.getElementById('adminJournalScope');
+  const label = document.getElementById('adminJournalScopeText');
+  const button = document.getElementById('loadFullJournalHistory');
+  if (!host || !label || !button) return;
+  const state = adminJournalState();
+  const visible = ['overview','entries','stats','student','alerts','classreport'].some(t=>{
+    const tab=document.getElementById('admin-tab-'+t);
+    return tab && tab.style.display!=='none';
+  });
+  host.hidden = !visible;
+  button.disabled = Boolean(state.busy) || state.full;
+  button.textContent = state.busy ? '讀取中…' : state.full ? '已載入完整歷史' : '載入完整歷史（含舊日誌）';
+  label.textContent = state.result==='error' ? '日誌讀取失敗，請重試；目前不能確認筆數。'
+    : state.result!=='ready' ? '正在讀取日誌…'
+    : state.full ? '顯示完整歷史（含年份未記錄的舊日誌）。'
+    : '已載入 '+state.from+' 至 '+state.through+' 的日誌。較早或年份未記錄的日誌尚未載入。';
+}
+async function loadAdminJournalEntries(full=false, refresh=false) {
+  const state=adminJournalState();
+  if (!state.user?.isAdmin) return false;
+  while(state.busy) await state.busy;
+  if (state.user!==currentUser || state!==adminJournalHistory) return false;
+  if (!refresh && state.result==='ready' && (!full || state.full)) return true;
+  const wantFull=full || state.full;
+  const through=journalTaipeiDate(), from=journalWindowStart(through);
+  const root=collection(db,'entries');
+  const task=(async()=>{
+    try {
+      const base=wantFull ? root : query(root,where('date','>=',from),where('date','<=',through));
+      const [main,todayLegacy]=await Promise.all([
+        getDocsFromServer(base),
+        wantFull ? Promise.resolve(null) : getDocsFromServer(query(root,where('date','in',journalDayKeys(through).slice(1)))).catch(e=>{console.warn('日誌舊日期查詢失敗',e); return null;})
+      ]);
+      if (state.user!==currentUser || state!==adminJournalHistory) return false;
+      allEntries=journalRecords(main).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
+      state.full=wantFull; state.from=from; state.through=through;
+      state.todayLegacy=todayLegacy?journalRecords(todayLegacy):[];
+      state.legacyOK=wantFull||Boolean(todayLegacy);
+      state.result='ready';
+      return true;
+    } catch (e) {
+      if (state===adminJournalHistory) {
+        console.warn('主管日誌查詢失敗',e);
+        if (!full || state.result!=='ready') state.result='error';
+      }
+      return false;
+    }
+  })();
+  state.busy=task;
+  renderAdminJournalScope();
+  try {return await task;}
+  finally {if(state.busy===task){state.busy=null;if(state===adminJournalHistory)renderAdminJournalScope();}}
+}
+async function adminJournalForReport(from,to) {
+  const state=adminJournalState();
+  if (state.result==='ready' && (state.full || (from&&to&&from>=state.from&&to<=state.through))) return allEntries;
+  if (!from || !to) return await loadAdminJournalEntries(true) ? allEntries : null;
+  const user=currentUser;
+  try {
+    const snap=await getDocsFromServer(query(collection(db,'entries'),where('date','>=',from),where('date','<=',to)));
+    return user===currentUser ? journalRecords(snap) : null;
+  } catch (e) {console.warn('日誌區間讀取失敗',e);return null;}
+}
+window.loadFullJournalHistory = async function() {
+  const user=currentUser;
+  if (!user?.isAdmin) return;
+  if (!await loadAdminJournalEntries(true)) {
+    if (user===currentUser) showToast('讀不到完整歷史，已保留原本的顯示範圍。請重試。','error');
+    return;
+  }
+  if (user!==currentUser) return;
+  adminRenderOverview(); adminPopulateFilters(); adminRenderEntries(); adminRenderStats(); renderAdminStudentPick();
+  if (document.getElementById('admin-tab-alerts').style.display==='block') populateAlertFilters();
+  if (document.getElementById('admin-tab-classreport').style.display==='block') populateClassReportSelect();
+};
+
 window.adminSwitchTab = function(name, el) {
   ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','homework','quiz'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
   document.querySelectorAll('#adminPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('admin-tab-'+name).style.display='block';
   el.classList.add('active');
+  renderAdminJournalScope();
   if (name==='entries') {
-    if (!allEntries.length) {
-      adminLoadAll().then(() => { adminPopulateFilters(); adminRenderEntries(); });
-    } else {
-      adminPopulateFilters(); adminRenderEntries();
-    }
+    const user=currentUser;
+    loadAdminJournalEntries().then(()=>{if(user===currentUser){adminPopulateFilters();adminRenderEntries();}});
   }
   if (name==='stats')   adminRenderStats();
   if (name==='accounts') { renderTeachers(); renderBackupAdmins(); }
@@ -1715,7 +1815,9 @@ async function adminLoadAll() {
   const redrawDuty=()=>{if(currentUser===adminUser&&document.getElementById('admin-tab-duty').style.display==='block')renderDutyTab(true);};
   redrawDuty();
   showLoading('載入資料...');
-  try { const s=await getDocs(collection(db,'entries')); allEntries=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0)); } catch(e) { console.error(e); allEntries=[]; dutyLoadOK=false; }
+  const entriesOK=await loadAdminJournalEntries(false,true);
+  if(currentUser!==adminUser)return;
+  if(!entriesOK)dutyLoadOK=false;
   try { const s=await getDocs(collection(db,'teachers')); teachers=s.docs.map(d=>({_id:d.id,...d.data()})); } catch(e) { console.error(e); teachers=[]; }
   // 提醒邏輯需要班級成員資料（共同授課／職務代理）
   try { const s=await getDocs(collection(db,'classes')); allClasses=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(a.name||'').localeCompare(b.name||'')); } catch(e) { console.error(e); dutyLoadOK=false; }
@@ -1735,13 +1837,16 @@ async function adminLoadAll() {
   } catch(e) { console.error('flag badge:', e); }
   hideLoading();
   adminRenderOverview(); adminPopulateFilters(); renderAdminStudentPick();
+  if (document.getElementById('admin-tab-entries').style.display==='block') adminRenderEntries();
+  if (document.getElementById('admin-tab-stats').style.display==='block') adminRenderStats();
   if (currentUser===adminUser && document.getElementById('admin-tab-overview').style.display!=='none') showAdminTodo();
   // Pre-fill check date with today
   const todayISO = journalTaipeiDate();
   const checkDateEl = document.getElementById('checkDate');
   if (checkDateEl) checkDateEl.value = todayISO;
+  return entriesOK;
 }
-window.adminRefresh = function() { adminLoadAll().then(()=>showToast('🔄 已更新')); };
+window.adminRefresh = function() { adminLoadAll().then(ok=>showToast(ok?'🔄 已更新':'日誌沒有更新成功，請重試。',ok?'success':'error')); };
 
 // ── 主管待辦清單（總覽最上方）──
 // 停課申請、電訪「需主管關注」、缺繳作業、抽查照片、本期電訪未完成；各區即時讀取，讀不到就標示失敗。
@@ -1826,7 +1931,10 @@ function adminRenderOverview() {
     <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${allClasses.filter(c=>!c.archived).length}</div><div class="summary-lbl">班級</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--red)">${totalAbsent}</div><div class="summary-lbl">累計缺席</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--yellow)">${totalHwMiss}</div><div class="summary-lbl">累計未繳</div></div>`;
-  document.getElementById('recentList').innerHTML = allEntries.slice(0,8).map((e,i)=>adminEntryCard(e,'r'+i)).join('') || '<div class="empty"><div class="empty-icon">📭</div><div>尚無日誌</div></div>';
+  if(adminJournalState().result!=='ready') {
+    for(const card of [0,3,4])document.querySelectorAll('#summaryGrid .summary-num')[card].textContent='—';
+  }
+  document.getElementById('recentList').innerHTML = adminJournalState().result!=='ready' ? '<p>日誌尚未確認，請重試。</p>' : allEntries.slice(0,8).map((e,i)=>adminEntryCard(e,'r'+i)).join('') || '<div class="empty"><div class="empty-icon">📭</div><div>尚無日誌</div></div>';
   // Show today's schedule status in overview
   renderScheduleStatusBanner();
 }
@@ -1866,6 +1974,9 @@ window.adminRenderEntries = function() {
   const teacher = document.getElementById('filterTeacher').value;
   const cls     = document.getElementById('filterClass').value;
   const date    = document.getElementById('filterDate').value;
+  if(adminJournalState().result!=='ready') {
+    document.getElementById('entriesList').textContent='日誌尚未確認，請重試。';return;
+  }
   let filtered  = allEntries;
   if (teacher) filtered=filtered.filter(e=>e.teacherName===teacher);
   if (cls)     filtered=filtered.filter(e=>e.className===cls);
@@ -1908,6 +2019,9 @@ window.adminToggle = function(p) {
 };
 
 function adminRenderStats() {
+  if(adminJournalState().result!=='ready') {
+    document.getElementById('statsList')?.replaceChildren(document.createTextNode('日誌尚未確認，請重試。'));return;
+  }
   const names = [...new Set(allEntries.map(e=>e.teacherName))].sort();
   if (!names.length) { document.getElementById('statsList').innerHTML='<div class="empty"><div class="empty-icon">📈</div><div>尚無資料</div></div>'; return; }
   document.getElementById('statsList').innerHTML = names.map(t=>{
@@ -1930,7 +2044,7 @@ function adminRenderStats() {
 
 // ── ADMIN STUDENT SEARCH ──
 function renderAdminStudentPick() {
-  const allNames = [...new Set(allEntries.flatMap(e=>e.students||[]))].sort();
+  const allNames = [...new Set([...allEntries,...allClasses].flatMap(e=>e.students||[]))].sort();
   const el = document.getElementById('adminStudentPick');
   if (!el) return;
   el.innerHTML = allNames.map(n=>`
@@ -1944,14 +2058,17 @@ window.adminFilterStudentPick = function() {
   document.querySelectorAll('#adminStudentPick button').forEach(b=>{ b.style.display=(!q||b.textContent.includes(q))?'':'none'; });
 };
 
-window.adminStudentSearch = function() {
+window.adminStudentSearch = async function() {
   const name = document.getElementById('adminStudentInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
   const startDate = document.getElementById('adminStudentStart').value;
   const endDate = document.getElementById('adminStudentEnd').value;
   if (startDate && endDate && startDate > endDate) { showToast('起日不能晚於迄日','error'); return; }
 
-  const studentEntries = allEntries.filter(e=>{
+  const records=await adminJournalForReport(startDate,endDate);
+  if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(document.getElementById('adminStudentInput').value.trim()!==name || document.getElementById('adminStudentStart').value!==startDate || document.getElementById('adminStudentEnd').value!==endDate)return;
+  const studentEntries = records.filter(e=>{
     if (!(e.students||[]).includes(name)) return false;
     return journalInRange(e, startDate, endDate);
   }).sort(compareJournalDates);
@@ -2042,7 +2159,7 @@ function populateAlertFilters() {
   document.getElementById('alertStart').value = ago30.toISOString().slice(0,10);
 }
 
-function collectAlertData() {
+function collectAlertData(records) {
   const startDate = document.getElementById('alertStart').value;
   const endDate = document.getElementById('alertEnd').value;
   const filterClass = document.getElementById('alertClass').value;
@@ -2056,7 +2173,7 @@ function collectAlertData() {
     startStr: document.getElementById('alertStart').value,
     endStr:   document.getElementById('alertEnd').value };
 
-  const filtered = allEntries.filter(e => {
+  const filtered = records.filter(e => {
     if (filterClass && e.className !== filterClass) return false;
     if (filterTeach && e.teacherName !== filterTeach) return false;
     return journalInRange(e, startDate, endDate);
@@ -2094,7 +2211,7 @@ function collectAlertData() {
   return { flagged: _alertResults, total: filtered.length };
 }
 
-window.runAlertSearch = function() {
+window.runAlertSearch = async function() {
   if (!document.getElementById('alertHw').checked &&
       !document.getElementById('alertScore').checked &&
       !document.getElementById('alertAbsent').checked) {
@@ -2104,7 +2221,10 @@ window.runAlertSearch = function() {
   const from = document.getElementById('alertStart').value;
   const to = document.getElementById('alertEnd').value;
   if (from && to && from > to) { showToast('起日不能晚於迄日','error'); return; }
-  const { flagged, total } = collectAlertData();
+  const records=await adminJournalForReport(from,to);
+  if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(document.getElementById('alertStart').value!==from||document.getElementById('alertEnd').value!==to)return;
+  const { flagged, total } = collectAlertData(records);
   const p = _alertParams;
   const outEl = document.getElementById('alertResults');
 
@@ -2163,11 +2283,14 @@ window.runAlertSearch = function() {
   showToast(`找到 ${flagged.length} 位學生有異常記錄`);
 };
 
-window.exportAlertCSV = function() {
+window.exportAlertCSV = async function() {
   const from = document.getElementById('alertStart').value;
   const to = document.getElementById('alertEnd').value;
   if (from && to && from > to) { showToast('起日不能晚於迄日','error'); return; }
-  const { flagged, total } = collectAlertData();
+  const records=await adminJournalForReport(from,to);
+  if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(document.getElementById('alertStart').value!==from||document.getElementById('alertEnd').value!==to)return;
+  const { flagged, total } = collectAlertData(records);
   if (!flagged.length) { showToast('沒有資料可以匯出','error'); return; }
 
   const p = _alertParams;
@@ -2601,6 +2724,7 @@ function renderScheduleStatusBanner() {
     .map(id => document.getElementById(id)).filter(Boolean);
   if (!banners.length) return;
   const banner = { set innerHTML(v) { banners.forEach(b => b.innerHTML = v); } };
+  if(dutyOverviewState!=='ready'){banner.innerHTML='<p>課表或日誌尚未確認，請重新載入。</p>';return;}
   const todayIso = journalTaipeiDate();
   const todayWD = journalWeekday(todayIso);
   const todayStr = todayIso.slice(5).replace('-', '/');
@@ -2618,7 +2742,11 @@ function renderScheduleStatusBanner() {
   }
 
   // 今天已經有日誌的班級（任何一位負責老師填的都算）
-  const filing = journalFilingStatus(allEntries, todayIso);
+  const journalState=adminJournalState();
+  if(journalState.result!=='ready'||(!journalState.full&&(!journalState.legacyOK||journalState.through!==todayIso))){
+    banner.innerHTML='<p>今日日誌尚未確認，請更新後再核對。不能判定為未填。</p>';return;
+  }
+  const filing = journalFilingStatus([...allEntries,...journalState.todayLegacy], todayIso);
   const classesFiledToday = filing.filed;
 
   const filed   = scheduledToday.filter(c =>  classesFiledToday.has(c._id));
@@ -2650,7 +2778,7 @@ function renderScheduleStatusBanner() {
     </div>`;
 }
 
-window.checkMissingLogs = function() {
+window.checkMissingLogs = async function() {
   const dateVal = document.getElementById('checkDate').value;
   if (!dateVal) { showToast('請選擇日期','error'); return; }
 
@@ -2664,7 +2792,17 @@ window.checkMissingLogs = function() {
   const allSchedOnDay  = allClasses.filter(c => !c.archived && (daysForDay[c._id]||[]).includes(weekday));
   const closedOnDay    = allSchedOnDay.map(c => ({c, cl:closureFor(c._id, dateVal)})).filter(x => x.cl);
   const scheduledOnDay = allSchedOnDay.filter(c => !closureFor(c._id, dateVal));
-  const filing = journalFilingStatus(allEntries, dateVal);
+  const user=currentUser, output=document.getElementById('missingLogsResult');
+  const check=++adminFilingCheck;
+  let records;
+  output.textContent='正在核對這一天的日誌…';
+  try {
+    records=journalRecords(await getDocsFromServer(query(collection(db,'entries'),where('date','in',journalDayKeys(dateVal)))));
+  } catch(e) {
+    if(user===currentUser&&check===adminFilingCheck)output.textContent='這一天的日誌讀取失敗，無法判定是否填寫。';return;
+  }
+  if(user!==currentUser||check!==adminFilingCheck||document.getElementById('checkDate').value!==dateVal)return;
+  const filing = journalFilingStatus(records, dateVal);
   const classesFiledOnDay = filing.filed;
 
   const filed   = scheduledOnDay.filter(c =>  classesFiledOnDay.has(c._id));
@@ -2813,8 +2951,15 @@ window.saveAdminEdit = async function() {
   const entry = adminEditingEntry;
   const editDate = validJournalISO(entry.date) ? document.getElementById('adminEditDate').value : entry.date;
   if (validJournalISO(entry.date) && !validJournalISO(editDate)) { showToast('請選擇完整上課日期','error'); return; }
-  if (editDate !== entry.date && allEntries.some(e => e.classId === entry.classId && e.date === editDate && e._id !== entry._id)) {
-    showToast('這個班級在該日已有日誌；請直接編輯原紀錄','error'); return;
+  if(editDate!==entry.date) {
+    const user=currentUser;
+    try {
+      const sameDay=await getDocsFromServer(query(collection(db,'entries'),where('date','==',editDate)));
+      if(user!==currentUser||entry!==adminEditingEntry||document.getElementById('adminEditDate').value!==editDate)return;
+      if(sameDay.docs.some(d=>d.id!==entry._id&&d.data().classId===entry.classId)){
+        showToast('這個班級在該日已有日誌；請直接編輯原紀錄','error');return;
+      }
+    } catch(e) {showToast('無法核對該日是否已有日誌，尚未儲存。請重試。','error');return;}
   }
   const sts   = entry.students||[];
   const entryExams = entry.exams?.length
@@ -2877,7 +3022,7 @@ window.saveAdminEdit = async function() {
 };
 
 // ── ADMIN CLASS REPORT ──
-window.generateClassReport = function() {
+window.generateClassReport = async function() {
   const classId = document.getElementById('classReportSelect').value;
   const startStr = document.getElementById('classReportStart').value;
   const endStr   = document.getElementById('classReportEnd').value;
@@ -2887,7 +3032,10 @@ window.generateClassReport = function() {
   const endDate = endStr;
   if (startDate && endDate && startDate > endDate) { showToast('起日不能晚於迄日','error'); return; }
 
-  const classEntries = allEntries.filter(e=>{
+  const records=await adminJournalForReport(startDate,endDate);
+  if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(document.getElementById('classReportSelect').value!==classId || document.getElementById('classReportStart').value!==startDate || document.getElementById('classReportEnd').value!==endDate)return;
+  const classEntries = records.filter(e=>{
     if (e.className !== classId) return false;
     return journalInRange(e, startDate, endDate);
   }).sort(compareJournalDates);
@@ -4471,11 +4619,12 @@ window.renameTeacher = async function(docId, userId, oldName) {
 
   showLoading('更新中...');
   try {
+    const journals=await getDocsFromServer(query(collection(db,'entries'),where('teacherId','==',userId)));
     await updateDoc(doc(db,'teachers',docId), { name:trimmed, updatedAt:Date.now() });
 
     // 姓名在多處被反正規化儲存，需要同步更新，否則舊紀錄會顯示舊名字
     const jobs = [];
-    allEntries.filter(e => e.teacherId === userId && e.teacherName !== trimmed)
+    journalRecords(journals).filter(e => e.teacherName !== trimmed)
       .forEach(e => jobs.push(updateDoc(doc(db,'entries',e._id), { teacherName:trimmed })));
 
     const clsSnap = await getDocs(collection(db,'classes'));
@@ -4648,277 +4797,6 @@ window.exportSchedule = function(mode) {
         </tr>`).join('')}
       </table>
     </div>`;
-};
-
-// ══════════════════════════════════════════════════════════════
-// ⚠️ 清除資料（重建環境用）
-// ══════════════════════════════════════════════════════════════
-const RESET_TARGETS = {
-  entries:      { label:'所有日誌',       cols:['entries'] },
-  tasks:        { label:'抽查任務與照片', cols:['tasks','taskSubs','taskPhotos'] },
-  closures:     { label:'停課記錄',       cols:['closures'] },
-  schedule:     { label:'所有課表',       cols:['scheduleSets','scheduleConfig','schedule'] },
-  classes:      { label:'所有班級與學生', cols:['classes'] },
-  contacts:     { label:'所有電訪紀錄',   cols:['contacts'] }
-};
-
-// ══════════════════════════════════════════════════════════════
-// 📦 資料封存（封存並清空 / 檢視 / 還原 / 下載）
-// ══════════════════════════════════════════════════════════════
-// 封存不會刪掉資料，而是先複製到 archives / archiveChunks，
-// 再把原始 collection 清空。之後隨時可以檢視、下載或整批還原。
-//
-//   archives/{batchId}       封存批次的索引（名稱、時間、各項筆數）
-//   archiveChunks/{docId}    實際內容，JSON 字串分段存放
-//
-// Firestore 單筆文件上限 1MB，所以內容依大小切成多段。
-// ──────────────────────────────────────────────────────────────
-
-const ARCHIVE_CHUNK_LIMIT = 800 * 1024;   // 每段的安全上限
-let archives = [];
-
-async function loadArchives() {
-  try {
-    const snap = await getDocs(collection(db,'archives'));
-    archives = snap.docs.map(d => ({_id:d.id, ...d.data()}))
-      .sort((a,b) => (b.createdAt||0)-(a.createdAt||0));
-  } catch(e) { console.error('loadArchives:', e); archives = []; }
-}
-
-// 把一個 collection 的文件切成多段 JSON 字串
-function chunkifyDocs(docs) {
-  const chunks = [];
-  let cur = [], curSize = 0;
-  for (const d of docs) {
-    const item = { _id: d.id, ...d.data() };
-    const size = JSON.stringify(item).length;
-    if (curSize + size > ARCHIVE_CHUNK_LIMIT && cur.length) {
-      chunks.push(cur); cur = []; curSize = 0;
-    }
-    cur.push(item); curSize += size;
-  }
-  if (cur.length) chunks.push(cur);
-  return chunks;
-}
-
-window.renderResetPanel = async function() {
-  const el = document.getElementById('resetPanel');
-  if (!el) return;
-  await loadArchives();
-
-  el.innerHTML = `
-    <div style="font-size:12px;color:var(--muted);margin-bottom:12px">
-      勾選的資料會先完整複製到封存區，再從系統中清空。之後隨時可以檢視、下載或還原。
-    </div>
-
-    <label class="field-label">封存名稱</label>
-    <input class="field-input" id="archiveName" placeholder="例：114學年上學期" value="${todayISO()} 封存" style="margin-bottom:12px">
-
-    <div style="margin-bottom:14px">
-      ${Object.entries(RESET_TARGETS).map(([k,v]) => `
-        <label style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface3);border:1px solid var(--border);border-radius:8px;margin-bottom:6px;font-size:13px;cursor:pointer">
-          <input type="checkbox" class="resetTarget" value="${k}" style="accent-color:var(--yellow)">
-          <span>${esc(v.label)}</span>
-          <span style="margin-left:auto;font-size:11px;color:var(--muted)">${esc(v.cols.join(' / '))}</span>
-        </label>`).join('')}
-    </div>
-
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn btn-purple" style="flex:1;min-width:180px;padding:11px" onclick="runArchive(true)">📦 封存並清空</button>
-      <button class="btn btn-ghost" style="padding:11px 16px" onclick="runArchive(false)">💾 只封存不清空</button>
-    </div>
-
-    <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
-      <div style="font-size:13px;font-weight:700;margin-bottom:10px">📚 封存記錄（${archives.length}）</div>
-      ${archives.length ? archives.map(a => `
-        <div style="background:var(--surface3);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
-            <div style="flex:1;min-width:180px">
-              <div style="font-size:14px;font-weight:700">${esc(a.name)}</div>
-              <div style="font-size:12px;color:var(--muted);margin-top:3px">
-                ${new Date(a.createdAt).toLocaleString('zh-TW')}　共 ${esc(a.totalDocs||0)} 筆
-                ${a.cleared ? '' : '　·　未清空'}
-              </div>
-              <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">
-                ${Object.entries(a.counts||{}).filter(([,n])=>n>0).map(([col,n]) =>
-                  `<span style="font-size:11px;background:rgba(255,255,255,.07);border-radius:20px;padding:2px 9px;color:var(--muted)">${esc(col)} ${esc(n)}</span>`).join('')}
-              </div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-ghost btn-sm" ${journalAction('click','downloadArchive',a._id)}>⬇️ 下載</button>
-              <button class="btn btn-ghost btn-sm" ${journalAction('click','restoreArchive',a._id)}>♻️ 還原</button>
-              <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','deleteArchive',a._id)}>🗑</button>
-            </div>
-          </div>
-        </div>`).join('')
-      : '<div style="font-size:13px;color:var(--muted)">尚無封存記錄</div>'}
-    </div>`;
-};
-
-window.runArchive = async function(alsoClear) {
-  const keys = [...document.querySelectorAll('.resetTarget:checked')].map(c => c.value);
-  if (!keys.length) { showToast('請至少勾選一項','error'); return; }
-  const name = document.getElementById('archiveName').value.trim();
-  if (!name) { showToast('請填寫封存名稱','error'); return; }
-
-  const labels = keys.map(k => RESET_TARGETS[k].label);
-  if (alsoClear) {
-    const answer = prompt(
-      `即將封存並從系統清空：\n\n${labels.map(l=>'　· '+l).join('\n')}\n\n` +
-      `資料會完整保留在封存區，可以隨時還原。\n確定的話，請輸入「封存」兩個字：`);
-    if (answer !== '封存') { showToast('已取消'); return; }
-  } else if (!confirm(`封存以下項目（不清空）：\n\n${labels.map(l=>'　· '+l).join('\n')}`)) {
-    return;
-  }
-
-  const cols = [...new Set(keys.flatMap(k => RESET_TARGETS[k].cols))];
-  const batchId = 'ar_' + Date.now();
-  showLoading('封存中...');
-
-  try {
-    const counts = {};
-    let total = 0, seq = 0;
-
-    // ① 複製到封存區
-    for (const col of cols) {
-      const snap = await getDocs(collection(db, col));
-      counts[col] = snap.docs.length;
-      total += snap.docs.length;
-      if (!snap.docs.length) continue;
-
-      const chunks = chunkifyDocs(snap.docs);
-      for (const chunk of chunks) {
-        document.getElementById('loadingText').textContent = `封存 ${col}（${seq+1} 段）...`;
-        await setDoc(doc(db,'archiveChunks', `${batchId}_${String(seq).padStart(4,'0')}`), {
-          batchId, col, seq, count: chunk.length, data: JSON.stringify(chunk)
-        });
-        seq++;
-      }
-    }
-
-    await setDoc(doc(db,'archives', batchId), {
-      name, counts, totalDocs: total, chunkCount: seq,
-      cleared: !!alsoClear, createdAt: Date.now(), createdBy: 'admin'
-    });
-
-    // ② 清空原始資料（封存成功之後才做）
-    if (alsoClear) {
-      let done = 0;
-      for (const col of cols) {
-        const snap = await getDocs(collection(db, col));
-        for (let i = 0; i < snap.docs.length; i += 50) {
-          await Promise.all(snap.docs.slice(i, i+50).map(d => deleteDoc(doc(db, col, d.id))));
-          done += Math.min(50, snap.docs.length - i);
-          document.getElementById('loadingText').textContent = `清空中 ${done}/${total}...`;
-        }
-      }
-      showToast(`📦 已封存 ${total} 筆並清空`);
-      await adminLoadAll();
-      renderTeachers();
-    } else {
-      showToast(`💾 已封存 ${total} 筆（原資料保留）`);
-    }
-
-    await renderResetPanel();
-  } catch(e) {
-    showToast('❌ 封存失敗：'+e.message,'error');
-    console.error(e);
-  }
-  hideLoading();
-};
-
-// 讀出一個封存批次的完整內容 → { collectionName: [docs] }
-async function readArchive(batchId) {
-  const snap = await getDocs(query(collection(db,'archiveChunks'), where('batchId','==',batchId)));
-  const out = {};
-  snap.docs
-    .map(d => d.data())
-    .sort((a,b) => (a.seq||0)-(b.seq||0))
-    .forEach(c => {
-      if (!out[c.col]) out[c.col] = [];
-      try { out[c.col].push(...JSON.parse(c.data)); }
-      catch(e) { console.error('封存段落解析失敗', c.seq, e); }
-    });
-  return out;
-}
-
-window.downloadArchive = async function(batchId) {
-  const a = archives.find(x => x._id === batchId);
-  showLoading('讀取封存...');
-  try {
-    const data = await readArchive(batchId);
-    const payload = {
-      archiveName: a?.name || batchId,
-      createdAt: a?.createdAt,
-      exportedAt: Date.now(),
-      collections: data
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type:'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${(a?.name||batchId).replace(/[\/\\:*?"<>|]/g,'_')}.json`;
-    document.body.appendChild(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('⬇️ 已下載');
-  } catch(e) { showToast('❌ 下載失敗：'+e.message,'error'); }
-  hideLoading();
-};
-
-window.restoreArchive = async function(batchId) {
-  const a = archives.find(x => x._id === batchId);
-  if (!a) return;
-  const cols = Object.keys(a.counts||{}).filter(c => a.counts[c] > 0);
-  const answer = prompt(
-    `還原封存「${a.name}」\n\n` +
-    `將寫回：${cols.join('、')}\n共 ${a.totalDocs} 筆\n\n` +
-    `⚠️ 相同編號的現有資料會被覆蓋。\n` +
-    `確定的話，請輸入「還原」兩個字：`);
-  if (answer !== '還原') { showToast('已取消'); return; }
-
-  showLoading('還原中...');
-  try {
-    const data = await readArchive(batchId);
-    let done = 0;
-    for (const [col, items] of Object.entries(data)) {
-      for (let i = 0; i < items.length; i += 40) {
-        await Promise.all(items.slice(i, i+40).map(item => {
-          const { _id, ...fields } = item;
-          return setDoc(doc(db, col, _id), fields);
-        }));
-        done += Math.min(40, items.length - i);
-        document.getElementById('loadingText').textContent = `還原中 ${done}/${a.totalDocs}...`;
-      }
-    }
-    await updateDoc(doc(db,'archives',batchId), { cleared:false, restoredAt:Date.now() });
-    showToast(`♻️ 已還原 ${done} 筆`);
-    await adminLoadAll();
-    renderTeachers();
-    await renderResetPanel();
-  } catch(e) { showToast('❌ 還原失敗：'+e.message,'error'); console.error(e); }
-  hideLoading();
-};
-
-window.deleteArchive = async function(batchId) {
-  const a = archives.find(x => x._id === batchId);
-  if (!a) return;
-  const answer = prompt(
-    `永久刪除封存「${a.name}」（${a.totalDocs} 筆）？\n\n` +
-    `這次是真的刪除，無法還原。建議先按「下載」留一份 JSON。\n` +
-    `確定的話，請輸入「永久刪除」：`);
-  if (answer !== '永久刪除') { showToast('已取消'); return; }
-
-  showLoading('刪除中...');
-  try {
-    const snap = await getDocs(query(collection(db,'archiveChunks'), where('batchId','==',batchId)));
-    for (let i = 0; i < snap.docs.length; i += 50) {
-      await Promise.all(snap.docs.slice(i, i+50).map(d => deleteDoc(doc(db,'archiveChunks',d.id))));
-    }
-    await deleteDoc(doc(db,'archives',batchId));
-    showToast('🗑 封存已刪除');
-    await renderResetPanel();
-  } catch(e) { showToast('❌ 刪除失敗：'+e.message,'error'); }
-  hideLoading();
 };
 
 // ══════════════════════════════════════════════════════════════
@@ -5312,3 +5190,9 @@ window.runMigration = async function() {
 
 // ── 供 js/contacts.js 使用 ──
 export { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO };
+
+setupJournalArchive({
+  db, collection, getDocs, getDocsFromServer, doc, setDoc, updateDoc, deleteDoc, query, where, limit, runTransaction,
+  getCurrentUser:()=>currentUser,
+  todayISO, esc, journalAction, showToast, showLoading, hideLoading, adminLoadAll, renderTeachers
+});

@@ -348,8 +348,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-journal-safe-text"></script>
-<script type="module" src="js/contacts.js?v=20261215-journal-safe-text"></script>
+<script type="module" src="js/app.js?v=20261215-archive-clear-safe"></script>
+<script type="module" src="js/contacts.js?v=20261215-archive-clear-safe"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -511,6 +511,11 @@
       <button class="tab" onclick="adminSwitchTab('homework',this)">📒 未繳交作業</button>
     </div>
 
+    <aside id="adminJournalScope" class="card" hidden style="padding:12px">
+      <span id="adminJournalScopeText" role="status"></span>
+      <button type="button" id="loadFullJournalHistory" class="btn btn-ghost btn-sm" onclick="loadFullJournalHistory()">載入完整歷史（含舊日誌）</button>
+    </aside>
+
     <div id="admin-tab-quiz" style="display:none"><div id="adminWeeklyQuiz"></div></div>
 
     <div id="admin-tab-duty" style="display:none"><div id="adminClassroomDuty"></div></div>
@@ -613,12 +618,12 @@
           <div class="card-title">📥 從點名表 PDF 匯入</div>
           <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px">
             上傳 jretc 匯出的「點名表」PDF（可一次多個檔、多頁，一頁一班）。系統會抓出班別、教師姓名、學生與聯絡電話，先預覽再匯入。
-            同名且電話相同的學生會合併到既有資料（累加班別與配對），不會重複建立。
+            只在唯一一筆同名學生的電話相符時自動合併。電話缺漏、不一致或符合多筆時，請先選擇合併或新增。
           </div>
           <input type="file" id="ctImportFile" accept="application/pdf,.pdf" multiple onchange="ctImportFiles(this.files)" style="font-size:13px;color:var(--text)">
           <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;margin-top:12px;padding:10px 12px;background:rgba(168,85,247,.08);border:1px solid rgba(168,85,247,.25);border-radius:10px">
             <input type="checkbox" id="ctImportReplace" style="accent-color:var(--purple);width:16px;height:16px;margin-top:2px;flex-shrink:0">
-            <span><b>以新表為準</b><span style="color:var(--muted)">　把每張點名表當成該班的完整名單：原本在這個班但新表上沒有的學生，會被移除該班別與該班老師的配對；班別被移光的學生自動停用。不勾則只新增、不移除。</span></span>
+            <span><b>以新表為準</b><span style="color:var(--muted)">　把每張點名表當成該班的完整名單：原本在這個班但新表上沒有的學生，會被移除該班別與該班老師的配對；沒有剩餘班別或老師配對的學生會停用。需要匯入部分學生時，請不要勾選。</span></span>
           </label>
           <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
             <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">或貼上文字（每行：姓名 電話 電話）</div>
@@ -1016,6 +1021,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-journal-safe-text"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-archive-clear-safe"></script>
 </body>
 </html>

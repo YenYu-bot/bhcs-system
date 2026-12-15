@@ -47,6 +47,7 @@ function runQuery(q) {
 export async function getDocs(q) {
   window.__reads = (window.__reads || 0) + 1;
   const docs = runQuery(q);
+  if (q.name === 'entries' && Array.isArray(window.__journalQueries)) window.__journalQueries.push({clauses:clone(q.clauses||[]),count:docs.length});
   return { docs, empty: !docs.length, size: docs.length };
 }
 export async function getDoc(ref) { return snap(ref.id, col(ref.name)[ref.id]); }
@@ -74,6 +75,9 @@ export async function updateDoc(ref, patch) {
 export async function deleteDoc(ref) { delete col(ref.name)[ref.id]; notify(); }
 // 交易：先讀後寫（寫入先排隊，最後一次套用）
 export async function runTransaction(db, fn) {
+  const hook = window.__beforeMockTransaction;
+  window.__beforeMockTransaction = null;
+  if (hook) hook();
   const writes = [];
   const t = {
     get: async ref => ref.kind === 'doc' ? snap(ref.id, col(ref.name)[ref.id]) : { docs: runQuery(ref) },
@@ -82,6 +86,7 @@ export async function runTransaction(db, fn) {
     delete: ref => writes.push(() => { delete col(ref.name)[ref.id]; }),
   };
   const out = await fn(t);
+  if (window.__rejectMockTransaction) throw Object.assign(new Error('mock transaction rejected'),{code:'permission-denied'});
   writes.forEach(w => w()); if (writes.length) notify();
   return out;
 }
@@ -109,4 +114,25 @@ export const getDocFromServer = getDoc;
 export async function getDocsFromServer(q) {
   if (window.__mockDeniedServerCollection === q.name) throw Object.assign(new Error('mock server unavailable'),{code:'unavailable'});
   return getDocs(q);
+}
+
+export function writeBatch() {
+  const writes = [];
+  return {
+    set: (ref,data) => writes.push([ref,clone(data),false]),
+    update: (ref,data) => writes.push([ref,clone(data),true]),
+    async commit() {
+      if (window.__rejectMockBatch) throw Object.assign(new Error('mock batch rejected'),{code:'permission-denied'});
+      const staged = new Map();
+      for (const [ref,data,update] of writes) {
+        if (!staged.has(ref.name)) staged.set(ref.name,clone(store[ref.name] || {}));
+        const c = staged.get(ref.name);
+        if (update && !c[ref.id]) throw new Error('No document in batch: '+ref.id);
+        if (update) applyPatch(c[ref.id],data);
+        else c[ref.id] = data;
+      }
+      for (const [name,docs] of staged) store[name] = docs;
+      notify();
+    }
+  };
 }
