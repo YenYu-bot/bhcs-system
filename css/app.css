@@ -237,3 +237,23 @@ body{background:var(--bg);color:var(--text);font-family:'Noto Sans TC',sans-seri
 .journal-optional summary{cursor:pointer;font-weight:700;padding:4px 0;}
 .journal-optional[open] summary{margin-bottom:12px;}
 #teacherClassroomDuty,#journalForm .field-input{scroll-margin-bottom:112px;}
+
+/* 手機常用入口；桌機維持原分頁。 */
+#teacherMoreToggle{display:none;}
+#teacherTodayClasses:not([hidden]){display:block;margin-bottom:12px;padding:10px 0;border-bottom:1px solid var(--border);}
+#teacherTodayClasses h3{font-size:15px;}
+.teacher-today-note{color:var(--muted);font-size:13px;margin:5px 0;}
+.teacher-today-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:6px;margin:8px 0;}
+.teacher-today-class{display:flex;align-items:center;justify-content:space-between;min-height:44px;text-align:left;gap:8px;}
+.teacher-today-class span:first-child{overflow-wrap:anywhere;}
+.teacher-today-class .tag{white-space:nowrap;}
+@media(max-width:640px){
+  .tabs.teacher-quick-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;gap:4px;}
+  .teacher-quick-nav .tab,#teacherMoreToggle{min-width:0;min-height:44px;padding:6px 2px;font-size:12px;white-space:normal;}
+  .teacher-nav-primary{order:0;}
+  #teacherMoreToggle{display:block;order:1;}
+  .teacher-quick-nav[data-secondary-active="true"] #teacherMoreToggle{color:var(--teal);}
+  .teacher-quick-nav[data-more-open="false"] .teacher-nav-secondary{display:none;}
+  .teacher-quick-nav .teacher-nav-secondary{order:2;grid-column:span 2;}
+  #appPage .main:not(:has(.teacher-quick-nav[data-more-open="true"])) #teacherLeaveShortcut{display:none!important;}
+}

@@ -18,7 +18,7 @@ const {launch}=require('./helpers');
         otherDate:{...follow,date:'2026-12-02'},otherClass:{...follow,classId:'c2'}};
       s['homeworkFollowups/closed/evidence']={work:{image:'合成補交照片'}};
     });
-    await t.logout();await t.login('owner','teach123');await page.getByRole('button',{name:/歷史記錄/}).click();
+    await t.logout();await t.login('owner','teach123');await t.revealTeacherMore(); await page.getByRole('button',{name:/歷史記錄/}).click();
     await page.locator('#historyList button[onclick^="delEntry"]').first().waitFor({state:'attached'});
     await page.evaluate(()=>window.delEntry(0));
     await page.getByText('同班同日有多筆日誌，無法判定欠繳歸屬，日誌未刪除。請先請主管核對。',{exact:true}).waitFor();

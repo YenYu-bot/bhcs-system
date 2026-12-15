@@ -35,7 +35,7 @@ const {launch} = require('./helpers');
     await page.locator('#journalRatingSection summary').click();
     await page.locator('#ratingGrid .rating-row button').nth(3).click();
     await page.locator('#ratingGrid .rating-label').getByText('4分',{exact:true}).waitFor();
-    await page.locator('#appPage .tab').filter({hasText:'歷史記錄'}).click();
+    await t.revealTeacherMore(); await page.locator('#appPage .tab').filter({hasText:'歷史記錄'}).click();
     const card=page.locator('#historyList .entry-card');
     await card.locator('.entry-header').click();
     const teacherText=await card.innerText();
@@ -44,7 +44,7 @@ const {launch} = require('./helpers');
     assert.ok(teacherText.includes(student));
     assert.ok(teacherText.includes(cls));
 
-    await page.locator('#appPage .tab').filter({hasText:'班級管理'}).click();
+    await t.revealTeacherMore(); await page.locator('#appPage .tab').filter({hasText:'班級管理'}).click();
     await page.locator('#classList [data-journal-click="openClassModal"]').click();
     assert.equal(await page.locator('.student-build-input').first().inputValue(),student);
     assert.equal(await page.locator('[data-plain-fixture]').count(),0);

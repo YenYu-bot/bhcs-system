@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=20261215-savebar">
+<link rel="stylesheet" href="css/app.css?v=20261215-teacher-nav">
 <link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
@@ -88,16 +88,17 @@
   </div>
 
   <div class="main">
-    <div class="tabs">
-      <button class="tab active" onclick="switchTab('journal',this)">📝 填寫日誌</button>
-      <button class="tab" id="teacherStudentDashboardTab" onclick="switchTab('student-dashboard',this)">📌 學生待辦</button>
-      <button class="tab" id="teacherQuizTab" onclick="switchTab('quiz',this)">📝 每週小考</button>
-      <button class="tab" onclick="switchTab('classes',this)">🏫 班級管理</button>
-      <button class="tab" onclick="switchTab('history',this)">📋 歷史記錄</button>
-      <button class="tab" onclick="switchTab('report',this)">📊 報表</button>
-      <button class="tab" id="teacherAssignmentsTab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
-      <button class="tab" onclick="switchTab('contacts',this)">📞 電訪表</button>
-    </div>
+    <nav class="tabs teacher-quick-nav" id="teacherQuickNav" aria-label="教師功能" data-more-open="false">
+      <button class="tab active teacher-nav-primary" onclick="switchTab('journal',this)">📝 填寫日誌</button>
+      <button class="tab teacher-nav-primary" id="teacherStudentDashboardTab" onclick="switchTab('student-dashboard',this)">📌 學生待辦</button>
+      <button class="tab teacher-nav-secondary" id="teacherQuizTab" onclick="switchTab('quiz',this)">📝 每週小考</button>
+      <button class="tab teacher-nav-secondary" onclick="switchTab('classes',this)">🏫 班級管理</button>
+      <button class="tab teacher-nav-secondary" id="teacherHistoryTab" onclick="switchTab('history',this)">📋 歷史記錄</button>
+      <button class="tab teacher-nav-secondary" onclick="switchTab('report',this)">📊 報表</button>
+      <button class="tab teacher-nav-secondary" id="teacherAssignmentsTab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
+      <button class="tab teacher-nav-primary" onclick="switchTab('contacts',this)">📞 電訪表</button>
+      <button type="button" class="btn btn-ghost" id="teacherMoreToggle" aria-expanded="false">更多</button>
+    </nav>
 
     <aside id="teacherAssignmentNotice" class="card la-notice" aria-label="主管交辦提醒" hidden>
       <div><strong id="teacherAssignmentNoticeText" role="status"></strong>
@@ -105,7 +106,7 @@
       </div>
       <button type="button" id="teacherAssignmentNoticeOpen" class="btn btn-teal btn-sm">查看交辦</button>
     </aside>
-    <aside class="card" aria-label="員工請假入口" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px">
+    <aside class="card" id="teacherLeaveShortcut" aria-label="員工請假入口" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px">
       <div>
         <strong>有事需要請假？</strong>
         <div style="color:var(--muted);font-size:13px">申請請假或查看進度，請用原本的教室日誌帳號登入。</div>
@@ -169,7 +170,8 @@
     <div id="tab-journal">
       <div id="teacherEnvironment" class="ec-home"></div>
       <div class="card">
-        <div class="card-title">① 選擇班級</div>
+        <section id="teacherTodayClasses" aria-label="今日班級" hidden></section>
+        <div class="card-title">選擇班級</div>
         <select class="select-input" id="journalClassSelect" onchange="onClassSelect()" aria-describedby="journalRosterNote">
           <option value="">-- 請選擇班級 --</option>
         </select>
@@ -355,8 +357,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-savebar"></script>
-<script type="module" src="js/contacts.js?v=20261215-savebar"></script>
+<script type="module" src="js/app.js?v=20261215-teacher-nav"></script>
+<script type="module" src="js/contacts.js?v=20261215-teacher-nav"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1028,6 +1030,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-savebar"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-teacher-nav"></script>
 </body>
 </html>

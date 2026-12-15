@@ -44,7 +44,7 @@ const {launch}=require('./helpers');
     await t.logout();assert.equal(await notice.isVisible(),false);
     await t.login('notice_b','teach123');
     assert.equal(await notice.isVisible(),false);
-    await page.locator('#teacherAssignmentsTab').click();
+    await t.revealTeacherMore(); await page.locator('#teacherAssignmentsTab').click();
     await teacher.getByText('目前沒有學習表現交辦。').waitFor();
     assert.equal(await teacher.getByText('確認下週用品',{exact:true}).count(),0);
     await t.logout();await t.login('admin','admin123');await adminTab();await otherType();

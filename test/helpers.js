@@ -45,6 +45,10 @@ async function launch(opts = {}) {
   await page.goto(`http://127.0.0.1:${port}/${opts.path || ''}`);
   await page.waitForTimeout(300);
 
+  const revealTeacherMore = async () => {
+    const button=page.locator('#teacherMoreToggle');
+    if(await button.isVisible() && await button.getAttribute('aria-expanded')==='false') await button.click();
+  };
   const log = (...a) => console.log('•', ...a);
   const toast = async () => (await page.locator('#toast').textContent()).trim();
   const visible = sel => page.locator(sel).isVisible();
@@ -75,6 +79,6 @@ async function launch(opts = {}) {
     await browser.close(); server.close();
     if (errors.length) process.exitCode = 1;
   };
-  return { page, log, toast, visible, passForce, setupAdmin, addTeacher, login, logout, seed, store, finish, errors, dialogs, setPrompts: a => { promptAnswers = a; } };
+  return { page, revealTeacherMore, log, toast, visible, passForce, setupAdmin, addTeacher, login, logout, seed, store, finish, errors, dialogs, setPrompts: a => { promptAnswers = a; } };
 }
 module.exports = { launch, ROOT };
