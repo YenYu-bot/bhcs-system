@@ -1,0 +1,47 @@
+name: Browser tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: journal-browser-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-and-versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check asset cache URLs
+        env:
+          BASE_REV: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 tools/test_cache_versions.py
+          if [[ "$BASE_REV" =~ ^[0-9a-f]{40}$ && "$BASE_REV" != "0000000000000000000000000000000000000000" ]]; then
+            python3 tools/check-cache-versions.py --base "$BASE_REV"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]] && git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            python3 tools/check-cache-versions.py --base HEAD^
+          else
+            python3 tools/check-cache-versions.py
+          fi
+      - name: Install test dependencies
+        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Install and check Chromium
+        run: |
+          npx playwright install --with-deps chromium
+          node -e "const {chromium}=require('playwright');(async()=>{const b=await chromium.launch();console.log('Chromium '+b.version());await b.close()})().catch(e=>{console.error(e);process.exitCode=1})"
+      - name: Test with synthetic data only
+        # No PDF fixture is committed. Keep this explicit, not a PASS or a broad bypass.
+        run: npm test -- --allow-skip=pdf-import.test.js
