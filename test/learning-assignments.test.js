@@ -12,7 +12,7 @@ assert.ok(versions[0]&&new Set(versions).size===1,'All entry points must share t
       c2:{name:'合成英文班',teacherId:'la_b',students:['合成學生乙']},
     };window.__store.tasks={existing:{title:'原作業抽查',status:'open',assignees:['la_a'],minPhotos:2}};});
     const adminTab=()=>page.locator('#adminPage').getByRole('button',{name:/主管交辦/}).click();
-    const teacherTab=async()=>{await t.revealTeacherMore();return page.locator('#appPage').getByRole('button',{name:/主管交辦/}).click();};
+    const teacherTab=async()=>{await t.revealTeacherMore();return page.locator('#teacherQuickNav').getByRole('button',{name:/主管交辦/}).click();};
     const admin=page.locator('#adminLearningAssignments'), teacher=page.locator('#teacherLearningAssignments');
     await adminTab();
     await page.locator('#adminTaskList').getByText('原作業抽查',{exact:true}).waitFor();
