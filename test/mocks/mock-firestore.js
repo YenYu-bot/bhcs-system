@@ -111,3 +111,24 @@ export async function getDocsFromServer(q) {
   if (window.__mockDeniedServerCollection === q.name) throw Object.assign(new Error('mock server unavailable'),{code:'unavailable'});
   return getDocs(q);
 }
+
+export function writeBatch() {
+  const writes = [];
+  return {
+    set: (ref,data) => writes.push([ref,clone(data),false]),
+    update: (ref,data) => writes.push([ref,clone(data),true]),
+    async commit() {
+      if (window.__rejectMockBatch) throw Object.assign(new Error('mock batch rejected'),{code:'permission-denied'});
+      const staged = new Map();
+      for (const [ref,data,update] of writes) {
+        if (!staged.has(ref.name)) staged.set(ref.name,clone(store[ref.name] || {}));
+        const c = staged.get(ref.name);
+        if (update && !c[ref.id]) throw new Error('No document in batch: '+ref.id);
+        if (update) applyPatch(c[ref.id],data);
+        else c[ref.id] = data;
+      }
+      for (const [name,docs] of staged) store[name] = docs;
+      notify();
+    }
+  };
+}
