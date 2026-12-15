@@ -1,6 +1,6 @@
 // 資料封存面板。由 app 傳入既有服務與畫面回呼，避免循環匯入。
 export function setupJournalArchive({
-  db, collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where,
+  db, collection, getDocs, getDocsFromServer, doc, setDoc, updateDoc, deleteDoc, query, where, limit, runTransaction, getCurrentUser,
   todayISO, esc, journalAction, showToast, showLoading, hideLoading, adminLoadAll, renderTeachers
 }) {
   // ══════════════════════════════════════════════════════════════
@@ -108,27 +108,95 @@ export function setupJournalArchive({
       </div>`;
   };
 
+  // 清空限定為單一交易；與封存一起寫入，一筆不符就全部不動。
+  const CLEAR_LIMIT = 150;
+  const CLEAR_BYTES = 2 * 1024 * 1024;
+  const byteSize = s => new TextEncoder().encode(s).length;
+  function safeValue(v) {
+    if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
+    if (typeof v === 'number' && Number.isFinite(v) && !Object.is(v,-0)) return v;
+    if (Array.isArray(v)) return v.map(safeValue);
+    if (v && Object.getPrototypeOf(v) === Object.prototype) {
+      return Object.fromEntries(Object.keys(v).sort().map(k=>[k,safeValue(v[k])]));
+    }
+    throw new Error('資料含無法無損還原的欄位型態。請先使用「只封存不清空」。');
+  }
+  async function archiveAndClear(name, cols, labels, owner) {
+    const rows = [], chunks = [], counts = {};
+    let bytes = 0;
+    const batchId = 'ar_' + doc(collection(db,'archives')).id;
+    const meta = doc(db,'archives',batchId);
+    for (const col of cols) {
+      const snap = await getDocsFromServer(query(collection(db,col),limit(CLEAR_LIMIT+1)));
+      counts[col] = snap.docs.length;
+      if (rows.length + snap.docs.length > CLEAR_LIMIT) throw new Error('這次超過 '+CLEAR_LIMIT+' 筆，沒有清空。請改用「只封存不清空」，或縮小勾選範圍。');
+      let items = [], size = 2;
+      const flush = () => {
+        if (!items.length) return;
+        const seq = chunks.length;
+        chunks.push({ref:doc(db,'archiveChunks',batchId+'_'+String(seq).padStart(4,'0')),
+          data:{batchId,col,seq,count:items.length,data:JSON.stringify(items)}});
+        items = []; size = 2;
+      };
+      for (const d of snap.docs) {
+        const data = safeValue(d.data());
+        if (Object.hasOwn(data,'_id')) throw new Error('資料含原有的 _id 欄位，無法安全還原。沒有清空。');
+        const row = {_id:d.id,...data}, part = byteSize(JSON.stringify(row))+1;
+        bytes += part;
+        if (part+2 > ARCHIVE_CHUNK_LIMIT || bytes > CLEAR_BYTES)
+          throw new Error('這次資料量超過安全清空上限，請改用「只封存不清空」，或縮小勾選範圍。');
+        if (size+part > ARCHIVE_CHUNK_LIMIT) flush();
+        items.push(row); size += part;
+        rows.push({ref:doc(db,col,d.id),body:JSON.stringify(data)});
+      }
+      flush();
+    }
+    if (getCurrentUser() !== owner) throw new Error('登入已變更，未執行清空。');
+    if (!rows.length) { showToast('沒有需要封存並清空的資料。'); return null; }
+    const answer = prompt('即將封存並清空已核對的 '+rows.length+' 筆：\n\n'+labels.join('、')+
+      '\n\n只會清空這一批；確認後才新增的資料會保留。若這批有任何一筆已變更，會取消整批。\n請輸入「封存」：');
+    if (answer !== '封存') { showToast('已取消'); return null; }
+    await runTransaction(db,async transaction=>{
+      const live = await Promise.all([transaction.get(meta),...rows.map(row=>transaction.get(row.ref))]);
+      if (getCurrentUser() !== owner) throw new Error('登入已變更，未執行清空。');
+      if (live[0].exists()) throw new Error('封存編號已存在，未執行清空。');
+      if (rows.some((row,i)=>!live[i+1].exists() || JSON.stringify(safeValue(live[i+1].data())) !== row.body))
+        throw new Error('這批資料在清空前已變更，整批未清空。請重新確認後再操作。');
+      for (const chunk of chunks) transaction.set(chunk.ref,chunk.data);
+      transaction.set(meta,{name,counts,totalDocs:rows.length,chunkCount:chunks.length,cleared:true,createdAt:Date.now(),createdBy:'admin'});
+      for (const row of rows) transaction.delete(row.ref);
+    });
+    return rows.length;
+  }
+
+
+  let archiveBusy = false;
   const runArchive = async function(alsoClear) {
+    const owner = getCurrentUser();
+    if (archiveBusy || !owner?.isAdmin) return;
     const keys = [...document.querySelectorAll('.resetTarget:checked')].map(c => c.value);
     if (!keys.length) { showToast('請至少勾選一項','error'); return; }
     const name = document.getElementById('archiveName').value.trim();
     if (!name) { showToast('請填寫封存名稱','error'); return; }
 
     const labels = keys.map(k => RESET_TARGETS[k].label);
-    if (alsoClear) {
-      const answer = prompt(
-        `即將封存並從系統清空：\n\n${labels.map(l=>'　· '+l).join('\n')}\n\n` +
-        `資料會完整保留在封存區，可以隨時還原。\n確定的話，請輸入「封存」兩個字：`);
-      if (answer !== '封存') { showToast('已取消'); return; }
-    } else if (!confirm(`封存以下項目（不清空）：\n\n${labels.map(l=>'　· '+l).join('\n')}`)) {
-      return;
-    }
+    if (!alsoClear && !confirm(`封存以下項目（不清空）：\n\n${labels.map(l=>'　· '+l).join('\n')}`)) return;
 
     const cols = [...new Set(keys.flatMap(k => RESET_TARGETS[k].cols))];
     const batchId = 'ar_' + Date.now();
+    archiveBusy = true;
     showLoading('封存中...');
 
     try {
+      if (alsoClear) {
+        const n = await archiveAndClear(name,cols,labels,owner);
+        if (n === null || getCurrentUser() !== owner) return;
+        showToast('📦 已封存 '+n+' 筆並清空；確認後才新增的資料不在清空範圍。');
+        try { await adminLoadAll(); renderTeachers(); await renderResetPanel(); }
+        catch(e) { console.warn('封存已完成，畫面更新失敗',e.code); }
+        return;
+      }
+
       const counts = {};
       let total = 0, seq = 0;
 
@@ -151,33 +219,16 @@ export function setupJournalArchive({
 
       await setDoc(doc(db,'archives', batchId), {
         name, counts, totalDocs: total, chunkCount: seq,
-        cleared: !!alsoClear, createdAt: Date.now(), createdBy: 'admin'
+        cleared: false, createdAt: Date.now(), createdBy: 'admin'
       });
 
-      // ② 清空原始資料（封存成功之後才做）
-      if (alsoClear) {
-        let done = 0;
-        for (const col of cols) {
-          const snap = await getDocs(collection(db, col));
-          for (let i = 0; i < snap.docs.length; i += 50) {
-            await Promise.all(snap.docs.slice(i, i+50).map(d => deleteDoc(doc(db, col, d.id))));
-            done += Math.min(50, snap.docs.length - i);
-            document.getElementById('loadingText').textContent = `清空中 ${done}/${total}...`;
-          }
-        }
-        showToast(`📦 已封存 ${total} 筆並清空`);
-        await adminLoadAll();
-        renderTeachers();
-      } else {
-        showToast(`💾 已封存 ${total} 筆（原資料保留）`);
-      }
+      showToast(`💾 已封存 ${total} 筆（原資料保留）`);
 
       await renderResetPanel();
     } catch(e) {
       showToast('❌ 封存失敗：'+e.message,'error');
-      console.error(e);
-    }
-    hideLoading();
+      console.warn('封存未完成',e.code || 'archive-aborted');
+    } finally { archiveBusy = false; hideLoading(); }
   };
 
   // 讀出一個封存批次的完整內容 → { collectionName: [docs] }

@@ -1,4 +1,4 @@
-import {setupJournalArchive} from './journal-archive.mjs?v=20261215-archive-module';
+import {setupJournalArchive} from './journal-archive.mjs?v=20261215-archive-clear-safe';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=20261212-parent-photo';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
@@ -5203,6 +5203,7 @@ window.runMigration = async function() {
 export { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO };
 
 setupJournalArchive({
-  db, collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where,
+  db, collection, getDocs, getDocsFromServer, doc, setDoc, updateDoc, deleteDoc, query, where, limit, runTransaction,
+  getCurrentUser:()=>currentUser,
   todayISO, esc, journalAction, showToast, showLoading, hideLoading, adminLoadAll, renderTeachers
 });

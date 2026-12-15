@@ -75,6 +75,9 @@ export async function updateDoc(ref, patch) {
 export async function deleteDoc(ref) { delete col(ref.name)[ref.id]; notify(); }
 // 交易：先讀後寫（寫入先排隊，最後一次套用）
 export async function runTransaction(db, fn) {
+  const hook = window.__beforeMockTransaction;
+  window.__beforeMockTransaction = null;
+  if (hook) hook();
   const writes = [];
   const t = {
     get: async ref => ref.kind === 'doc' ? snap(ref.id, col(ref.name)[ref.id]) : { docs: runQuery(ref) },
@@ -83,6 +86,7 @@ export async function runTransaction(db, fn) {
     delete: ref => writes.push(() => { delete col(ref.name)[ref.id]; }),
   };
   const out = await fn(t);
+  if (window.__rejectMockTransaction) throw Object.assign(new Error('mock transaction rejected'),{code:'permission-denied'});
   writes.forEach(w => w()); if (writes.length) notify();
   return out;
 }
