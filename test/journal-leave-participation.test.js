@@ -25,6 +25,7 @@ const {launch} = require('./helpers');
     const hwA = page.getByRole('combobox',{name:'學生甲：作業繳交',exact:true});
     const ratingA = page.locator('#ratingGrid .rating-row').filter({hasText:'學生甲'});
     await hwA.selectOption('missing');
+    await page.locator('#journalRatingSection summary').click();
     await ratingA.locator('button').nth(4).click();
     await attA.getByRole('combobox').selectOption('leave');
     assert.equal(await hwA.locator('option:checked').textContent(),'請假，不適用');

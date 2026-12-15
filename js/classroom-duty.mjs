@@ -44,13 +44,13 @@ export function resetClassroomDuty() {
   mounts.clear();
 }
 
-export function getDailyClassroomDuty(root,classId,date) {
+export function getDailyClassroomDuty(root,classId,date,{focus=true}={}) {
   const m=mounts.get(root);
-  if (!m || m.classId!==classId || m.date!==date || !m.current) return {error:'請等候值日生名單載入，再儲存日誌。'};
-  return m.current();
+  if (!m || m.classId!==classId || m.date!==date || !m.current) return {error:'請等候值日生名單載入，再儲存日誌。',reason:'loading'};
+  return m.current(focus);
 }
 
-export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdit,readEntries,readTeachers,openExisting}) {
+export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdit,readEntries,readTeachers,openExisting,onStatus=()=>{}}) {
   if (!root || !user) return;
   if (!cls) { mounts.delete(root); root.replaceChildren(); return; }
   const key=JSON.stringify([user.uid,cls._id,date,explicitEdit?._id,cls.name,cls.students,cls.teacherId,cls.memberIds,cls.members]);
@@ -75,6 +75,8 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
   card.append(message,options,retry);
   async function load() {
     retry.hidden=true;
+    m.current=null;
+    onStatus();
     message.textContent='正在載入名冊及當日日誌…';
     try {
       const [records,roster]=await Promise.all([explicitEdit?Promise.resolve([explicitEdit]):readEntries(cls._id,date),exempt?[]:readTeachers()]);
@@ -86,7 +88,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
         edit.addEventListener('click',()=>{ if(alive()) openExisting(existing); });
         options.append(edit);
         message.textContent='這個班級當日已有日誌。請開啟原紀錄，以免覆寫原本內容。';
-        m.current=()=>({error:'請按「編輯當日日誌」，從原紀錄修改，避免覆寫。'});
+        m.current=()=>({error:'請按「編輯當日日誌」，從原紀錄修改，避免覆寫。',reason:'existing'});
         return;
       }
       if(exempt){message.textContent='本班免排值日生，既有登記保留。';m.current=()=>({existing});return;}
@@ -133,6 +135,7 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
           change.setAttribute('aria-pressed',String(forceReplace));
           change.textContent=forceReplace?'取消指定更新名單':'改用目前勾選的名單';
           preserve.textContent=forceReplace?'儲存時會以目前勾選的名單更新。請至少選一位。':'舊名單含目前不可選的人員。只修改日誌內容時，原值日生不會變動。';
+          onStatus();
         };
         card.insertBefore(preserve,options);
         card.insertBefore(change,options);
@@ -149,22 +152,23 @@ export function renderDailyClassroomDuty(root,{user,getUser,cls,date,explicitEdi
         const picked=pick(), total=picked.students.length+picked.teachers.length;
         for(const x of checks) x.check.disabled=!x.check.checked&&(!x.active||total>=MAX_TOTAL||(x.type==='students'?picked.students.length>=MAX_STUDENTS:picked.teachers.length>=MAX_TEACHERS));
         message.textContent=total?'已選 '+total+' 位。最多 10 位，其中教師最多 6 位。':'尚未選擇值日生。';
+        if(m.current) onStatus();
       };
       checks.forEach(x=>x.check.addEventListener('change',update));
       update();
-      m.current=()=>{
+      m.current=focus=>{
         const value=pick();
         if(old&&!forceReplace&&JSON.stringify(value)===initial)return {existing};
         const n=value.students.length+value.teachers.length;
-        if (!n) { options.querySelector('input:not(:disabled)')?.focus(); return {error:'請至少選一位本班學生或老師當值日生。'}; }
+        if (!n) { if(focus) options.querySelector('input:not(:disabled)')?.focus(); return {error:'請至少選一位本班學生或老師當值日生。',reason:'missing'}; }
         return {value,existing};
       };
     } catch (e) {
       if (!alive()) return;
       retry.hidden=e?.message==='duplicate-entries';
       message.textContent=retry.hidden?'此班當日有多筆日誌。請從「歷史記錄」直接編輯要處理的原日誌。':'無法載入值日生資料，請確認網路後重新載入。';
-      m.current=()=>({error:message.textContent});
-    }
+      m.current=()=>({error:message.textContent,reason:'failed'});
+    } finally { if(alive()) onStatus(); }
   }
   retry.addEventListener('click',load);
   load();

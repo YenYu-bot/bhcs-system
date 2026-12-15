@@ -8,7 +8,7 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261205-teacher-onboarding';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261215-savebar';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261212-parent-photo';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261212-parent-photo';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261212-parent-photo';
@@ -676,6 +676,34 @@ function renderEnvironmentHome(admin) {
   (admin ? renderAdminEnvironment : renderTeacherEnvironment)(root,{db,user:currentUser,getUser:()=>currentUser});
 }
 
+// 僅讀畫面狀態，不加 Firestore 查詢。檢查不搶正在編輯的欄位焦點。
+function updateJournalSaveBar() {
+  const label=document.getElementById('journalSaveStatus'), jump=document.getElementById('journalSaveJump');
+  if(!label||!jump)return;
+  const clsId=document.getElementById('journalClassSelect').value;
+  const dateNode=document.getElementById('fDate');
+  const editing=editingJournal?.classId===clsId ? editingJournal : null;
+  const date=editing?.date ?? dateNode.value;
+  const root=document.getElementById('teacherClassroomDuty');
+  const duty=validJournalISO(date)?getDailyClassroomDuty(root,clsId,date,{focus:false}):null;
+  let reason='', target=null;
+  if(!clsId) reason='請先選擇班級。';
+  else if(!editing&&!validJournalISO(date)) { reason='還差：上課日期'; target=dateNode; }
+  else if(duty?.error) {
+    if(duty.reason==='missing') {reason='還差：至少一位值日生';target=root;}
+    else if(duty.reason==='loading') reason='正在確認值日生與當日日誌…';
+    else {reason=duty.error;target=root;}
+  }
+  label.textContent=reason || '必填項目已齊，可儲存';
+  label.dataset.blocked=String(Boolean(reason));
+  jump.hidden=!target;
+  jump.onclick=target?()=>{
+    target.scrollIntoView({block:'center'});
+    const focus=target===root?(root.querySelector('input:not(:disabled),button:not([hidden]):not(:disabled)')||root):target;
+    focus.focus({preventScroll:true});
+  }:null;
+}
+
 function renderDutyTab(admin) {
   if (!currentUser || !!currentUser.isAdmin !== admin) return;
   if (admin) {
@@ -698,13 +726,14 @@ function renderDutyTab(admin) {
   const date=document.getElementById('fDate').value;
   document.getElementById('openWeeklyQuiz').hidden=!cls||Boolean(quizExemption(cls));
   renderDailyClassroomDuty(document.getElementById('teacherClassroomDuty'), {
-    user:currentUser, getUser:()=>currentUser, cls, date, explicitEdit:editingJournal, openExisting:openJournalEntry,
+    user:currentUser, getUser:()=>currentUser, cls, date, explicitEdit:editingJournal, openExisting:openJournalEntry, onStatus:updateJournalSaveBar,
     readEntries:async (id,day)=>(await getDocsFromServer(query(collection(db,'entries'),where('classId','==',id),where('date','==',day))))
       .docs.map(d=>({_id:d.id,...d.data()})),
     readTeachers:async ()=>(await getDocsFromServer(collection(db,'teachers'))).docs.map(d=>{
       const {userId,name}=d.data(); return {userId,name};
     })
   });
+  updateJournalSaveBar();
 }
 
 // ── CLASS MANAGEMENT ──
@@ -895,6 +924,8 @@ window.onClassSelect = function(force=false, day=null) {
   const journalForm = document.getElementById('journalForm');
   if (selInfo) { selInfo.style.display='block'; selInfo.textContent=`班級：${cls.name}　學生：${cls.students.join('、')}`; }
   if (journalForm) journalForm.style.display = 'block';
+  document.getElementById('journalRatingSection').open=false;
+  document.getElementById('journalExamSection').open=false;
 
   renderAttendance(); renderHomework(); renderRatingGrid(); renderExams();
   cleanJournal=journalSnapshot();
@@ -1164,6 +1195,9 @@ window.saveEntry = async function() {
     savedAt:Date.now()
   };
 
+  const saveButton=document.getElementById('journalSaveButton');
+  if(saveButton.disabled) return;
+  saveButton.disabled=true;
   showLoading('儲存至雲端...');
   try {
     const existing = explicitEdit || duty?.existing;
@@ -1202,7 +1236,7 @@ window.saveEntry = async function() {
     renderDutyTab(false);
     await loadEntries(true);
   } catch(e) { showToast('❌ '+e.message,'error'); }
-  hideLoading();
+  finally { saveButton.disabled=false; hideLoading(); }
 };
 
 // ── LOAD ENTRIES ──
@@ -1351,6 +1385,8 @@ function openJournalEntry(e) {
     renderAttendance(); renderHomework(); renderRatingGrid();
     exams=(e.exams||[{id:0,range:'',mode:'score',maxScore:e.maxScore||100,scores:e.scores||{}}]).map((ex,i)=>({...ex,id:i}));
     examIdCounter=exams.length;
+    document.getElementById('journalRatingSection').open=Object.values(classRating).some(n=>Number(n)>0);
+    document.getElementById('journalExamSection').open=exams.some(ex=>ex.range || Object.values(ex.scores||{}).some(v=>v!==''&&v!=null));
     renderExams();
   }
   const setVal = (id, val) => { const el=document.getElementById(id); if(el) el.value=val||''; };

@@ -227,3 +227,13 @@ body{background:var(--bg);color:var(--text);font-family:'Noto Sans TC',sans-seri
 .journal-status-select option{background:var(--surface2);color:var(--text);}
 .journal-status-select:focus-visible{outline:2px solid var(--teal);outline-offset:1px;}
 .journal-status-select:disabled{cursor:default;opacity:.85;}
+
+/* 老師日誌：只在表單內固定儲存列，不遮住其他分頁。 */
+.journal-savebar{position:sticky;bottom:0;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px max(8px,env(safe-area-inset-bottom));border:1px solid var(--border);border-radius:12px;background:var(--surface2);box-shadow:0 -4px 14px #0005;margin-top:12px;}
+.journal-savebar .save-btn{width:auto;flex-shrink:0;margin:0;padding:8px 12px;min-height:44px;font-size:14px;}
+.journal-save-guidance{font-size:13px;line-height:1.45;min-width:0;overflow-wrap:anywhere;}
+.journal-save-guidance #journalSaveStatus[data-blocked="true"]{color:var(--yellow);}
+.journal-save-guidance button:not([hidden]){display:block;margin-top:3px;}
+.journal-optional summary{cursor:pointer;font-weight:700;padding:4px 0;}
+.journal-optional[open] summary{margin-bottom:12px;}
+#teacherClassroomDuty,#journalForm .field-input{scroll-margin-bottom:112px;}

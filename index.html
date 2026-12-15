@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=20261215-journal-status">
+<link rel="stylesheet" href="css/app.css?v=20261215-savebar">
 <link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
@@ -210,6 +210,8 @@
           <div id="makeupJournalHint" class="sd-note" hidden>病假、事假、曠課：儲存本日日誌後，到「學生待辦 → 缺席補課」登記補課日期（僅追蹤功能啟用後的缺課）。</div>
         </div>
 
+        <div id="teacherClassroomDuty" tabindex="-1"></div>
+
         <!-- HOMEWORK – 3 levels -->
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
@@ -226,24 +228,24 @@
         </div>
 
         <!-- CLASS RATING -->
-        <div class="card">
+        <details class="card journal-optional" id="journalRatingSection">
+          <summary>⭐ 上課情況評分（選填）</summary>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-            <div class="card-title" style="margin-bottom:0">⭐ 上課情況評分</div>
             <div style="font-size:11px;color:var(--muted)">1分（極差）～ 5分（優秀）</div>
           </div>
           <div id="ratingGrid"></div>
-        </div>
+        </details>
 
         <!-- SCORES – multiple exams -->
-        <div class="card">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
-            <div class="card-title" style="margin-bottom:0">🏆 考試成績</div>
+        <details class="card journal-optional" id="journalExamSection">
+          <summary>🏆 考試成績（選填）</summary>
+          <div style="display:flex;align-items:center;justify-content:flex-end;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
             <button onclick="addExam()" style="background:linear-gradient(135deg,var(--teal),#2ecc71);border:none;border-radius:8px;padding:7px 14px;color:#0d1117;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">＋ 新增考試</button>
           </div>
           <div style="font-size:11px;color:var(--muted);margin-bottom:12px;">可新增多次考試，留空表示當天無考試</div>
           <div id="examsContainer"></div>
           <button type="button" class="btn btn-ghost btn-sm" id="openWeeklyQuiz" onclick="openQuizFromJournal()">管理本週小考／帶入這天日誌成績 →</button>
-        </div>
+        </details>
 
         <!-- COURSE INFO -->
         <div class="card">
@@ -254,8 +256,13 @@
           <div class="field-wrap" style="margin-bottom:0"><label class="field-label">其他備註</label><input class="field-input" id="fNotes"></div>
         </div>
 
-        <div id="teacherClassroomDuty" tabindex="-1"></div>
-        <button class="save-btn" onclick="saveEntry()" aria-label="儲存日誌至雲端">☁️ 儲存至雲端</button>
+        <div class="journal-savebar" id="journalSaveBar">
+          <div class="journal-save-guidance">
+            <span id="journalSaveStatus" role="status">請先選擇班級和日期。</span>
+            <button class="btn btn-ghost btn-sm" id="journalSaveJump" type="button" hidden>前往補填</button>
+          </div>
+          <button class="save-btn" id="journalSaveButton" type="button" onclick="saveEntry()" aria-label="儲存日誌至雲端">☁️ 儲存至雲端</button>
+        </div>
       </div>
     </div>
 
@@ -348,8 +355,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-journal-status"></script>
-<script type="module" src="js/contacts.js?v=20261215-journal-status"></script>
+<script type="module" src="js/app.js?v=20261215-savebar"></script>
+<script type="module" src="js/contacts.js?v=20261215-savebar"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1021,6 +1028,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-journal-status"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-savebar"></script>
 </body>
 </html>
