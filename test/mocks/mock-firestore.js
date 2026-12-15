@@ -47,6 +47,7 @@ function runQuery(q) {
 export async function getDocs(q) {
   window.__reads = (window.__reads || 0) + 1;
   const docs = runQuery(q);
+  if (q.name === 'entries' && Array.isArray(window.__journalQueries)) window.__journalQueries.push({clauses:clone(q.clauses||[]),count:docs.length});
   return { docs, empty: !docs.length, size: docs.length };
 }
 export async function getDoc(ref) { return snap(ref.id, col(ref.name)[ref.id]); }
