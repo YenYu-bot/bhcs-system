@@ -2,6 +2,8 @@
 const { launch } = require('./helpers'); const { eq, ok, includes } = require('./assert');
 (async () => {
   const t = await launch(); const { page, log } = t;
+  // Both fixture periods must be closed regardless of the runner's wall clock.
+  await page.clock.setFixedTime(new Date('2027-02-01T04:00:00Z'));
   await t.seed(() => {
     const S = window.__store;
     S.ctStudents = { a: { name:'甲', phones:['0911'], sourceClasses:['X班'], teacherIds:['t1'], classTeachers:{X班:'t1'}, active:true },
