@@ -787,7 +787,7 @@ function renderClassList() {
       </div>
       <div style="display:flex;gap:6px">
         <button class="btn btn-ghost btn-sm" ${journalAction('click','openClassModal',c._id)}>✏️ 編輯</button>
-        <button class="btn btn-sm" style="background:rgba(255,107,107,.15);color:var(--red)" ${journalAction('click','deleteClass',c._id,c.name)}>🗑</button>
+        <span style="align-self:center;font-size:12px;color:var(--muted)">停用請洽主管封存</span>
       </div>
     </div>`).join('');
 }
@@ -832,22 +832,6 @@ window.saveClass = async function() {
     }
     closeClassModal(); refreshClassSelect(); renderClassList();
     showToast('✅ 班級已儲存');
-  } catch(e) { showToast('❌ '+e.message,'error'); }
-  hideLoading();
-};
-
-window.deleteClass = async function(id, name) {
-  const cls = myClasses.find(c => c._id === id);
-  if (cls && cls.teacherId !== currentUser.id) {
-    showToast('這是協作班級，只有主要負責老師能刪除','error');
-    return;
-  }
-  if (!confirm(`確定刪除班級「${name}」？`)) return;
-  showLoading('刪除中...');
-  try {
-    await deleteDoc(doc(db,'classes',id));
-    myClasses = myClasses.filter(c => c._id !== id);
-    refreshClassSelect(); renderClassList(); showToast('🗑 已刪除');
   } catch(e) { showToast('❌ '+e.message,'error'); }
   hideLoading();
 };
@@ -1182,7 +1166,16 @@ window.saveEntry = async function() {
     document.getElementById('selectedClassInfo').style.display = 'none';
     renderDutyTab(false);
     await loadEntries(true);
-  } catch(e) { showToast('❌ '+e.message,'error'); }
+  } catch(e) {
+    let message = e.message;
+    if (e.code === 'permission-denied' && !currentUser?.isAdmin) {
+      try {
+        const freshClass = await getDocFromServer(doc(db,'classes',clsId));
+        if (freshClass.data()?.archived === true) message = '這個班級已由主管封存，這份日誌尚未儲存。請聯絡主管確認。';
+      } catch (_) { /* 保留原本錯誤，不清除草稿 */ }
+    }
+    showToast('❌ '+message,'error');
+  }
   hideLoading();
 };
 
@@ -3550,7 +3543,6 @@ const journalActions = new Set([
   'ctToggleStudentActive',
   'cycleAtt',
   'deleteArchive',
-  'deleteClass',
   'deleteClosure',
   'deleteTask',
   'downloadArchive',
