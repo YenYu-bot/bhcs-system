@@ -9,7 +9,7 @@ const {doc,setDoc,getDoc,runTransaction,collection,getDocs,updateDoc} = require(
   const env = await initializeTestEnvironment({projectId:'demo-bhcs-rules',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
   const admin=env.authenticatedContext('admin',{email:'admin@bhcs.local'}).firestore();
   const staff=env.authenticatedContext('owner',{email:'owner@bhcs.local'}).firestore();
-  const source={teacherId:'owner',students:['甲','乙'],name:'合成原班',createdAt:123};
+  const source={teacherId:'owner',students:['甲','乙'],name:'合成原班',createdAt:123,dutyExempt:true,weeklyQuizExempt:true};
   const teacher={userId:'owner',name:'測試老師'};
   const attempt=(db,id)=>runTransaction(db,tx=>stageClassPromotion(tx,{
     sourceRef:doc(db,'classes','promotionSource'), destinationRef:doc(db,'classes',id),
@@ -38,6 +38,9 @@ const {doc,setDoc,getDoc,runTransaction,collection,getDocs,updateDoc} = require(
     const created=(await getDocs(collection(admin,'classes'))).docs.filter(d=>d.data().promotedFrom==='promotionSource');
     assert.equal(created.length,1);
     assert.deepEqual(created[0].data().students,['甲','丙']);
+    // Exemptions belong to the archived class, not to an unrelated new class.
+    assert.equal(Object.hasOwn(created[0].data(),'dutyExempt'),false);
+    assert.equal(Object.hasOwn(created[0].data(),'weeklyQuizExempt'),false);
     assert.deepEqual((await getDoc(src)).data(),{...source,archived:true,archivedAt:456,archivedNote:'升班至 新班'});
     console.log('class-promotion-rules: no partial write on denial, stale roster/teacher and collision rejected, concurrent promotions created one successor');
   }finally{await env.cleanup();}

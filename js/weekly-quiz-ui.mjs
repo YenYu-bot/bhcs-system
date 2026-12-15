@@ -1,6 +1,6 @@
 import {planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan} from './followup-plan.mjs?v=20261212-parent-photo';
 import {renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=20261212-parent-photo';
-import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261212-parent-photo';
+import {quizExemption, quizWeek, quizWeekDays, quizActions, quizRowError, quizProgress, validQuizDate, validQuizTarget, validQuizScore} from './weekly-quiz.mjs?v=20261215-class-exemptions2';
 
 const el = (tag, label='', attrs={}) => {
   const node=document.createElement(tag);

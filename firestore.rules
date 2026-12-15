@@ -103,14 +103,32 @@ service cloud.firestore {
     }
 
     // 班級：主導老師可新增，任課老師可更新未封存班級；主管負責封存／解封及維護。
+    function legacyClassExemption(c) {
+      return c.get('name','') is string && c.get('name','').matches('^[[:space:]　]*(巫老師|劉老師|薛老師)[[:space:]　]*$');
+    }
+    function classroomDutyExemption(c) {
+      return c.get('dutyExempt', legacyClassExemption(c)) == true;
+    }
+    function weeklyQuizExemption(c) {
+      return c.get('weeklyQuizExempt', legacyClassExemption(c)) == true
+        || (c.get('name','') is string && c.get('name','').matches('.*(國[[:space:]　]*文|社[[:space:]　]*會).*'))
+        || (c.get('subject','') is string && c.get('subject','').matches('.*(國[[:space:]　]*文|社[[:space:]　]*會).*'));
+    }
+    function validClassExemptions(c) {
+      return c.get('dutyExempt',false) is bool && c.get('weeklyQuizExempt',false) is bool;
+    }
+
     match /classes/{id} {
       allow read: if isStaff();
-      allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
+      allow create: if (isAdmin() && validClassExemptions(request.resource.data)) || (isTeacher() && request.resource.data.teacherId == me()
         && request.resource.data.get('archived', false) == false
-        && !request.resource.data.keys().hasAny(['archivedAt', 'archivedNote']));
-      allow update: if isAdmin() || (isTeacher()
+        && !request.resource.data.keys().hasAny(['archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt']));
+      allow update: if (isAdmin() && validClassExemptions(request.resource.data)) || (isTeacher()
         && resource.data.get('archived', false) == false
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['name', 'subject']) ||
+            (classroomDutyExemption(resource.data) == classroomDutyExemption(request.resource.data)
+             && weeklyQuizExemption(resource.data) == weeklyQuizExemption(request.resource.data)))
         && (resource.data.teacherId == me() || me() in resource.data.get('memberIds', []))
         && request.resource.data.teacherId == resource.data.teacherId          // 老師不能把班級轉給別人
         && request.resource.data.get('memberIds', []) == resource.data.get('memberIds', [])
@@ -162,10 +180,9 @@ service cloud.firestore {
         && c.get('students', []).hasAll(duty.students)
         && validDutyTeachers(duty.teachers,duty.get('teacherPositions',[]),c,journalDateValue(d.date));
     }
-    // 僅這三個班級免排值日生，並保留之前已登記的名單。
+    // 主管可設定免排；未設定仍沿用原班級約定，保留既有名單。
     function dutyExemptClass(classId) {
-      let name = get(/databases/$(db)/documents/classes/$(classId)).data.get('name','');
-      return name is string && name.matches('^[[:space:]]*(巫老師|劉老師|薛老師)[[:space:]]*$');
+      return classroomDutyExemption(get(/databases/$(db)/documents/classes/$(classId)).data);
     }
     function dailyDutyOnWrite(d) {
       return dutyExemptClass(d.classId) ? (journalDateKey(d.date) && journalDateValue(d.date) is timestamp
@@ -328,14 +345,17 @@ service cloud.firestore {
 
 
     // 每週小考是獨立的班級資料。僅本班有效任課老師與主管可查閱。
-    function quizEligible(c) {
-      return !c.get('archived',false)
-        && !c.get('name','').matches('^[[:space:]　]*(巫老師|劉老師|薛老師)[[:space:]　]*$')
-        && !c.get('name','').matches('.*(國[[:space:]　]*文|社[[:space:]　]*會).*')
-        && !c.get('subject','').matches('.*(國[[:space:]　]*文|社[[:space:]　]*會).*');
+    function canMaintainQuiz(classId, actor) {
+      return validHomeworkActor(classId, actor) && !homeworkClass(classId).get('archived',false);
     }
-    function canWriteQuiz(classId, actor) {
-      return validHomeworkActor(classId, actor) && quizEligible(homeworkClass(classId));
+    function canStartQuiz(classId, actor) {
+      return canMaintainQuiz(classId,actor) && !weeklyQuizExemption(homeworkClass(classId));
+    }
+    function canWriteQuizRows(classId, week, actor) {
+      // Previously stored weeks may be maintained even after a class becomes exempt.
+      return canMaintainQuiz(classId,actor)
+        && (exists(/databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week)) ||
+            !weeklyQuizExemption(homeworkClass(classId)));
     }
     function quizHeader(week, d) {
       return d.keys().hasOnly(['week','date','title','roster','revision','updatedBy','updatedAt'])
@@ -398,20 +418,20 @@ service cloud.firestore {
     }
     match /classes/{classId}/weeklyQuizzes/{week} {
       allow read: if canSeeHomework(classId);
-      allow create: if canWriteQuiz(classId, request.resource.data.updatedBy)
+      allow create: if canStartQuiz(classId, request.resource.data.updatedBy)
         && quizHeader(week, request.resource.data) && request.resource.data.revision == 1
         && request.resource.data.roster.toSet() == homeworkClass(classId).get('students',[]).toSet();
-      allow update: if canWriteQuiz(classId, request.resource.data.updatedBy)
+      allow update: if canMaintainQuiz(classId, request.resource.data.updatedBy)
         && quizHeader(week, request.resource.data) && request.resource.data.revision == resource.data.revision + 1
         && request.resource.data.roster == resource.data.roster;
       allow delete: if false;
       match /results/{row} {
         allow read: if canSeeHomework(classId);
         function quizParentPath() { return /databases/$(db)/documents/classes/$(classId)/weeklyQuizzes/$(week); }
-        allow create: if canWriteQuiz(classId, request.resource.data.updatedBy)
+        allow create: if canWriteQuizRows(classId, week, request.resource.data.updatedBy)
           && quizResult(row, request.resource.data, getAfter(quizParentPath()).data)
           && quizFollowup(classId,week,row,request.resource.data,{});
-        allow update: if canWriteQuiz(classId, request.resource.data.updatedBy)
+        allow update: if canWriteQuizRows(classId, week, request.resource.data.updatedBy)
           && quizResult(row, request.resource.data, getAfter(quizParentPath()).data)
           && quizFollowup(classId,week,row,request.resource.data,resource.data);
         allow delete: if false;
@@ -419,7 +439,7 @@ service cloud.firestore {
           function receivedProof(after) {
             return after.updatedAt == request.time && after.action == 'tutoring' && after.done
               && after.get('proofRevision',0) == after.revision && id == 'v' + string(after.revision)
-              && canWriteQuiz(classId,after.updatedBy);
+              && canWriteQuizRows(classId,week,after.updatedBy);
           }
           allow get: if canSeeHomework(classId);
           allow create: if validHomeworkProof(request.resource.data)
