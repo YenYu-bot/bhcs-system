@@ -32,6 +32,7 @@ const {launch} = require('./helpers');
     assert.equal(await present.getAttribute('onclick'),null);
     await present.getByRole('combobox').selectOption('late');
     assert.equal(await present.getByRole('combobox').inputValue(),'late');
+    await page.locator('#journalRatingSection summary').click();
     await page.locator('#ratingGrid .rating-row button').nth(3).click();
     await page.locator('#ratingGrid .rating-label').getByText('4分',{exact:true}).waitFor();
     await page.locator('#appPage .tab').filter({hasText:'歷史記錄'}).click();

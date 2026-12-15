@@ -48,6 +48,7 @@ const {launch}=require('./helpers');
     await t.logout();await t.login('quiz_teacher','teach123');
     await page.locator('#journalClassSelect').selectOption('math');
     await page.locator('#fDate').fill('2026-12-04');
+    await page.locator('#journalExamSection summary').click();
     await page.locator('#exmax_0').fill('50');
     await page.locator('#ex_0_0').fill('30');
     await page.locator('#openWeeklyQuiz').click();
