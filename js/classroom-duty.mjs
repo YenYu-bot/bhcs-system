@@ -1,4 +1,5 @@
 // Daily assignments travel with the journal; prior per-lesson records are lookup-only.
+import {classroomDutyExemption} from './class-exemptions.mjs?v=20261215-class-exemptions';
 const MAX_STUDENTS = 10, MAX_TEACHERS = 6, MAX_TOTAL = 10;
 const DATE = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -38,7 +39,7 @@ function rosterLabel(groups,id) {
   const name=groups.get(id);
   return !name ? id+'（不在目前教師名冊）' : [...groups.values()].filter(x=>x===name).length > 1 ? name+'（'+id+'）' : name;
 }
-const noDailyDuty=cls=>/^(巫老師|劉老師|薛老師)$/.test((cls?.name||'').trim());
+const noDailyDuty=classroomDutyExemption;
 export function resetClassroomDuty() {
   for (const node of mounts.keys()) node.replaceChildren();
   mounts.clear();

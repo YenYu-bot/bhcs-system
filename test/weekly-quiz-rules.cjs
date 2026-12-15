@@ -73,6 +73,14 @@ const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,whe
     await assertFails(write(lead,'lead',8,{first:{...tutoring,actionDate:'2099-01-01',parentConfirmed:true,done:true,proofRevision:8},proof:photo,onlyFirst:true}));
     await assertSucceeds(write(lead,'lead',8,{first:tutoring}));
     await assertSucceeds(write(lead,'lead',9,{first:{...tutoring,parentConfirmed:true}}));
+    const clsDoc=(db,id='normal')=>doc(db,'classes',id);
+    await assertFails(updateDoc(clsDoc(lead),{weeklyQuizExempt:true}));
+    await assertFails(updateDoc(clsDoc(co),{dutyExempt:true}));
+    await assertFails(updateDoc(clsDoc(lead,'wu'),{name:'改名後會失去豁免'}));
+    await assertFails(updateDoc(clsDoc(admin),{weeklyQuizExempt:'true'}));
+    await assertSucceeds(updateDoc(clsDoc(admin),{weeklyQuizExempt:true,dutyExempt:false}));
+    await assertFails(write(lead,'lead',1,{w:'2026-12-07',d:'2026-12-10',onlyFirst:true}));
+    await assertFails(write(other,'other',10,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:10},proof:photo,onlyFirst:true}));
     await assertSucceeds(write(co,'co',10,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:10},proof:photo}));
     await assertSucceeds(getDoc(proof(lead,10)));
     await assertSucceeds(getDoc(proof(admin,10)));
@@ -88,6 +96,10 @@ const {doc,collection,getDoc,getDocs,setDoc,serverTimestamp,writeBatch,query,whe
     });
     await assertSucceeds(write(lead,'lead',11,{first:{...tutoring,parentConfirmed:true,done:true,proofRevision:10},second:{...tutoring,done:true}}));
     for(const cls of ['wu','liu','hs','cn','social'])await assertFails(write(lead,'lead',1,{cls,onlyFirst:true}));
+    await assertSucceeds(updateDoc(clsDoc(admin),{weeklyQuizExempt:false}));
+    await assertSucceeds(write(lead,'lead',1,{w:'2026-12-07',d:'2026-12-10',onlyFirst:true}));
+    await assertSucceeds(updateDoc(clsDoc(admin,'cn'),{weeklyQuizExempt:false}));
+    await assertFails(write(lead,'lead',1,{cls:'cn',onlyFirst:true}));
     console.log('Weekly quiz rules PASS: 32-student atomic updates, score branches, exact exemptions, scope and guardrails.');
   }finally{await env.cleanup();}
 })().catch(e=>{console.error(e);process.exit(1)});

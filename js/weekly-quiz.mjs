@@ -1,12 +1,10 @@
 // The weekly requirement is independent of the existing journal exam history.
 const DATE = /^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const EXEMPT_CLASSES = new Set(['巫老師', '劉老師', '薛老師']);
-const EXEMPT_SUBJECT = /國\s*文|社\s*會/u;
+import {classWeeklyQuizExemption,quizSubjectExemption} from './class-exemptions.mjs?v=20261215-class-exemptions';
 export function quizExemption(cls) {
-  const name = String(cls?.name || '').trim();
-  if (EXEMPT_CLASSES.has(name)) return '指定免排班級';
-  if (EXEMPT_SUBJECT.test(name) || EXEMPT_SUBJECT.test(String(cls?.subject || ''))) return '國文／社會科免排';
+  if (quizSubjectExemption(cls)) return '國文／社會科免排';
+  if (classWeeklyQuizExemption(cls)) return '指定免排班級';
   return '';
 }
 export function validQuizDate(value) {
