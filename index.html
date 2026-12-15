@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=202612150815">
-<link rel="stylesheet" href="css/admin-nav.css?v=202612150815">
-<link rel="stylesheet" href="css/weekly-quiz.css?v=202612150815">
-<link rel="stylesheet" href="css/classroom-duty.css?v=202612150815">
-<link rel="stylesheet" href="css/environment-cleaning.css?v=202612150815">
-<link rel="stylesheet" href="css/student-dashboard.css?v=202612150815">
-<link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
-<link rel="stylesheet" href="css/admin-todo.css?v=202612150815">
-<link rel="stylesheet" href="css/learning-assignments.css?v=202612150815">
-<link rel="stylesheet" href="css/journal-workspace.css?v=20261215-workspace-shell">
+<link rel="stylesheet" href="css/app.css?v=202612151404">
+<link rel="stylesheet" href="css/admin-nav.css?v=202612151404">
+<link rel="stylesheet" href="css/weekly-quiz.css?v=202612151404">
+<link rel="stylesheet" href="css/classroom-duty.css?v=202612151404">
+<link rel="stylesheet" href="css/environment-cleaning.css?v=202612151404">
+<link rel="stylesheet" href="css/student-dashboard.css?v=202612151404">
+<link rel="stylesheet" href="css/homework-followup.css?v=202612151404">
+<link rel="stylesheet" href="css/admin-todo.css?v=202612151404">
+<link rel="stylesheet" href="css/learning-assignments.css?v=202612151404">
+<link rel="stylesheet" href="css/journal-workspace.css?v=202612151404">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -194,6 +194,7 @@
           <button type="button" class="workspace-task" onclick="document.getElementById('teacherStudentDashboardTab').click()"><strong>學生待辦</strong><span>查看需追蹤事項</span></button>
           <button type="button" class="workspace-task" onclick="document.getElementById('teacherAssignmentsTab').click()"><strong>主管交辦</strong><span>查看與回報工作</span></button>
           <button type="button" class="workspace-task" onclick="document.getElementById('teacherContactsTab').click()"><strong>電訪表</strong><span>查看進度與補登</span></button>
+          <a class="workspace-task workspace-task-leave" id="todayLeaveEntry" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" aria-label="請假：送假單、看進度（另開分頁）"><strong>📅 請假</strong><span>送假單、看進度</span></a>
         </div>
       </section>
       <div id="teacherEnvironment" class="ec-home"></div>
@@ -388,8 +389,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-duty-filing-reminders-r1"></script>
-<script type="module" src="js/contacts.js?v=20261215-duty-filing-reminders-r1"></script>
+<script type="module" src="js/app.js?v=202612151404"></script>
+<script type="module" src="js/contacts.js?v=202612151404"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1083,6 +1084,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-duty-filing-reminders-r1"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=202612151404"></script>
 </body>
 </html>

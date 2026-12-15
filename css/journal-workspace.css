@@ -115,7 +115,7 @@
   }
   .workspace-task-grid {
     display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr));
+    grid-template-columns:repeat(4,minmax(0,1fr));
     gap:8px;
     margin-top:12px;
   }
@@ -130,6 +130,10 @@
   .workspace-task strong {display:block;color:var(--journal-brand);font-size:14px;}
   .workspace-task span {display:block;color:var(--journal-muted);line-height:1.35;}
   .workspace-today .workspace-task:hover,.workspace-today .btn-ghost:hover {background:#f1e5da;}
+  /* 請假是另開分頁的連結，外觀和其他待辦捷徑一致，用品牌色淡底讓老師一眼看到。 */
+  .workspace-today a.workspace-task {display:block;text-decoration:none;}
+  .workspace-today .workspace-task-leave {background:var(--journal-brand-soft);border-color:#e3b9b3;}
+  .workspace-today .workspace-task-leave:hover {background:#f3d9d4;}
   #appPage #teacherLeaveShortcut {
     justify-content:flex-end;
     background:transparent;
