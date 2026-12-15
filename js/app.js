@@ -287,9 +287,9 @@ async function enterApp(user) {
     renderEnvironmentHome(false);
     document.getElementById('teacherBadge').textContent = t.name;
     if (t.mustChangePassword) { showForcePasswordModal(); }
-    // loadEntries 需要 myClasses 才知道要撈哪些共同班級，必須依序執行
     const owner=currentUser;
-    loadClasses().then(()=>{if(currentUser!==owner)return;void loadEntries();void loadTeacherToday();});
+    teacherRosterPending=loadClasses();
+    teacherRosterPending.then(()=>{if(currentUser===owner)void loadTeacherToday();});
   } catch(e) {
     hideLoading();
     console.error(e);
@@ -320,7 +320,9 @@ window.logout = async function() {
   showJournalRosterState();
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
   promoteSource = null; promoteStudents = [];
-  teacherTodaySchedule=null;teacherEntryConfidence=null;teacherClosureConfidence=null;
+  teacherTodaySchedule=null;teacherClosureConfidence=null;teacherRosterPending=null;
+  resetTeacherHistory();
+  document.getElementById('studentSearchInput').value='';
   setTeacherMore(false);renderTeacherToday();
   adminJournalHistory = null; adminFilingCheck++;
   resetAssignmentNotice();
@@ -338,7 +340,7 @@ window.logout = async function() {
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
-  if (['tab-quiz','tab-student-dashboard','tab-tasks'].some(id=>document.getElementById(id).style.display==='block')) {
+  if (['tab-quiz','tab-student-dashboard','tab-tasks','tab-report','tab-history'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
     document.getElementById('journalClassSelect').value='';
     window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
@@ -431,7 +433,29 @@ function showPage(page) {
 }
 
 let teacherTodaySchedule=null;
-let teacherEntryConfidence=null;
+let teacherRosterPending=null;
+function scheduledClassesFor({user,day,set}) {
+  const weekday=journalWeekday(day);
+  return myClasses.filter(c=>!c.archived&&hasClassAccess(c,user.id,day)&&((set.classDays
+    ? set.classDays[c._id] : set.days?.[c.teacherId])||[]).includes(weekday));
+}
+
+// Only a scheduled class's own documents, never all teachers' entries for a day.
+// A single "in" contains the ISO day plus at most six legacy date aliases.
+async function readScheduledJournal(data, classId) {
+  const request={};
+  data.byClass.set(classId,request);
+  try {
+    const snap=await getDocsFromServer(query(collection(db,'entries'),
+      where('classId','==',classId),where('date','in',journalDayKeys(data.day))));
+    if(snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) throw Error('not confirmed');
+    request.rows=journalRecords(snap);
+  } catch(e) {
+    request.error=true;
+    console.warn('今日班級日誌無法核對',e.code||e.message);
+  }
+}
+
 let teacherClosureConfidence=null;
 
 function setTeacherMore(open) {
@@ -455,27 +479,30 @@ function renderTeacherToday() {
     const btn=document.createElement('button');btn.type='button';btn.className='btn btn-ghost btn-sm';
     btn.textContent='重新核對';btn.onclick=()=>void loadTeacherToday(true);root.append(btn);return;
   }
-  const weekday=journalWeekday(day);
-  const classes=myClasses.filter(c=>!c.archived&&hasClassAccess(c,user.id,day)&&((data.set.classDays
-    ? data.set.classDays[c._id] : data.set.days?.[c.teacherId])||[]).includes(weekday));
+  const classes=scheduledClassesFor(data);
   if(!classes.length){note.textContent='課表上今天沒有排你的班。';return;}
   note.textContent='點班級即可填寫或開啟當日日誌。';
-  const confident=teacherEntryConfidence?.user===user&&teacherEntryConfidence.day===day&&teacherEntryConfidence.ok;
+  let failed=false;
   const closureOK=teacherClosureConfidence?.user===user&&teacherClosureConfidence.ok;
   const list=document.createElement('div');list.className='teacher-today-list';root.append(list);
   for(const cls of classes) {
-    const same=entries.filter(e=>e.classId===cls._id&&e.date===day);
-    const legacy=entries.some(e=>e.classId===cls._id&&e.date!==day&&journalDayKeys(day).includes(e.date));
+    const result=data.byClass.get(cls._id);
+    if(result?.error)failed=true;
+    const same=(result?.rows||[]).filter(e=>e.date===day);
+    const legacy=result?.rows?.some(e=>e.date!==day);
     const closed=closureOK&&closureFor(cls._id,day);
     const record=same.length===1?same[0]:null;
     const status=closed?(closed.status==='pending'?'停課待確認':'已停課')
-      : !closureOK||!confident||same.length>1||legacy&&!record?'待確認':record?'已填':'未填';
+      : !closureOK||result?.error||same.length>1||legacy&&!record?'待確認'
+      : !result?.rows?'核對中':record?'已填':'未填';
     const btn=document.createElement('button');btn.type='button';btn.className='btn btn-ghost teacher-today-class';
     const name=document.createElement('span'), badge=document.createElement('span');
     name.textContent=cls.name;badge.textContent=status;badge.className='tag '+(status==='已填'?'tag-green':status==='未填'?'tag-yellow':'');
     btn.append(name,badge);list.append(btn);
+    btn.disabled=!result?.rows;
     btn.onclick=()=>{
       if(currentUser!==user)return;
+      if(day!==journalTaipeiDate()){void loadTeacherToday(true);return;}
       if(record){openJournalEntry(record);return;}
       if(same.length>1||legacy){window.switchTab('history',document.getElementById('teacherHistoryTab'));return;}
       const select=document.getElementById('journalClassSelect');
@@ -487,16 +514,21 @@ function renderTeacherToday() {
       }else{select.value=cls._id;onClassSelect(false,day);}
     };
   }
-  if (!confident||!closureOK) {
+  if (failed||!closureOK) {
+    note.textContent='部分日誌或停課資訊無法確認，請重新核對。';
     const retry=document.createElement('button');retry.type='button';retry.className='btn btn-ghost btn-sm';
-    retry.textContent='重新核對日誌';retry.onclick=()=>void Promise.all([loadEntries(true),loadTeacherToday(true)]);root.append(retry);
+    retry.textContent='重新核對日誌';retry.onclick=()=>void loadTeacherToday(true);root.append(retry);
   }
 }
 async function loadTeacherToday(force=false) {
   const user=currentUser, day=journalTaipeiDate();
   if(!user||user.isAdmin||rosterLoadState!=='ready'||!myClasses.length){renderTeacherToday();return;}
-  if(!force&&teacherTodaySchedule?.user===user&&teacherTodaySchedule.day===day){renderTeacherToday();return;}
-  const data={user,day,state:'loading',set:null};
+  const current=teacherTodaySchedule;
+  if(!force&&current?.user===user&&current.day===day&&(current.state==='loading'||cacheFresh('teacherToday'))){
+    renderTeacherToday(); return;
+  }
+  invalidateCache('teacherToday');
+  const data={user,day,state:'loading',set:null,byClass:new Map()};
   teacherTodaySchedule=data;renderTeacherToday();
   const closure=loadClosures(force);
   try{
@@ -511,10 +543,26 @@ async function loadTeacherToday(force=false) {
     if(config.mode==='manual'&&config.activeSetId&&!rows.some(x=>x._id===config.activeSetId))throw new Error('schedule manual version missing');
     rows.sort((a,b)=>(a.startDate||'').localeCompare(b.startDate||'')||(a.createdAt||0)-(b.createdAt||0));
     data.set=resolveScheduleSet(day,rows,config);
+    if(data.set)await Promise.all(scheduledClassesFor(data).map(cls=>readScheduledJournal(data,cls._id)));
     data.state='ready';
   }catch(e){data.state='error';}
   await closure;
-  if(currentUser===user&&teacherTodaySchedule===data)renderTeacherToday();
+  if(currentUser!==user||teacherTodaySchedule!==data)return;
+  if(day!==journalTaipeiDate())return loadTeacherToday(true);
+  if(data.state==='ready')cacheMark('teacherToday');
+  renderTeacherToday();
+}
+
+// Invalidate full history on a write, but only re-check today's affected class.
+async function journalChanged(classId,date) {
+  resetTeacherHistory();
+  const data=teacherTodaySchedule;
+  if(!data||data.day!==journalTaipeiDate()||data.state==='loading')return loadTeacherToday(true);
+  if(!journalDayKeys(data.day).includes(date)||!data.byClass.has(classId))return;
+  const ongoing=readScheduledJournal(data,classId);
+  renderTeacherToday();
+  await ongoing;
+  if(teacherTodaySchedule===data)renderTeacherToday();
 }
 
 
@@ -537,8 +585,7 @@ window.switchTab = function(name, el) {
   if(el.classList.contains('teacher-nav-primary'))setTeacherMore(false);
   if (name === 'journal') void loadTeacherToday();
   if (name === 'classes') renderClassList();
-  if (name === 'history') { Promise.all([loadEntries(), loadClosures()]).then(renderHistory); }
-  if (name === 'report')  { loadEntries().then(() => { renderReportClassList(); renderStudentQuickPick(); }); }
+  if (name === 'history' || name === 'report') void showTeacherHistory(name);
   if (name === 'tasks')   renderTeacherTasks();
   if (name === 'contacts') renderTeacherContacts();
   if (name === 'quiz') showTeacherQuiz();
@@ -970,6 +1017,7 @@ window.saveClass = async function() {
       const ref = await addDoc(collection(db,'classes'), {teacherId:currentUser.id, name, students, createdAt:Date.now()});
       myClasses.push({_id:ref.id, teacherId:currentUser.id, name, students, createdAt:Date.now()});
     }
+    invalidateCache('teacherToday');
     closeClassModal(); refreshClassSelect(); renderClassList();
     showToast('✅ 班級已儲存');
   } catch(e) { showToast('❌ '+e.message,'error'); }
@@ -1317,6 +1365,7 @@ window.saveEntry = async function() {
         tx.update(ref,patch);
       } else tx.set(ref,entry);
     });
+    if(currentUser!==author)return;
     cleanJournal=null;enteredDay='';
     showToast('☁️ 已儲存至雲端！');
     document.getElementById('journalClassSelect').value = '';
@@ -1325,7 +1374,7 @@ window.saveEntry = async function() {
     document.getElementById('journalForm').style.display = 'none';
     document.getElementById('selectedClassInfo').style.display = 'none';
     renderDutyTab(false);
-    await loadEntries(true);
+    await journalChanged(clsId,date);
   } catch(e) {
     let message=e.message;
     if(e.code==='permission-denied' && author && !author.isAdmin && currentUser===author) {
@@ -1339,61 +1388,148 @@ window.saveEntry = async function() {
   finally { saveButton.disabled=false; hideLoading(); }
 };
 
-// ── LOAD ENTRIES ──
-// 老師端讀取快取：同一份資料 CACHE_TTL 內不重撈（切 tab 不會每次打 Firestore）；
-// 自己寫入後以 force=true 強制重撈；header 的 🔄 會清快取
+// ── TEACHER JOURNAL READS ──
+// Keep the complete history separate: a successful Today lookup must never
+// make History/Reports believe that an incomplete roster is a full dataset.
 const CACHE_TTL = 60 * 1000;
 const _cacheAt = {};
 function cacheFresh(key) { return (Date.now() - (_cacheAt[key] || 0)) < CACHE_TTL; }
 function cacheMark(key) { _cacheAt[key] = Date.now(); }
 window.invalidateCache = function(...keys) { (keys.length ? keys : Object.keys(_cacheAt)).forEach(k => delete _cacheAt[k]); };
+let historyRead=null;
+let historyView=0;
+
+function resetTeacherHistory() {
+  historyRead=null; historyView++;
+  invalidateCache('entries');
+  entries=[];
+  document.getElementById('teacherReportControls').hidden=true;
+  for(const id of ['historyList','historyClosures','reportClassList','studentQuickPick','reportOutput','studentReportOutput']){
+    const panel=document.getElementById(id);
+    panel.replaceChildren();
+    panel.classList.remove('show');
+  }
+}
+
+function reportSelection() {
+  return {
+    classes:new Set([...document.querySelectorAll('#reportClassList input:checked')].map(box=>box.value)),
+    byClass:document.getElementById('reportOutput').classList.contains('show'),
+    byStudent:document.getElementById('studentReportOutput').classList.contains('show')
+  };
+}
+
+function restoreReport(selection) {
+  renderReportClassList();renderStudentQuickPick();
+  for(const id of ['reportOutput','studentReportOutput']){
+    const panel=document.getElementById(id);
+    panel.replaceChildren();panel.classList.remove('show');
+  }
+  const selected=[...document.querySelectorAll('#reportClassList input')].filter(box=>selection.classes.has(box.value));
+  for(const box of selected){box.checked=true;toggleClassCheck(box.value);}
+  if(selection.byClass&&selected.length)generateReport();
+  if(selection.byStudent&&document.getElementById('studentSearchInput').value.trim())generateStudentReport();
+  document.getElementById('teacherReportControls').hidden=false;
+}
+
 window.teacherRefresh = async function() {
+  const user=currentUser;
+  if(!user||user.isAdmin)return;
+  const selection=reportSelection();
   invalidateCache();
+  resetTeacherHistory();
   showLoading('重新載入...');
   try {
-    await loadClasses(); await Promise.all([loadEntries(true),loadTeacherToday(true)]);
-    if(document.getElementById('tab-tasks').style.display==='none')void refreshAssignmentNotice(currentUser);
+    teacherRosterPending=loadClasses();
+    await teacherRosterPending;
+    if(currentUser!==user)return;
+    const full=['history','report'].find(name=>document.getElementById('tab-'+name).style.display==='block');
+    // A visible full-history view refreshes only that dataset. The journal tab
+    // must re-check today's schedule and classes next time it is opened.
+    if(full)teacherTodaySchedule=null;
+    else await loadTeacherToday(true);
+    if(currentUser!==user)return;
+    if(document.getElementById('tab-tasks').style.display==='none')void refreshAssignmentNotice(user);
     renderEnvironmentHome(false);
-    const active = document.querySelector('#appPage .tab.active');
-    if (active) active.click();
-    showToast('🔄 已更新');
-  } catch(e) { showToast('❌ '+authErrMsg(e),'error'); }
-  hideLoading();
+    const prior=document.querySelector('#appPage .tab.active');
+    const ready=full?await showTeacherHistory(full,selection):true;
+    if(!full&&prior&&document.getElementById('tab-journal').style.display!=='block')prior.click();
+    if(currentUser!==user)return;
+    const data=teacherTodaySchedule;
+    const failed=rosterLoadState!=='ready'||!ready||!full&&myClasses.length&&(
+      data?.state!=='ready'||!teacherClosureConfidence?.ok||[...data.byClass.values()].some(x=>x.error));
+    if(failed)showToast('部分資料無法核對，請重試。','error');
+    else showToast('🔄 已更新');
+  } catch(e) { if(currentUser===user)showToast('❌ '+authErrMsg(e),'error'); }
+  finally { if(currentUser===user)hideLoading(); }
 };
 
-async function loadEntries(force) {
+function loadEntries() {
   const user=currentUser;
-  if (!user || user.isAdmin || (!force && cacheFresh('entries'))) return;
-  const confidence={user,day:journalTaipeiDate(),ok:false};
-  teacherEntryConfidence=confidence;
-  renderTeacherToday();
-  try {
-    const byId = {};
-    // 自己寫的日誌
-    const mine = await getDocs(query(collection(db,'entries'), where('teacherId','==',user.id)));
-    if(currentUser!==user||teacherEntryConfidence!==confidence)return;
-    let fresh=mine.metadata?.fromCache!==true;
-    mine.docs.forEach(d => { byId[d.id] = {_id:d.id, ...d.data()}; });
-
-    // 共同負責班級中，其他老師寫的日誌（一天一筆、兩人共用）
-    const sharedIds = myClasses
-      .filter(c => c.teacherId !== user.id || (c.memberIds||[]).length)
-      .map(c => c._id);
-    // Firestore 的 in 查詢一次最多 30 個值，分批送
-    for (let i = 0; i < sharedIds.length; i += 30) {
-      const batch = sharedIds.slice(i, i + 30);
-      if (!batch.length) continue;
-      const snap = await getDocs(query(collection(db,'entries'), where('classId','in',batch)));
-      if(currentUser!==user||teacherEntryConfidence!==confidence)return;
-      fresh=fresh&&snap.metadata?.fromCache!==true;
-      snap.docs.forEach(d => { byId[d.id] = {_id:d.id, ...d.data()}; });
+  if(!user||user.isAdmin||rosterLoadState!=='ready')return false;
+  if(cacheFresh('entries'))return true;
+  if(historyRead?.user===user)return historyRead.pending;
+  const request={user};
+  historyRead=request;
+  const active=()=>currentUser===user&&historyRead===request;
+  request.pending=(async()=>{
+    try {
+      const byId=new Map();
+      const collect=async filter=>{
+        const snap=await getDocsFromServer(query(collection(db,'entries'),filter));
+        if(snap.metadata?.fromCache || snap.metadata?.hasPendingWrites)throw Error('not confirmed');
+        for(const row of journalRecords(snap))byId.set(row._id,row);
+      };
+      await collect(where('teacherId','==',user.id));
+      const sharedIds=myClasses.filter(c=>c.teacherId!==user.id||(c.memberIds||[]).length).map(c=>c._id);
+      for(let i=0;i<sharedIds.length;i+=30){
+        if(!active())return false;
+        await collect(where('classId','in',sharedIds.slice(i,i+30)));
+      }
+      if(!active())return false;
+      entries=[...byId.values()].sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
+      cacheMark('entries');
+      return true;
+    }catch(e){
+      console.warn('歷史日誌讀取失敗',e.code||e.message);
+      return false;
+    }finally{
+      if(active())historyRead=null;
     }
+  })();
+  return request.pending;
+}
 
-    entries = Object.values(byId).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
-    confidence.ok=fresh;
-    cacheMark('entries');
-  } catch(e) { console.error('loadEntries:', e); }
-  finally { if(currentUser===user&&teacherEntryConfidence===confidence)renderTeacherToday(); }
+async function showTeacherHistory(name,selection=reportSelection()) {
+  const user=currentUser,view=++historyView;
+  const status=document.getElementById(name+'ReadStatus');
+  const active=()=>currentUser===user&&view===historyView&&document.getElementById('tab-'+name).style.display==='block';
+  status.hidden=false;
+  status.textContent='正在核對歷史日誌…';
+  if(name==='history'){
+    document.getElementById('historyClosures').replaceChildren();
+    document.getElementById('historyList').replaceChildren();
+  }else document.getElementById('teacherReportControls').hidden=true;
+  await teacherRosterPending;
+  if(!active())return false;
+  const [ready,closuresOK]=await Promise.all([loadEntries(),name==='history'?loadClosures():true]);
+  if(!active())return false;
+  if(!ready){
+    status.textContent=rosterLoadState==='ready'?'無法取得完整日誌，請稍後重試。':'班級名單尚未載入，請按上方重新整理。';
+    if(rosterLoadState==='ready'){
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='btn btn-ghost btn-sm';retry.textContent='重新讀取日誌';
+      retry.onclick=()=>void showTeacherHistory(name,selection);
+      status.append(retry);
+    }
+    return false;
+  }
+  const complete=closuresOK&&(name!=='history'||teacherClosureConfidence?.ok);
+  status.hidden=!!complete;
+  status.textContent=complete?'':'停課資訊無法確認，請按上方重新整理。';
+  if(name==='history')renderHistory();
+  else restoreReport(selection);
+  return !!complete;
 }
 
 // ── HISTORY ──
@@ -1529,8 +1665,8 @@ window.delEntry = async function(i) {
     const n=await deleteJournalAndVoidHomework({db,user,entry,canonicalId:dailyJournalId(entry.classId,entry.date),alive:()=>currentUser===user});
     if(currentUser===user){
       showToast(n?'已刪除日誌，並作廢 '+n+' 筆欠繳待辦。':'已刪除日誌。');
-      await loadEntries(true);
-      if(currentUser===user)renderHistory();
+      await journalChanged(entry.classId,entry.date);
+      if(currentUser===user&&document.getElementById('tab-history').style.display==='block')await showTeacherHistory('history');
     }
   } catch(e) {
     if(currentUser===user)showToast(e.code==='AMBIGUOUS'?'同班同日有多筆日誌，無法判定欠繳歸屬，日誌未刪除。請先請主管核對。':

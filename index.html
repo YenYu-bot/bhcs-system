@@ -282,6 +282,7 @@
 
     <!-- HISTORY -->
     <div id="tab-history" style="display:none;">
+      <div id="historyReadStatus" role="status" hidden></div>
       <div id="historyClosures"></div>
       <div id="historyList"></div>
     </div>
@@ -289,6 +290,8 @@
     <!-- REPORT -->
     <div id="tab-report" style="display:none;">
 
+      <div id="reportReadStatus" role="status" hidden></div>
+      <div id="teacherReportControls" hidden>
       <!-- Mode switcher -->
       <div style="display:flex;gap:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:4px;margin-bottom:18px;">
         <button id="modeClassBtn" onclick="switchReportMode('class')" style="flex:1;padding:9px;border:none;border-radius:9px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--teal),#2ecc71);color:#0d1117;transition:all .2s;">🏫 按班級查詢</button>
@@ -353,13 +356,14 @@
         </div>
         <div id="studentReportOutput" class="report-output"></div>
       </div>
+      </div>
 
     </div>
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-admin-nav"></script>
-<script type="module" src="js/contacts.js?v=20261215-admin-nav"></script>
+<script type="module" src="js/app.js?v=20261215-teacher-day"></script>
+<script type="module" src="js/contacts.js?v=20261215-teacher-day"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1053,6 +1057,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-admin-nav"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-teacher-day"></script>
 </body>
 </html>
