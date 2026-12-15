@@ -345,10 +345,9 @@ window.logout = async function() {
   }
   const environmentPanel = document.getElementById('adminEnvironmentPanel');
   if (environmentPanel) environmentPanel.open = false;
-  if (['duty','homework','quiz'].some(key=>document.getElementById('admin-tab-'+key)?.style.display === 'block')) {
-    const firstTab = document.getElementById('adminTab0');
-    if (firstTab) adminSwitchTab('overview', firstTab);
-  }
+  // Reset only the view, without starting any admin reads on logout.
+  selectAdminPage('overview');
+  setFlagBadge(0);
   showPage('login');
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
@@ -1943,11 +1942,24 @@ window.loadFullJournalHistory = async function() {
   if (document.getElementById('admin-tab-classreport').style.display==='block') populateClassReportSelect();
 };
 
-window.adminSwitchTab = function(name, el) {
-  ['overview','entries','stats','student','alerts','schedule','classreport','promote','accounts','tasks','contacts','duty','homework','quiz'].forEach(t => document.getElementById('admin-tab-'+t).style.display='none');
-  document.querySelectorAll('#adminPage .tab').forEach(t => t.classList.remove('active'));
-  document.getElementById('admin-tab-'+name).style.display='block';
-  el.classList.add('active');
+function selectAdminPage(name) {
+  const tabs = [...document.querySelectorAll('#adminPage .admin-nav .tab')];
+  const selected = tabs.find(tab => tab.getAttribute('aria-controls') === 'admin-tab-' + name);
+  if (!selected) return;
+  for (const tab of tabs) {
+    const active = tab === selected;
+    document.getElementById(tab.getAttribute('aria-controls')).style.display = active ? 'block' : 'none';
+    tab.classList.toggle('active', active);
+    if (active) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  return selected;
+}
+
+window.adminSwitchTab = function(name, el, contactSection) {
+  const selected = selectAdminPage(name);
+  if (!selected) return;
+  if (selected !== el) selected.focus();
   renderAdminJournalScope();
   if (name==='entries') {
     const user=currentUser;
@@ -1962,7 +1974,7 @@ window.adminSwitchTab = function(name, el) {
   if (name==='classreport') populateClassReportSelect();
   if (name==='promote') renderPromoteTab();
   if (name==='tasks')   showAdminAssignments();
-  if (name==='contacts') renderAdminContacts();
+  if (name==='contacts') renderAdminContacts(contactSection);
   if (name==='duty') renderDutyTab(true);
   if (name==='homework') renderHomeworkAdmin();
   if (name==='quiz') showAdminQuiz();
@@ -2016,8 +2028,8 @@ function setFlagBadge(n) {
   if (el) { el.textContent = n ? `🚩 ${n}` : ''; el.style.display = n ? 'inline-block' : 'none'; }
 }
 function adminGoTab(name) {
-  const tab = document.querySelector(`#adminPage .tab[onclick*="'${name}'"]`);
-  if (tab) adminSwitchTab(name, tab);
+  // The overview shortcut is for missing reports, not the last visited subpage.
+  adminSwitchTab(name, null, name === 'contacts' ? 'missing' : undefined);
 }
 async function contactsTodoData() {
   // contacts.js 是另一支模組，剛登入時可能還沒載完

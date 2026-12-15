@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, limit, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-class-exemptions4";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-admin-nav";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -621,16 +621,15 @@ let ctPendingFlagged = false;
 // 點徽章：切到電訪管理 → 紀錄頁 → 只看待處理
 window.ctGoFlagged = function() {
   ctPendingFlagged = true;
-  const tab = document.getElementById('adminTabContacts');
-  if (document.getElementById('admin-tab-contacts').style.display !== 'block') { adminSwitchTab('contacts', tab); return; }
+  if (document.getElementById('admin-tab-contacts').style.display !== 'block') { adminSwitchTab('contacts'); return; }
   ctAdminSwitch('records');
 };
-window.renderAdminContacts = async function() {
+window.renderAdminContacts = async function(section) {
   showLoading('載入電訪資料...');
   try { await ctAdminLoad(); } catch(e) { showToast('❌ '+authErrMsg(e),'error'); console.error(e); }
   hideLoading();
   ctUpdateFlagBadge();
-  ctAdminSwitch(ctPendingFlagged ? 'records' : ctAdminSection);
+  ctAdminSwitch(ctPendingFlagged ? 'records' : (section || ctAdminSection));
 };
 window.ctAdminSwitch = function(sec, el) {
   ctAdminSection = sec;

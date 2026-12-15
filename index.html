@@ -6,6 +6,7 @@
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css?v=20261215-teacher-nav">
+<link rel="stylesheet" href="css/admin-nav.css?v=20261215-admin-nav">
 <link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
 <link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
 <link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
@@ -357,8 +358,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-class-exemptions4"></script>
-<script type="module" src="js/contacts.js?v=20261215-class-exemptions4"></script>
+<script type="module" src="js/app.js?v=20261215-admin-nav"></script>
+<script type="module" src="js/contacts.js?v=20261215-admin-nav"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -503,22 +504,44 @@
     </div>
   </div>
   <div class="main" style="max-width:1000px;">
-    <div class="tabs">
-      <button class="tab active" id="adminTab0" onclick="adminSwitchTab('overview',this)">📊 總覽</button>
-      <button class="tab" onclick="adminSwitchTab('entries',this)">📋 所有日誌</button>
-      <button class="tab" onclick="adminSwitchTab('stats',this)">📈 老師統計</button>
-      <button class="tab" onclick="adminSwitchTab('student',this)">👤 學生查詢</button>
-      <button class="tab" onclick="adminSwitchTab('alerts',this)">🔎 異常查詢</button>
-      <button class="tab" onclick="adminSwitchTab('schedule',this)">📅 周課表</button>
-      <button class="tab" onclick="adminSwitchTab('classreport',this)">📊 班級報表</button>
-      <button class="tab" onclick="adminSwitchTab('promote',this)">🎓 升班管理</button>
-      <button class="tab" onclick="adminSwitchTab('tasks',this)">📋 主管交辦</button>
-      <button class="tab" id="adminTabContacts" onclick="adminSwitchTab('contacts',this)">📞 電訪管理 <span id="ctFlagBadge" class="tag tag-red" title="點一下直接看待處理事項" style="display:none;margin-left:4px;cursor:pointer" onclick="event.stopPropagation();ctGoFlagged()"></span></button>
-      <button class="tab" onclick="adminSwitchTab('accounts',this)">⚙️ 帳號管理</button>
-      <button class="tab" onclick="adminSwitchTab('duty',this)">🧹 教室值日生</button>
-      <button class="tab" onclick="adminSwitchTab('quiz',this)">📝 每週小考</button>
-      <button class="tab" onclick="adminSwitchTab('homework',this)">📒 未繳交作業</button>
-    </div>
+    <nav class="admin-nav" aria-label="主管功能">
+      <div class="admin-nav-group" role="group" aria-labelledby="admin-group-daily">
+        <div class="admin-nav-heading">
+          <span id="admin-group-daily">每天要看</span>
+        </div>
+        <div class="admin-nav-links">
+          <button type="button" class="tab active" id="adminTab0" aria-current="page" aria-controls="admin-tab-overview" onclick="adminSwitchTab('overview',this)"><span aria-hidden="true">📊</span> 總覽</button>
+          <button type="button" class="tab" aria-controls="admin-tab-entries" onclick="adminSwitchTab('entries',this)"><span aria-hidden="true">📋</span> 所有日誌</button>
+          <button type="button" class="tab" aria-controls="admin-tab-duty" onclick="adminSwitchTab('duty',this)"><span aria-hidden="true">🧹</span> 教室值日生</button>
+          <button type="button" class="tab" aria-controls="admin-tab-quiz" onclick="adminSwitchTab('quiz',this)"><span aria-hidden="true">📝</span> 每週小考</button>
+          <button type="button" class="tab" aria-controls="admin-tab-homework" onclick="adminSwitchTab('homework',this)"><span aria-hidden="true">📒</span> 未繳交作業</button>
+        </div>
+      </div>
+      <div class="admin-nav-group" role="group" aria-labelledby="admin-group-students">
+        <div class="admin-nav-heading">
+          <span id="admin-group-students">學生</span>
+          <button id="ctFlagBadge" type="button" style="display:none" title="查看待處理電訪" onclick="ctGoFlagged()"></button>
+        </div>
+        <div class="admin-nav-links">
+          <button type="button" class="tab" aria-controls="admin-tab-student" onclick="adminSwitchTab('student',this)"><span aria-hidden="true">👤</span> 學生查詢</button>
+          <button type="button" class="tab" aria-controls="admin-tab-alerts" onclick="adminSwitchTab('alerts',this)"><span aria-hidden="true">🔎</span> 異常查詢</button>
+          <button type="button" class="tab" aria-controls="admin-tab-classreport" onclick="adminSwitchTab('classreport',this)"><span aria-hidden="true">📊</span> 班級報表</button>
+          <button type="button" class="tab" id="adminTabContacts" aria-controls="admin-tab-contacts" onclick="adminSwitchTab('contacts',this)"><span aria-hidden="true">📞</span> 電訪管理</button>
+        </div>
+      </div>
+      <div class="admin-nav-group" role="group" aria-labelledby="admin-group-manage">
+        <div class="admin-nav-heading">
+          <span id="admin-group-manage">管理</span>
+        </div>
+        <div class="admin-nav-links">
+          <button type="button" class="tab" aria-controls="admin-tab-schedule" onclick="adminSwitchTab('schedule',this)"><span aria-hidden="true">📅</span> 周課表</button>
+          <button type="button" class="tab" aria-controls="admin-tab-tasks" onclick="adminSwitchTab('tasks',this)"><span aria-hidden="true">📋</span> 主管交辦</button>
+          <button type="button" class="tab" aria-controls="admin-tab-promote" onclick="adminSwitchTab('promote',this)"><span aria-hidden="true">🎓</span> 升班管理</button>
+          <button type="button" class="tab" aria-controls="admin-tab-accounts" onclick="adminSwitchTab('accounts',this)"><span aria-hidden="true">⚙️</span> 帳號管理</button>
+          <button type="button" class="tab" aria-controls="admin-tab-stats" onclick="adminSwitchTab('stats',this)"><span aria-hidden="true">📈</span> 老師統計</button>
+        </div>
+      </div>
+    </nav>
 
     <aside id="adminJournalScope" class="card" hidden style="padding:12px">
       <span id="adminJournalScopeText" role="status"></span>
@@ -1030,6 +1053,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-class-exemptions4"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-admin-nav"></script>
 </body>
 </html>
