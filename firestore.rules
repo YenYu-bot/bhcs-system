@@ -320,6 +320,22 @@ service cloud.firestore {
     function cleanToday(date) {
       return journalDateKey(date) && journalDateValue(date) == journalTaipeiToday();
     }
+    // 主管發出的日誌待填提醒：只有收件老師和主管可讀。
+    match /journalFilingReminders/{teacherId}/items/{id} {
+      function validFilingReminder() {
+        let d = request.resource.data;
+        let cls = get(/databases/$(db)/documents/classes/$(d.classId)).data;
+        return d.keys().hasOnly(['classId','day','at']) && d.classId is string
+          && d.day is string && journalDateKey(d.day) && journalDateValue(d.day) <= journalTaipeiToday()
+          && id == d.day + '_' + d.classId
+          && cls.teacherId == teacherId && cls.get('archived',false) == false
+          && teacherId.matches('^[a-z0-9._-]{2,30}$') && teacherId != 'admin' && d.at == request.time;
+      }
+      allow get, list: if isAdmin() || (isTeacher() && me() == teacherId);
+      allow create: if isAdmin() && validFilingReminder();
+      allow update: if isAdmin() && validFilingReminder() && resource.data.at + duration.value(15,'m') <= request.time;
+      allow delete: if false;
+    }
     function cleanAssignmentAreas(id) {
       let path = /databases/$(db)/documents/environmentAssignments/$(id);
       return exists(path) ? get(path).data.areas : [];
@@ -354,6 +370,23 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+
+    // Supervisor nudges are disjoint from completion records and private to their recipient.
+    match /environmentCleaningReminders/{date}/teachers/{id} {
+      function eligibleReminder() {
+        let completion = /databases/$(db)/documents/environmentDays/$(date)/teachers/$(id);
+        return cleanToday(date) && journalDateValue(date).dayOfWeek() >= 1
+          && journalDateValue(date).dayOfWeek() <= 5
+          && id.matches('^[a-z0-9._-]{2,30}$') && !(id in ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013'])
+          && exists(/databases/$(db)/documents/logins/$(id))
+          && (!exists(completion) || get(completion).data.completed != get(completion).data.areas)
+          && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+      }
+      allow get: if isAdmin() || cleanTeacher(id);
+      allow create: if isAdmin() && eligibleReminder();
+      allow update: if isAdmin() && eligibleReminder() && resource.data.at + duration.value(15,'m') <= request.time;
+      allow list, delete: if false;
+    }
 
     // 每週小考是獨立的班級資料。僅本班有效任課老師與主管可查閱。
     function canMaintainQuiz(classId, actor) {

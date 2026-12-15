@@ -15,6 +15,22 @@ const day=(date=new Date())=>{const p=iso(date);return [p.year,p.month,p.day].jo
   const a=(db,id='alpha')=>doc(db,'environmentAssignments',id);
   const t=(db,id='alpha',date=today)=>doc(db,'environmentDays',date,'teachers',id);
   const data=(extra={})=>({teacherId:'alpha',date:today,areas:['走廊','洗手台'],completed:['走廊','洗手台'],updatedAt:serverTimestamp(),...extra});
+  const reminder=(db,id='alpha',date=today)=>doc(db,'environmentCleaningReminders',date,'teachers',id);
+  await env.withSecurityRulesDisabled(async c=>{await setDoc(doc(c.firestore(),'logins','alpha'),{uid:'uid1'});});
+  const marker={at:serverTimestamp()};
+  await assertFails(setDoc(reminder(alpha),marker));
+  await assertFails(setDoc(reminder(admin,'alpha',prev),marker));
+  await assertFails(setDoc(reminder(admin,'bhcst0001'),marker));
+  await assertFails(setDoc(reminder(admin,'beta'),marker));
+  await assertFails(getDoc(reminder(beta)));
+  await assertFails(getDoc(reminder(guest)));
+  await assertFails(getDocs(collection(admin,'environmentCleaningReminders',today,'teachers')));
+  if([1,2,3,4,5].includes(new Date(today+'T00:00:00Z').getUTCDay())){
+    await assertSucceeds(setDoc(reminder(admin),marker));
+    await assertSucceeds(getDoc(reminder(alpha)));
+    await assertFails(setDoc(reminder(admin),marker));
+    await assertFails(deleteDoc(reminder(admin)));
+  }else await assertFails(setDoc(reminder(admin),marker));
   const assignment={teacherId:'alpha',areas:['走廊','洗手台'],updatedAt:serverTimestamp()};
   await assertFails(setDoc(a(alpha),assignment));
   await assertFails(setDoc(a(admin),{...assignment,areas:['  ']}));

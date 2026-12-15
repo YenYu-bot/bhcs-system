@@ -34,6 +34,11 @@ const {launch}=require('./helpers');
     await openAdmin();
     await assign('synthec1','二樓走廊\n三樓洗手台');
     await assign('synthec2','一樓玄關');
+    const nudge=admin.locator('.ec-person',{has:page.getByRole('heading',{name:'合成甲',exact:true})}).getByRole('button',{name:'提醒打掃'});
+    await nudge.click();
+    await admin.getByText('已設定站內提醒。',{exact:true}).waitFor();
+    assert.equal(await nudge.isDisabled(),true);
+    assert.equal((await t.store())['environmentDays/'+first+'/teachers']?.synthec1,undefined);
     assert.deepEqual((await t.store()).environmentAssignments.synthec1.areas,['二樓走廊','三樓洗手台']);
 
     await t.logout();await t.login('synthec1','teach123');
@@ -47,7 +52,9 @@ const {launch}=require('./helpers');
     await teacher.getByText('已超過 2 個工作日未登記清掃，今天務必完成打掃工作！',{exact:true}).waitFor();
     assert.equal(t.dialogs.length,dialogsBefore);
     assert.equal((await t.store())['environmentDays/'+first+'/teachers']?.synthec1,undefined);
+    await teacher.getByText(/主管提醒：請在今天完成打掃/).waitFor();
     await recordCompletion();
+    assert.equal(await teacher.getByText(/主管提醒：請在今天完成打掃/).count(),0);
     await teacher.getByText('今天已完成，下次提醒：2027-01-04。',{exact:true}).waitFor();
     const key='environmentDays/'+first+'/teachers';
     const snapshot=(await t.store())[key].synthec1;
@@ -57,6 +64,7 @@ const {launch}=require('./helpers');
     await t.logout();
     assert.equal(await teacher.innerText(),'');
     await t.login('synthec2','teach123');
+    assert.equal(await teacher.getByText(/主管提醒：請在今天完成打掃/).count(),0);
     await teacher.getByText('一樓玄關',{exact:true}).waitFor();
     assert.equal(await teacher.getByText('二樓走廊',{exact:true}).count(),0);
     await t.logout();
@@ -89,6 +97,7 @@ const {launch}=require('./helpers');
     await admin.locator('.ec-person[data-state=overdue]').getByText('合成乙',{exact:true}).waitFor();
     await admin.getByLabel('查詢日期').fill(first);
     await admin.getByText('2 位老師已登記，2／2 項教師分工已完成。',{exact:true}).waitFor();
+    assert.equal(await admin.getByRole('button',{name:'提醒打掃'}).count(),0);
     await t.logout();
 
     for(const weekend of ['2027-01-02','2027-01-03']){
