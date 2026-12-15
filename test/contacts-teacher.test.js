@@ -40,7 +40,7 @@ const fs = require('fs');
 
   // 編輯電訪
   const card = page.locator('#ctTeacherList .card', { hasText: '乙' });
-  await card.locator('div[onclick^="ctToggleStudent"]').click(); await page.waitForTimeout(200);
+  await card.locator('div[data-journal-click="ctToggleStudent"]').click(); await page.waitForTimeout(200);
   await card.locator('button:has-text("✏️"):not([title])').first().click(); await page.waitForTimeout(200);
   includes(await page.locator('#ctModalTitle').textContent(), '編輯電訪：乙');
   await page.fill('#ctfContent', '（已編輯）'); await page.click('#ctModal >> text=☁️ 儲存'); await page.waitForTimeout(300);

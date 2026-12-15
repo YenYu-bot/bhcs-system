@@ -8,7 +8,7 @@ await t.seed(()=>{window.__store.ctStudents={a:{name:'合成學生',phones:[],so
 await t.setupAdmin();await t.addTeacher('合成老師','t1');await t.logout();await t.login('t1','teach123');
 await page.click('#appPage >> text=📞 電訪表');
 const card=page.locator('#ctTeacherList .card').first();
-await card.locator('div[onclick^="ctToggleStudent"]').click();
+await card.locator('div[data-journal-click="ctToggleStudent"]').click();
 await card.locator('button:has-text("✏️"):not([title])').first().click();
 await page.selectOption('#ctfMethod','phone');
 await page.click('#ctModal >> text=☁️ 儲存');
