@@ -22,6 +22,7 @@ const vm = require('node:vm');
   const run = code => vm.runInContext(code,ctx);
   run(esc+'\n'+source);
   run(`
+    ctMineState().from=''; // Isolate the printable output against a complete warm teacher cache.
     ctStudents = [
       {_id:'s1',name:'同名學生',sourceClasses:['甲班'],phones:['0001']},
       {_id:'s2',name:'同名學生',sourceClasses:['乙班'],phones:['0002']},
@@ -37,7 +38,7 @@ const vm = require('node:vm');
     ];
   `);
   async function verify(exportButton) {
-    window[exportButton]('print');
+    await window[exportButton]('print');
     const html = await blobs.at(-1).text();
     const groups = [...html.matchAll(/<h3>(.*?)<\/h3>\s*<table>(.*?)<\/table>/gs)];
     const groupA = groups.find(g => g[1].includes('甲班　0001') && g[2].includes('甲需關注'));
@@ -49,7 +50,7 @@ const vm = require('node:vm');
     assert(groupB[2].includes('✓ 已處理：乙已處理&lt;script&gt;'));
     assert(!groupB[2].includes('🚩'));
     assert(!html.includes('範圍之外'));
-    window[exportButton]('csv');
+    await window[exportButton]('csv');
     assert(csv.some(r => r[3]==='乙班' && r[4]==='0002' && r[10]==='已處理'));
     assert(!csv.some(r => r[7]==='範圍之外'));
     return html;
@@ -59,7 +60,7 @@ const vm = require('node:vm');
   run("ctContacts=ctContacts.filter(c=>c.teacherId==='t1')");
   await verify('ctExportMine');
   run("ctContacts=[entry('', '2026-11-20', '未知甲'), entry('', '2026-11-21', '未知乙')]");
-  window.ctExportMine('print');
+  await window.ctExportMine('print');
   const missing = await blobs.at(-1).text();
   assert.equal([...missing.matchAll(/<h3>/g)].length,2,'沒有學生 ID 時不要以姓名合併');
   console.log('contacts-print test OK');
