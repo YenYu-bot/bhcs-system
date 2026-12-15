@@ -48,6 +48,7 @@ export async function getDocs(q) {
   window.__reads = (window.__reads || 0) + 1;
   const docs = runQuery(q);
   if (q.name === 'entries' && Array.isArray(window.__journalQueries)) window.__journalQueries.push({clauses:clone(q.clauses||[]),count:docs.length});
+  if (q.name === 'contacts' && Array.isArray(window.__contactQueries)) window.__contactQueries.push({clauses:clone(q.clauses||[]),count:docs.length});
   return { docs, empty: !docs.length, size: docs.length };
 }
 export async function getDoc(ref) { return snap(ref.id, col(ref.name)[ref.id]); }
@@ -113,6 +114,10 @@ export function serverTimestamp() { return Date.now(); }
 export const getDocFromServer = getDoc;
 export async function getDocsFromServer(q) {
   if (window.__mockDeniedServerCollection === q.name) throw Object.assign(new Error('mock server unavailable'),{code:'unavailable'});
+  if (q.name==='contacts' && q.clauses?.some(c=>c.field==='date')) {
+    if(window.__mockContactIndexMissing)throw Object.assign(new Error('The query requires an index'),{code:'failed-precondition'});
+    if(window.__mockContactOlderUnavailable && q.clauses.some(c=>c.field==='date' && c.op==='<'))throw Object.assign(new Error('mock older query unavailable'),{code:'unavailable'});
+  }
   return getDocs(q);
 }
 

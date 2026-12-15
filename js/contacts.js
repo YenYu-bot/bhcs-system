@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, limit, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-teacher-day-r2";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-contact-window-r3";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -162,7 +162,11 @@ window.ctSetTeacherMonth = function(delta) {
   const [from, to] = ctMonthRange();
   document.getElementById('ctExpFrom').value = from;
   document.getElementById('ctExpTo').value   = to;
-  ctRenderTeacherList();
+  if(ctTeacherState?.readyMonth && ctMineActive(ctTeacherState) && ctTeacherCovers(from)) {
+    ctTeacherView++;
+    ctTeacherState.readyMonth=ctTeacherMonth;
+    ctRenderTeacherList();
+  } else void renderTeacherContacts();
 };
 function ctActiveStudents() { return ctStudents.filter(s => s.active !== false); }
 function ctTeacherName(id) { return teachers.find(t => t.userId === id)?.name || id; }
@@ -345,7 +349,7 @@ window.ctSaveContact = async function() {
     showToast('此學生不在你的有效電訪名單，請重新載入。','error');
     return;
   }
-  const actor = currentUser.id;
+  const actor = currentUser;
   ctSavingContact = true;
   showLoading('核對電訪期別…');
   try {
@@ -358,7 +362,7 @@ window.ctSaveContact = async function() {
         getDocsFromServer(query(collection(db,'contacts'), where('teacherId','==',owner), where('studentId','==',studentId))),
         getDocFromServer(doc(db,'ctStudents',studentId))
       ]);
-      if (currentUser?.id !== actor) return;
+      if (currentUser !== actor) return;
       const latestStudent = livePair.exists() && livePair.data();
       if (!latestStudent || latestStudent.active === false || !latestStudent.teacherIds?.includes(owner)) {
         showToast('此配對已變更，未儲存。請重新開啟電訪表。','error'); return;
@@ -368,16 +372,19 @@ window.ctSaveContact = async function() {
       if (period < natural) data.creditPeriod = period;
       data.creditPolicy = 1;
     }
+    if (currentUser !== actor) return;
+    let savedId = contactId;
     if (contactId) {
-      data.lastEditedBy = currentUser.id; data.lastEditedName = currentUser.name;
+      data.lastEditedBy = actor.id; data.lastEditedName = actor.name;
       await updateDoc(doc(db,'contacts',contactId), data);
     } else {
-      await addDoc(collection(db,'contacts'), data);
+      savedId=(await addDoc(collection(db,'contacts'), data)).id;
     }
-    if (currentUser?.id !== actor) return;
+    if (currentUser !== actor) return;
     showToast(data.creditPeriod ? `已存為補做 ${ctMonthLabel(data.creditPeriod)}，不列入新一期` : '☁️ 電訪已儲存');
     ctCloseForm();
-    try { await ctReload(); }
+    if (!actor.isAdmin) ctMinePatched(actor, savedId, {...c,...data});
+    else try { await ctReload(); }
     catch(e) { showToast('已儲存，清單更新失敗，請重新開啟電訪表。','error'); console.error(e); }
   } catch(e) { showToast('❌ '+authErrMsg(e),'error'); console.error(e); }
   finally { ctSavingContact = false; hideLoading(); }
@@ -386,14 +393,29 @@ window.ctDeleteContact = async function(id) {
   const c = ctContacts.find(x => x._id === id); if (!c) return;
   if (!currentUser?.isAdmin && (c.creditPolicy === 1 || c.creditPeriod)) { showToast('如需刪除已列入期別的紀錄，請聯絡主管。','error'); return; }
   if (!confirm(`刪除 ${c.date} 對「${ctNameOf(c)}」的電訪紀錄？`)) return;
+  const actor=currentUser;
   showLoading('刪除中...');
-  try { await deleteDoc(doc(db,'contacts',id)); showToast('🗑 已刪除'); await ctReload(); }
-  catch(e) { showToast('❌ '+authErrMsg(e),'error'); }
-  hideLoading();
+  try {
+    await deleteDoc(doc(db,'contacts',id));
+    if(currentUser!==actor)return;
+    showToast('🗑 已刪除');
+    if(actor.isAdmin)await ctReload(); else ctMinePatched(actor,id,null);
+  }
+  catch(e) { if(currentUser===actor)showToast('❌ '+authErrMsg(e),'error'); }
+  finally { if(currentUser===actor)hideLoading(); }
 };
 async function ctReload() {
   if (currentUser?.isAdmin) { await ctAdminLoad(true); ctAdminSwitch(ctAdminSection); }
-  else { await ctLoadMine(true); ctRenderTeacherList(); }
+  else {
+    const state=ctMineState();
+    if(!state)return;
+    // Teacher callers here changed the roster only; do not invalidate contact history.
+    const snapshot=await getDocsFromServer(query(collection(db,'ctStudents'),where('teacherIds','array-contains',state.user.id)));
+    if(!ctMineActive(state))return;
+    ctStudents=ctMineRows(snapshot).filter(s=>s.active!==false);
+    if(!ctStudents.some(s=>s._id===ctOpenStudentId))ctOpenStudentId=null;
+    ctRenderTeacherList();
+  }
 }
 
 function ctHistoryHtml(list, canEdit, showTeacher) {
@@ -423,23 +445,158 @@ function ctHistoryHtml(list, canEdit, showTeacher) {
 }
 
 // ── 老師端 ──
-async function ctLoadMine(force) {
-  if (!force && cacheFresh('ct')) return;
-  const [ss, cs] = await Promise.all([
-    getDocs(query(collection(db,'ctStudents'), where('teacherIds','array-contains',currentUser.id))),
-    getDocs(query(collection(db,'contacts'),   where('teacherId','==',currentUser.id)))
-  ]);
-  ctStudents = ss.docs.map(d => ({_id:d.id, ...d.data()})).filter(s => s.active !== false);
-  ctContacts = ctSortContacts(cs.docs.map(d => ({_id:d.id, ...d.data()})));
-  cacheMark('ct');
+const CT_TEACHER_PERIODS = 3;
+let ctTeacherState = null;
+let ctTeacherView = 0;
+let ctTeacherExportPending = false;
+
+function ctMineState(user=currentUser) {
+  if(!user || user.isAdmin) return null;
+  if(ctTeacherState?.user!==user) {
+    ctTeacherState={user,from:null,busy:null,history:new Map(),fallback:false,readyMonth:null};
+    ctStudents=[];ctContacts=[];ctOpenStudentId=null;
+  }
+  return ctTeacherState;
+}
+function ctMineActive(state) {
+  return ctTeacherState===state && currentUser===state.user;
+}
+function ctMineDefaultFrom() {
+  const [y,m]=ctPeriodYm(todayISO()).split('-').map(Number);
+  const monthIndex=y*12+m-1-(CT_TEACHER_PERIODS-1);
+  return ctPeriodBounds(`${Math.floor(monthIndex/12)}-${pad2(monthIndex%12+1)}`)[0];
+}
+function ctMineRows(snapshot) {
+  return snapshot.docs.map(d=>({...d.data(),_id:d.id}));
+}
+function ctMineRowsMerge(raw, more) {
+  const map=new Map(raw.map(c=>[c._id,c]));
+  for (const c of more)map.set(c._id,c);
+  return ctSortContacts([...map.values()]);
+}
+function ctMineQuery(state,...clauses) {
+  return getDocsFromServer(query(collection(db,'contacts'),where('teacherId','==',state.user.id),...clauses));
+}
+function ctNeedsIndex(e) {
+  return /(^|\/)failed-precondition$/.test(String(e?.code||'')) && /index/i.test(String(e?.message||''));
+}
+async function ctMineRange(state, from, before='') {
+  if (!from || state.fallback) return {rows:ctMineRows(await ctMineQuery(state)),from:''};
+  try {
+    const filters=[where('date','>=',from)];
+    if (before)filters.push(where('date','<',before));
+    return {rows:ctMineRows(await ctMineQuery(state,...filters)),from};
+  } catch(e) {
+    if(!ctNeedsIndex(e) || !ctMineActive(state))throw e;
+    // Older production deployments must still work before the index is enabled.
+    const rows=ctMineRows(await ctMineQuery(state));
+    state.fallback=true;
+    return {rows,from:''};
+  }
+}
+async function ctLoadMine(force=false) {
+  const state=ctMineState();
+  if(!state)return null;
+  if(state.busy) {
+    await state.busy;
+    if(!ctMineActive(state))return null;
+    if(!force && state.from!==null)return state;
+  }
+  if(!force && state.from!==null && cacheFresh('ct'))return state;
+  const task=(async()=>{
+    const start=state.from===null?ctMineDefaultFrom():state.from;
+    const [ss,part]=await Promise.all([
+      getDocsFromServer(query(collection(db,'ctStudents'),where('teacherIds','array-contains',state.user.id))),
+      ctMineRange(state,start)
+    ]);
+    if(!ctMineActive(state))return null;
+    // Past flags remain visible even though old unflagged contacts are deferred.
+    const flags=part.from ? ctMineRows(await ctMineQuery(state,where('flag','==',true))) : [];
+    if(!ctMineActive(state))return null;
+    ctStudents=ctMineRows(ss).filter(s=>s.active!==false);
+    ctContacts=ctMineRowsMerge(part.rows,flags);
+    state.from=part.from;
+    state.history.clear();
+    cacheMark('ct');
+    return state;
+  })();
+  state.busy=task;
+  try{return await task;}finally{if(state.busy===task)state.busy=null;}
+}
+async function ctEnsureMineFrom(state, from) {
+  if(!state || !ctMineActive(state))return false;
+  while(state.busy){
+    await state.busy;
+    if(!ctMineActive(state))return false;
+  }
+  if(state.from===null)return false;
+  if(state.from==='' || from && from>=state.from)return true;
+  const task=(async()=>{
+    const part=await ctMineRange(state,from,state.from);
+    if(!ctMineActive(state))return false;
+    ctContacts=part.from ? ctMineRowsMerge(ctContacts,part.rows) : ctSortContacts(part.rows);
+    state.from=part.from;
+    return true;
+  })();
+  state.busy=task;
+  try{return await task;}finally{if(state.busy===task)state.busy=null;}
+}
+function ctMinePatched(user, id, row) {
+  const state=ctMineState(user);
+  if(!state || !ctMineActive(state))return;
+  ctContacts=ctMineRowsMerge(ctContacts.filter(c=>c._id!==id),row?[{...row,_id:id}]:[]);
+  const studentId=row?.studentId || [...state.history].find(([,x])=>x.rows?.some(c=>c._id===id))?.[0];
+  const entry=state.history.get(studentId);
+  if(entry?.pending){state.history.delete(studentId);}
+  else if(entry?.rows)entry.rows=ctMineRowsMerge(entry.rows.filter(c=>c._id!==id),row?[{...row,_id:id}]:[]);
+  ctRenderTeacherList();
+}
+async function ctReadMineStudent(state,id) {
+  if(state.from==='')return;
+  if(state.history.get(id)?.pending)return state.history.get(id).pending;
+  if(state.history.get(id)?.rows)return;
+  const entry={pending:null,rows:null,error:false};
+  state.history.set(id,entry);
+  entry.pending=ctMineQuery(state,where('studentId','==',id)).then(s=>{
+    if(ctMineActive(state)&&state.history.get(id)===entry){
+      entry.rows=ctSortContacts(ctMineRows(s));
+      // Keep these selectively loaded rows editable, without widening global coverage.
+      ctContacts=ctMineRowsMerge(ctContacts,entry.rows);
+    }
+  },()=>{
+    if(ctMineActive(state)&&state.history.get(id)===entry)entry.error=true;
+  }).finally(()=>{entry.pending=null;if(ctMineActive(state)&&state.history.get(id)===entry)ctRenderTeacherList();});
+  ctRenderTeacherList();
+  return entry.pending;
+}
+function ctTeacherCovers(from) {
+  const start=ctTeacherState?.from;
+  return start==='' || !!start&&from>=start;
 }
 window.renderTeacherContacts = async function() {
   const mEl = document.getElementById('ctTeacherMonth');
   if (!mEl.value) { mEl.value = ctPeriodYm(todayISO()); ctTeacherMonth = mEl.value; const [f,t] = ctMonthRange(); document.getElementById('ctExpFrom').value = f; document.getElementById('ctExpTo').value = t; }
+  const state=ctMineState(), view=++ctTeacherView;
+  if(!state)return;
   const box = document.getElementById('ctTeacherList');
+  const summary=document.getElementById('ctTeacherSummary');
+  const active=()=>ctMineActive(state)&&view===ctTeacherView;
+  const [from]=ctMonthRange();
   box.innerHTML = '<div class="empty"><div>載入中...</div></div>';
-  try { await ctLoadMine(); } catch(e) { box.innerHTML = `<div class="empty"><div>❌ ${esc(authErrMsg(e))}</div></div>`; console.error(e); return; }
+  summary.textContent='正在核對電訪進度…';
+  state.readyMonth=null;
+  try {
+    if(!await ctLoadMine() || !await ctEnsureMineFrom(state,from) || !active())return;
+  } catch(e) {
+    if(active()) {
+      summary.textContent='電訪進度尚未確認';
+      box.innerHTML='<div class="empty"><div>電訪紀錄讀取失敗，未顯示未填名單。</div><button class="btn btn-ghost btn-sm" onclick="renderTeacherContacts()">重試</button></div>';
+    }
+    console.warn('teacher contacts read failed',e?.code); return;
+  }
+  state.readyMonth=ctTeacherMonth;
   ctRenderTeacherList();
+  if(ctOpenStudentId)await ctReadMineStudent(state,ctOpenStudentId);
 };
 let ctTeacherFilter = 'all';
 window.ctSetTeacherFilter = function(f) {
@@ -451,6 +608,7 @@ window.ctSetTeacherFilter = function(f) {
 window.ctRenderTeacherList = function() {
   const q = (document.getElementById('ctSearch').value || '').trim();
   const [from, to] = ctMonthRange();
+  if(ctTeacherState?.readyMonth!==ctTeacherMonth || !ctMineActive(ctTeacherState) || !ctTeacherCovers(from))return;
   const isDone = s => ctDoneIn(ctContacts.filter(c => c.studentId === s._id), from, to);
   const all = ctStudents.filter(s => !q || s.name.includes(q) || (s.sourceClasses||[]).some(c => c.includes(q)));
   const list = all
@@ -483,20 +641,27 @@ function ctStudentCard(s, from, to, showClasses) {
   const done = ctDoneIn(mine, from, to);
   const tries = ctTriesIn(mine, from, to);
   const today = todayISO();
-  const overdue = ctAllocatePeriod({teacherId:currentUser.id,studentId:s._id,date:today,method:'phone'}, mine.filter(c => c.date < today), s);
-  const owes = overdue < ctPeriodYm(today);
+  const history=ctTeacherState?.history.get(s._id);
+  const full=ctTeacherState?.from==='' || !!history?.rows;
+  const firstRequired=[ctPairStart(s,currentUser.id),CT_FIRST_REQUIRED_PERIOD].sort().pop();
+  const creditKnown=full || ctTeacherCovers(ctPeriodBounds(firstRequired)[0]);
+  const overdue = creditKnown ? ctAllocatePeriod({teacherId:currentUser.id,studentId:s._id,date:today,method:'phone'}, mine.filter(c => c.date < today), s) : '';
+  const owes = overdue && overdue < ctPeriodYm(today);
   const open = ctOpenStudentId === s._id;
+  const historyHtml=full?ctHistoryHtml(mine,true,false):history?.error
+    ? `<p>無法讀取完整紀錄。 <button type="button" class="btn btn-ghost btn-sm" ${journalAction('click','ctRetryMineHistory',s._id)}>重試</button></p>`
+    : '<p role="status">正在載入這位學生的歷史電訪…</p>';
   return `<div class="card" style="padding:12px 14px;margin-bottom:8px;border-left:3px solid ${done?'var(--teal)':'var(--red)'}">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer" ${journalAction('click','ctToggleStudent',s._id)}>
       <div>
         <div style="font-weight:700;font-size:15px">${esc(s.name)}
           <span class="tag ${done?'tag-green':'tag-red'}" style="margin-left:6px">${done?'已填':(tries?`未填（已嘗試 ${tries} 次）`:'未填')}</span>
-          ${owes ? `<span class="tag tag-orange">先補 ${esc(ctMonthLabel(overdue))}</span>` : ''}
+          ${owes ? `<span class="tag tag-orange">先補 ${esc(ctMonthLabel(overdue))}</span>` : !creditKnown ? '<span class="tag">較早期別待核對</span>' : ''}
           ${mine.some(c => c.flag && !c.flagResolvedAt) ? '<span class="tag tag-red">🚩</span>' : ''}
           <span class="chevron" style="margin-left:4px;color:var(--muted);font-size:11px">${open?'▲':'▼'}</span></div>
         ${showClasses && (s.sourceClasses||[]).length ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">班別：${esc(s.sourceClasses.join('、'))}</div>` : ''}
         <div style="font-size:12px;margin-top:5px">${ctPhoneLinks(s.phones)}</div>
-        <div style="font-size:11px;color:var(--muted);margin-top:3px">最近電訪：${last ? esc(last.date)+'　'+esc(CT_METHODS[last.method]||'') : '尚無'}　共 ${mine.length} 筆</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:3px">最近電訪：${last ? esc(last.date)+'　'+esc(CT_METHODS[last.method]||'') : full?'尚無':'已載入範圍無紀錄'}　${full?'共':'已載入'} ${mine.length} 筆</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center">
         <button class="btn btn-ghost btn-sm" title="編輯學生資料" ${journalAction('click','ctOpenStudentModal',s._id)}>✏️</button>
@@ -504,10 +669,17 @@ function ctStudentCard(s, from, to, showClasses) {
         <button class="btn btn-teal btn-sm" ${journalAction('click','ctOpenForm',s._id)}>＋ 新增電訪</button>
       </div>
     </div>
-    ${open ? ctHistoryHtml(mine, true, false) : ''}
+    ${open ? historyHtml : ''}
   </div>`;
 }
-window.ctToggleStudent = function(id) { ctOpenStudentId = ctOpenStudentId === id ? null : id; ctRenderTeacherList(); };
+window.ctToggleStudent = function(id) {
+  ctOpenStudentId=ctOpenStudentId===id?null:id;
+  ctRenderTeacherList();
+  if(ctOpenStudentId && ctTeacherState)void ctReadMineStudent(ctTeacherState,id);
+};
+window.ctRetryMineHistory=function(id){
+  if(ctOpenStudentId===id && ctTeacherState)void ctReadMineStudent(ctTeacherState,id);
+};
 
 // ── 匯出（CSV / 列印）──
 function ctRowsOf(list) {
@@ -580,9 +752,26 @@ function ctExport(list, fmt, label, from, to) {
   if (fmt === 'csv') downloadCSV(`電訪表_${label}_${stamp}.csv`, ctRowsOf(list));
   else ctOpenHtml(ctPrintHtml(list, `電訪表（${label}）`, `期間：${from||'（不限）'} ～ ${to||'（不限）'}`), `電訪表_${label}_${stamp}.html`);
 }
-window.ctExportMine = function(fmt) {
-  const from = document.getElementById('ctExpFrom').value, to = document.getElementById('ctExpTo').value;
-  ctExport(ctFilterByRange(ctContacts, from, to), fmt, currentUser.name, from, to);
+window.ctExportMine = async function(fmt) {
+  const state=ctMineState(), view=ctTeacherView;
+  if(!state || ctTeacherExportPending===state)return;
+  const f=document.getElementById('ctExpFrom'), t=document.getElementById('ctExpTo');
+  const from=f.value,to=t.value;
+  if(from && to && from>to){showToast('起日不能晚於迄日','error');return;}
+  // Use the warm path synchronously to preserve the print popup gesture.
+  if(state.from!==null && (!from ? state.from==='' : ctTeacherCovers(from))) {
+    ctExport(ctFilterByRange(ctContacts,from,to),fmt,state.user.name,from,to);return;
+  }
+  const buttons=[...document.querySelectorAll('#tab-contacts button[onclick^="ctExportMine("]')];
+  ctTeacherExportPending=state;
+  buttons.forEach(b=>b.disabled=true);
+  try {
+    if(state.from===null&&!await ctLoadMine())return;
+    if(!await ctEnsureMineFrom(state,from) || !ctMineActive(state)||view!==ctTeacherView || f.value!==from || t.value!==to || document.getElementById('tab-contacts').style.display==='none')return;
+    ctExport(ctFilterByRange(ctContacts,from,to),fmt,state.user.name,from,to);
+    ctRenderTeacherList();
+  } catch(e){if(ctMineActive(state))showToast('匯出範圍未讀取完整，沒有產生報表。請重試。','error');}
+  finally {if(ctTeacherExportPending===state){ctTeacherExportPending=false;buttons.forEach(b=>b.disabled=false);}}
 };
 
 // ── 主管端 ──
@@ -1419,4 +1608,8 @@ window.ctTodoData = function() {
   })().finally(() => { ctTodoInflight = null; });
 };
 
-window.ctResetState = function() { ctStudents = []; ctContacts = []; ctLoadedFrom = null; ctOpenStudentId = null; ctImportPages = []; ctImportIncomplete = false; };
+window.ctResetState = function() {
+  ctStudents=[];ctContacts=[];ctLoadedFrom=null;ctOpenStudentId=null;ctTeacherState=null;ctTeacherView++;
+  ctTeacherExportPending=false;document.querySelectorAll('#tab-contacts button[onclick^="ctExportMine("]').forEach(b=>b.disabled=false);
+  ctImportPages=[];ctImportIncomplete=false;
+};
