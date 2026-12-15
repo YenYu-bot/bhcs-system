@@ -406,7 +406,16 @@ window.ctDeleteContact = async function(id) {
 };
 async function ctReload() {
   if (currentUser?.isAdmin) { await ctAdminLoad(true); ctAdminSwitch(ctAdminSection); }
-  else { await ctLoadMine(true); ctRenderTeacherList(); }
+  else {
+    const state=ctMineState();
+    if(!state)return;
+    // Teacher callers here changed the roster only; do not invalidate contact history.
+    const snapshot=await getDocsFromServer(query(collection(db,'ctStudents'),where('teacherIds','array-contains',state.user.id)));
+    if(!ctMineActive(state))return;
+    ctStudents=ctMineRows(snapshot).filter(s=>s.active!==false);
+    if(!ctStudents.some(s=>s._id===ctOpenStudentId))ctOpenStudentId=null;
+    ctRenderTeacherList();
+  }
 }
 
 function ctHistoryHtml(list, canEdit, showTeacher) {
