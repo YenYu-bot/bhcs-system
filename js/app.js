@@ -1,7 +1,7 @@
-import { stageClassPromotion } from './class-promotion.mjs?v=20261215-promote-atomic';
-import {setupJournalArchive} from './journal-archive.mjs?v=20261215-archive-restore-safe';
-import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=20261212-parent-photo';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
+import { stageClassPromotion } from './class-promotion.mjs?v=202612150815';
+import {setupJournalArchive} from './journal-archive.mjs?v=202612150815';
+import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 靜態按鈕保留既有介面；動態事件的文字與 ID 以資料傳入，不拼接事件程式碼。
@@ -9,17 +9,17 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261215-class-exemptions2';
-import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=20261215-class-exemptions2';
-import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261215-class-exemptions2';
-import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261215-class-exemptions2';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261212-parent-photo';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261212-followup-parent-photo';
-import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=20261212-makeup-date';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
-import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261211-assignment';
-import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261211-assignment';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=202612150815';
+import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
+import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=202612150815';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202612150815';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202612150815';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=202612150815';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202612150815';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -1594,6 +1594,51 @@ window.delEntry = async function(i) {
 };
 
 // ── REPORT ──
+
+// ── REPORT PRINT SNAPSHOTS ──
+// 班級/學生（老師端與主管端）共用列印區，列印內容必須綁定該模式最後一次成功產生的快照，
+// 不能讀共用 printArea 的現值（會印到另一模式）。條件變更/無資料/失敗/載入中一律失效。
+const reportPrintState = {}; // outputId -> {seq, key, printHtml}
+function reportParamsKey(outputId) {
+  const v = id => document.getElementById(id)?.value ?? '';
+  const c = id => document.getElementById(id)?.checked ? '1' : '0';
+  if (outputId === 'reportOutput')
+    return ['class', v('reportStart'), v('reportEnd'),
+      [...document.querySelectorAll('#reportClassList input:checked')].map(x=>x.value).sort().join(','),
+      c('rptAttendance'), c('rptHomework'), c('rptScores')].join('|');
+  if (outputId === 'studentReportOutput')
+    return ['student', v('studentSearchInput').trim(), v('studentReportStart'), v('studentReportEnd')].join('|');
+  if (outputId === 'adminStudentOutput')
+    return ['adminStudent', v('adminStudentInput').trim(), v('adminStudentStart'), v('adminStudentEnd')].join('|');
+  if (outputId === 'classReportOutput')
+    return ['adminClass', v('classReportSelect'), v('classReportStart'), v('classReportEnd')].join('|');
+  return outputId;
+}
+function beginReport(outputId) {
+  const seq = (reportPrintState[outputId]?.seq || 0) + 1;
+  reportPrintState[outputId] = {seq, key:null, printHtml:null};
+  return seq;
+}
+function commitReport(outputId, seq, printHtml) {
+  const st = reportPrintState[outputId];
+  if (!st || st.seq !== seq) return false; // 晚回來的舊查詢不得覆蓋新預覽
+  st.key = reportParamsKey(outputId);
+  st.printHtml = printHtml;
+  return true;
+}
+window.invalidateReport = function(outputId) { beginReport(outputId); };
+function printReportSnapshot(outputId, areaId) {
+  const st = reportPrintState[outputId];
+  if (!st?.printHtml || st.key !== reportParamsKey(outputId)) {
+    showToast('請先依目前條件重新產生報表再列印','error'); return;
+  }
+  const pa = document.getElementById(areaId);
+  pa.innerHTML = st.printHtml;
+  pa.style.display = 'block';
+  window.print();
+  setTimeout(()=>pa.style.display='none',1000);
+}
+
 window.switchReportMode = function(mode) {
   const isClass = mode==='class';
   document.getElementById('reportModeClass').style.display   = isClass ? 'block':'none';
@@ -1613,6 +1658,7 @@ function renderReportClassList() {
     </label>`).join('');
 }
 window.toggleClassCheck = function(id) {
+  invalidateReport('reportOutput');
   const el = document.getElementById('cc_'+id);
   const cb = el.querySelector('input');
   el.classList.toggle('checked', cb.checked);
@@ -1629,6 +1675,7 @@ function renderStudentQuickPick() {
 }
 window.selectStudent = function(name) { document.getElementById('studentSearchInput').value=name; generateStudentReport(); };
 window.onStudentInputChange = function() {
+  invalidateReport('studentReportOutput');
   const q = document.getElementById('studentSearchInput').value.trim();
   document.querySelectorAll('#studentQuickPick button').forEach(b => { b.style.display=(!q||b.textContent.includes(q))?'':'none'; });
 };
@@ -1691,6 +1738,7 @@ function legacyFilingNotice(classes, status) {
 }
 
 window.generateReport = function() {
+  const seq = beginReport('reportOutput');
   const startStr = document.getElementById('reportStart').value;
   const endStr   = document.getElementById('reportEnd').value;
   if (startStr && endStr && startStr > endStr) { showToast('起日不能晚於迄日','error'); return; }
@@ -1741,7 +1789,7 @@ window.generateReport = function() {
     html += `</div><hr style="border-color:var(--border);margin:20px 0">`;
   });
 
-  document.getElementById('printArea').innerHTML = `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff;">${html}</div>`;
+  if (!commitReport('reportOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff;">${html}</div>`)) return;
   outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast('✅ 報表已產生');
@@ -1813,6 +1861,7 @@ function buildScoreTable(scoreEntries, students) {
 }
 
 window.generateStudentReport = function() {
+  const seq = beginReport('studentReportOutput');
   const name = document.getElementById('studentSearchInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
   const startDate = document.getElementById('studentReportStart').value;
@@ -1883,18 +1932,14 @@ window.generateStudentReport = function() {
     html+=`</tbody></table></div></div>`;
   });
 
-  document.getElementById('printArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
+  if (!commitReport('studentReportOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`)) return;
   outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆記錄`);
 };
 
 window.printReport = function(outputId='reportOutput') {
-  const el = document.getElementById(outputId);
-  if (!el||!el.classList.contains('show')) { showToast('請先產生報表','error'); return; }
-  document.getElementById('printArea').style.display='block';
-  window.print();
-  setTimeout(()=>document.getElementById('printArea').style.display='none',1000);
+  printReportSnapshot(outputId, 'printArea');
 };
 
 // ── ADMIN ──
@@ -2302,11 +2347,13 @@ function renderAdminStudentPick() {
 }
 window.pickAdminStudent = function(name) { document.getElementById('adminStudentInput').value=name; adminStudentSearch(); };
 window.adminFilterStudentPick = function() {
+  invalidateReport('adminStudentOutput');
   const q = document.getElementById('adminStudentInput').value.trim();
   document.querySelectorAll('#adminStudentPick button').forEach(b=>{ b.style.display=(!q||b.textContent.includes(q))?'':'none'; });
 };
 
 window.adminStudentSearch = async function() {
+  const seq = beginReport('adminStudentOutput');
   const name = document.getElementById('adminStudentInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
   const startDate = document.getElementById('adminStudentStart').value;
@@ -2315,6 +2362,7 @@ window.adminStudentSearch = async function() {
 
   const records=await adminJournalForReport(startDate,endDate);
   if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(reportPrintState['adminStudentOutput']?.seq!==seq) return;
   if(document.getElementById('adminStudentInput').value.trim()!==name || document.getElementById('adminStudentStart').value!==startDate || document.getElementById('adminStudentEnd').value!==endDate)return;
   const studentEntries = records.filter(e=>{
     if (!(e.students||[]).includes(name)) return false;
@@ -2380,15 +2428,13 @@ window.adminStudentSearch = async function() {
     html+=`</tbody></table></div></div>`;
   });
 
-  document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
+  if (!commitReport('adminStudentOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`)) return;
   outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆跨班記錄`);
 };
 
 window.adminPrintStudentReport = function() {
-  const pa=document.getElementById('adminPrintArea');
-  if(!pa.innerHTML){showToast('請先產生報表','error');return;}
-  pa.style.display='block'; window.print(); setTimeout(()=>pa.style.display='none',1000);
+  printReportSnapshot('adminStudentOutput', 'adminPrintArea');
 };
 
 // ── ALERT SEARCH ──
@@ -3286,6 +3332,7 @@ window.saveAdminEdit = async function() {
 
 // ── ADMIN CLASS REPORT ──
 window.generateClassReport = async function() {
+  const seq = beginReport('classReportOutput');
   const classSelect=document.getElementById('classReportSelect');
   const classId=classSelect.value;
   const selectedName=classSelect.selectedOptions[0]?.dataset.name;
@@ -3299,6 +3346,7 @@ window.generateClassReport = async function() {
 
   const records=await adminJournalForReport(startDate,endDate);
   if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(reportPrintState['classReportOutput']?.seq!==seq) return;
   if(document.getElementById('classReportSelect').value!==classId || document.getElementById('classReportStart').value!==startDate || document.getElementById('classReportEnd').value!==endDate)return;
   const classEntries = records.filter(e=>{
     if (journalClassReportKey(e) !== classId) return false;
@@ -3347,7 +3395,7 @@ window.generateClassReport = async function() {
   }
   html += buildRatingTable(normalizedEntries, dates, allStus);
 
-  document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 班級報表</h2>${html}</div>`;
+  if (!commitReport('classReportOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 班級報表</h2>${html}</div>`)) return;
   outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + html;
   showToast('✅ 班級報表已產生');
 };
@@ -3391,9 +3439,7 @@ function adminBuildScoreTable(scoreEntries, students, examIdx, label) {
 }
 
 window.adminPrintClassReport = function() {
-  const pa=document.getElementById('adminPrintArea');
-  if(!pa.innerHTML){showToast('請先產生報表','error');return;}
-  pa.style.display='block'; window.print(); setTimeout(()=>pa.style.display='none',1000);
+  printReportSnapshot('classReportOutput', 'adminPrintArea');
 };
 
 // ── PROMOTE / TRANSFER ──

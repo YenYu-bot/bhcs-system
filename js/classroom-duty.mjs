@@ -1,5 +1,5 @@
 // Daily assignments travel with the journal; prior per-lesson records are lookup-only.
-import {classroomDutyExemption} from './class-exemptions.mjs?v=20261215-class-exemptions2';
+import {classroomDutyExemption} from './class-exemptions.mjs?v=202612150815';
 const MAX_STUDENTS = 10, MAX_TEACHERS = 6, MAX_TOTAL = 10;
 const DATE = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
