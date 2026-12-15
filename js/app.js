@@ -1,3 +1,4 @@
+import { stageClassPromotion } from './class-promotion.mjs?v=20261215-promote-atomic';
 import {setupJournalArchive} from './journal-archive.mjs?v=20261215-archive-restore-safe';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=20261212-parent-photo';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
@@ -318,6 +319,7 @@ window.logout = async function() {
   currentStudents=[];attendance={};homework={};classRating={};exams=[];
   showJournalRosterState();
   currentUser = null; myClasses = []; entries = []; allEntries = []; teachers = [];
+  promoteSource = null; promoteStudents = [];
   teacherTodaySchedule=null;teacherEntryConfidence=null;teacherClosureConfidence=null;
   setTeacherMore(false);renderTeacherToday();
   adminJournalHistory = null; adminFilingCheck++;
@@ -3287,9 +3289,11 @@ window.adminPrintClassReport = function() {
 // ── PROMOTE / TRANSFER ──
 let allClasses   = []; // loaded fresh for promote tab
 let promoteSource = null;
+let promoteBusy = false;
 
 async function renderPromoteTab() {
   // Load all classes fresh
+  promoteSource = null;
   showLoading('載入班級...');
   try {
     const snap = await getDocs(collection(db,'classes'));
@@ -3449,7 +3453,7 @@ function renderPromoteClassList() {
           <div style="flex:1">
             <span style="font-size:14px;font-weight:700">${esc(c.name)}</span>
             ${isArchived?'<span style="margin-left:8px;font-size:11px;background:rgba(255,255,255,.1);border-radius:10px;padding:2px 8px;color:var(--muted)">已封存</span>':''}
-            <div style="font-size:12px;color:var(--muted);margin-top:2px">${(c.students||[]).length}人：${(c.students||[]).slice(0,4).join('、')}${(c.students||[]).length>4?'…':''}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">${(c.students||[]).length}人：${esc((c.students||[]).slice(0,4).join('、'))}${(c.students||[]).length>4?'…':''}</div>
             ${(c.members||[]).length ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px">
               ${c.members.map(m => {
                 const on = m.type!=='sub' || ((!m.from||m.from<=todayISO()) && (!m.to||todayISO()<=m.to));
@@ -3475,8 +3479,8 @@ function renderPromoteClassList() {
 
 window.openPromotePanel = function(classId) {
   const cls = allClasses.find(c=>c._id===classId);
-  if (!cls) return;
-  promoteSource = cls;
+  if (!currentUser?.isAdmin || promoteBusy || !cls || cls.archived) return;
+  promoteSource = {...cls,students:[...(cls.students||[])]};
 
   const teacher = teachers.find(t=>t.userId===cls.teacherId);
   document.getElementById('promoteSourceName').textContent  = cls.name;
@@ -3491,7 +3495,7 @@ window.openPromotePanel = function(classId) {
     teachers.map(t=>`<option value="${esc(t.userId)}"${t.userId===cls.teacherId?' selected':''}>${esc(t.name)}</option>`).join('');
 
   // Student list (editable)
-  renderPromoteStudents([...cls.students]);
+  renderPromoteStudents([...promoteSource.students]);
 
   document.getElementById('promotePanel').style.display='block';
   document.getElementById('promotePanel').scrollIntoView({behavior:'smooth', block:'start'});
@@ -3505,11 +3509,15 @@ function renderPromoteStudents(list) {
     <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
       <input value="${esc(s)}" placeholder="學生姓名"
         style="flex:1;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:8px 10px;color:var(--text);font-family:inherit;font-size:14px;outline:none"
-        oninput="promoteStudents[${i}]=this.value">
+        data-roster-index="${i}">
       <button onclick="removePromoteStudent(${i})" style="background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.3);border-radius:8px;padding:6px 10px;color:var(--red);font-family:inherit;cursor:pointer;font-size:13px;">✕</button>
     </div>`).join('');
 }
 
+document.getElementById('promoteStudentList').addEventListener('input', event => {
+  const input = event.target.closest('input[data-roster-index]');
+  if (input) promoteStudents[Number(input.dataset.rosterIndex)] = input.value;
+});
 window.addPromoteStudent = function() {
   renderPromoteStudents([...promoteStudents, '']);
   // Focus last input
@@ -3558,42 +3566,44 @@ window.unarchiveClass = async function(classId, className) {
 };
 
 window.executePromote = async function() {
-  if (!promoteSource) return;
-  const newName    = document.getElementById('promoteNewName').value.trim();
-  const newTeacher = document.getElementById('promoteNewTeacher').value || promoteSource.teacherId;
-  const students   = promoteStudents.map(s=>s.trim()).filter(Boolean);
-
-  if (!newName) { showToast('請填寫新班級名稱','error'); return; }
+  const user = currentUser, source = promoteSource;
+  if (promoteBusy || !user?.isAdmin || !source) return;
+  const name = document.getElementById('promoteNewName').value.trim();
+  const teacherId = document.getElementById('promoteNewTeacher').value || source.teacherId;
+  const teacher = teachers.find(t=>t.userId===teacherId);
+  const students = promoteStudents.map(s=>s.trim()).filter(Boolean);
+  if (!name) { showToast('請填寫新班級名稱','error'); return; }
   if (!students.length) { showToast('請至少保留一位學生','error'); return; }
-  if (!confirm(`確定執行升班？\n\n舊班「${promoteSource.name}」→ 封存\n新班「${newName}」→ 建立\n\n此操作無法復原。`)) return;
+  if (!teacher?._id) { showToast('找不到新任老師，請重新選擇。','error'); return; }
+  if (!navigator.onLine) { showToast('目前離線，尚未送出升班。連線後再試。','error'); return; }
+  if (!confirm(`確定執行升班？\n\n封存「${source.name}」，保留原班日誌。\n建立「${name}」：${teacher.name||teacherId}，${students.length} 位學生。\n\n請確認班級及名單正確。`)) return;
 
+  const plan = {
+    sourceRef:doc(db,'classes',source._id), destinationRef:doc(collection(db,'classes')),
+    teacherRef:doc(db,'teachers',teacher._id), source, teacher:{...teacher}, name, students,
+    now:Date.now(), active:()=>currentUser===user && promoteSource===source
+  };
+  const submit = document.getElementById('promoteSubmit');
+  promoteBusy = submit.disabled = true;
   showLoading('執行升班中...');
   try {
-    const teacher = teachers.find(t=>t.userId===newTeacher);
-
-    // 1. Archive old class
-    await updateDoc(doc(db,'classes',promoteSource._id), {
-      archived: true,
-      archivedAt: Date.now(),
-      archivedNote: `升班至 ${newName}`
-    });
-
-    // 2. Create new class
-    await addDoc(collection(db,'classes'), {
-      teacherId: newTeacher,
-      teacherName: teacher?.name||newTeacher,
-      name: newName,
-      students,
-      createdAt: Date.now(),
-      promotedFrom: promoteSource._id,
-      promotedFromName: promoteSource.name
-    });
-
-    showToast(`✅ 升班完成！「${promoteSource.name}」已封存，「${newName}」已建立`);
-    cancelPromote();
-    await renderPromoteTab();
-  } catch(e) { showToast('❌ 升班失敗：'+e.message,'error'); }
-  hideLoading();
+    await runTransaction(db, tx=>stageClassPromotion(tx,plan));
+  } catch(e) {
+    if (!plan.active()) return;
+    const message = {
+      PROMOTE_STALE:'原班已異動或已完成升班。請重新開啟升班管理，核對班級與名單。',
+      PROMOTE_TEACHER:'老師資料已異動，請重新登入後核對新任老師。'
+    }[e.message];
+    showToast(message || '無法確認升班結果，請先重新開啟升班管理核對。原班封存與新班建立不會只完成一半。','error');
+    return;
+  } finally {
+    promoteBusy = submit.disabled = false;
+    if (currentUser===user) hideLoading();
+  }
+  if (!plan.active()) return;
+  cancelPromote();
+  showToast(`✅ 升班完成！「${source.name}」已封存，「${name}」已建立`);
+  await renderPromoteTab();
 };
 
 function populateTransferSelects() {
