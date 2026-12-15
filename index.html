@@ -294,12 +294,15 @@
 
     <!-- HISTORY -->
     <div id="tab-history" style="display:none;">
+      <div id="historyReadStatus" role="status" hidden></div>
       <div id="historyClosures"></div>
       <div id="historyList"></div>
     </div>
 
     <!-- REPORT -->
     <div id="tab-report" style="display:none;">
+      <div id="reportReadStatus" role="status" hidden></div>
+      <div id="teacherReportControls" hidden>
 
       <!-- Mode switcher -->
       <div style="display:flex;gap:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:4px;margin-bottom:18px;">
@@ -365,13 +368,14 @@
         </div>
         <div id="studentReportOutput" class="report-output"></div>
       </div>
+      </div>
 
     </div>
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=202612150815"></script>
-<script type="module" src="js/contacts.js?v=202612150815"></script>
+<script type="module" src="js/app.js?v=20261215-teacher-day-r2"></script>
+<script type="module" src="js/contacts.js?v=20261215-teacher-day-r2"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1065,6 +1069,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=202612150815"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-teacher-day-r2"></script>
 </body>
 </html>

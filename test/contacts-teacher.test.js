@@ -66,14 +66,21 @@ const fs = require('fs');
   const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('#tab-contacts >> text=🖨 列印版')]);
   await popup.waitForLoadState(); includes(await popup.title(), '電訪表（T）'); await popup.close();
 
-  // 快取：切 tab 不重撈
+  // 這位老師沒有教室班級：登入時尚未查歷史。第一次開歷史才會讀
+  // 本人日誌和停課各一次，電訪快取本身在整段切換都不應重讀。
+  const cold = await page.evaluate(() => { window.__journalQueries=[]; return window.__reads; });
+  await t.revealTeacherMore(); await page.click('#appPage >> text=📋 歷史記錄');
+  await page.locator('#historyList .empty').waitFor();
   const r1 = await page.evaluate(() => window.__reads);
+  eq(r1 - cold, 2, 'first history view: own journals plus closures');
+  eq(await page.evaluate(()=>window.__journalQueries.map(q=>q.clauses[0].field)),['teacherId'],'no class query without a roster');
+  await page.click('#appPage >> text=📞 電訪表'); await page.waitForTimeout(150);
   await t.revealTeacherMore(); await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(150);
   await page.click('#appPage >> text=📞 電訪表'); await page.waitForTimeout(150);
   await t.revealTeacherMore(); await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(150);
   await page.click('#appPage >> text=📞 電訪表'); await page.waitForTimeout(150);
   const r2 = await page.evaluate(() => window.__reads);
-  ok(r2 - r1 <= 1, `tab switches cached (reads=${r2 - r1})`);
+  eq(r2 - r1, 0, 'warm history and contacts switch without extra reads');
   await page.click('#appPage button[title="重新載入資料"]'); await page.waitForTimeout(400);
   ok((await page.evaluate(() => window.__reads)) > r2, 'refresh re-reads');
   log('contacts-teacher.test OK');
