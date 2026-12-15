@@ -1703,7 +1703,10 @@ function renderAdminJournalScope() {
   const button = document.getElementById('loadFullJournalHistory');
   if (!host || !label || !button) return;
   const state = adminJournalState();
-  const visible = ['overview','entries','stats','student','alerts','classreport'].some(t=>document.getElementById('admin-tab-'+t)?.style.display==='block');
+  const visible = ['overview','entries','stats','student','alerts','classreport'].some(t=>{
+    const tab=document.getElementById('admin-tab-'+t);
+    return tab && tab.style.display!=='none';
+  });
   host.hidden = !visible;
   button.disabled = Boolean(state.busy) || state.full;
   button.textContent = state.busy ? '讀取中…' : state.full ? '已載入完整歷史' : '載入完整歷史（含舊日誌）';
