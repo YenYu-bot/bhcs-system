@@ -63,6 +63,8 @@ export function renderAdminTodo(root,{today,active,sources,actions}) {
   root.replaceChildren(panel);
   const opened={};
   let busy=false;
+  let selectedRemind='', reminderFeedback='';
+  const reminded=new Set();
 
   function closureCard(item) {
     const li=el('li','','at-item');
@@ -103,6 +105,50 @@ export function renderAdminTodo(root,{today,active,sources,actions}) {
   }
   function homeworkBody(items) {
     const box=el('div','','at-groups');
+    if(actions.remindHomework) {
+      const teachers=new Map();
+      let unknown=0;
+      for(const row of items){
+        if(!row.reminderTeacherId){unknown++;continue;}
+        if(!teachers.has(row.reminderTeacherId))teachers.set(row.reminderTeacherId,{name:row.teacher,rows:[],classes:new Set()});
+        const group=teachers.get(row.reminderTeacherId);
+        if(Date.now()-row.remindedAt>=15*60*1000&&!reminded.has(row.classId)){
+          group.rows.push(row);
+          group.classes.add(row.classId);
+        }
+      }
+      const controls=el('section','','at-group');
+      controls.append(el('h4','提醒負責老師'),el('p','老師會在教室日誌看到一則站內提醒，不會發 LINE。','at-note'),note(reminderFeedback));
+      for(const [id,g] of teachers){
+        const row=el('div','','at-actions');
+        const send=button(g.name+'｜'+(g.rows.length?'提醒 '+g.rows.length+' 筆':'剛提醒過'),'teal');
+        send.disabled=busy||!g.rows.length;
+        send.onclick=()=>{if(!busy&&alive()){selectedRemind=id;reminderFeedback='';draw();}};
+        row.append(send);
+        if(selectedRemind===id&&g.rows.length){
+          const confirm=button('確認提醒 '+g.name,'teal'), cancel=button('取消');
+          confirm.disabled=cancel.disabled=busy;
+          cancel.onclick=()=>{selectedRemind='';draw();};
+          confirm.onclick=async()=>{
+            if(busy||!alive())return;
+            busy=true; reminderFeedback='正在核對未結案項目…';draw();
+            try{
+              const result=await actions.remindHomework(id,[...g.classes],alive);
+              if(!alive())return;
+              for(const classId of result.sentIds)reminded.add(classId);
+              reminderFeedback=(result.sent?'已提醒 '+g.name+'（'+result.sent+' 班）。':'沒有新增提醒。')
+                +(result.skipped?' '+result.skipped+' 班已處理、剛提醒過或負責人已變更。':'')
+                +(result.failed?' '+result.failed+' 班無法確認，請重新整理後再試。':'');
+            }catch{if(alive())reminderFeedback='無法確認提醒結果，請重新整理後再試。';}
+            finally{busy=false;selectedRemind='';if(alive())draw();}
+          };
+          row.append(confirm,cancel);
+        }
+        controls.append(row);
+      }
+      if(unknown)controls.append(note(unknown+' 筆屬於已封存或負責老師待核對的班級，不會發出提醒。'));
+      box.append(controls);
+    }
     for(const group of groupHomework(items,today)) {
       const section=el('section','','at-group');
       section.append(el('h4',group.className+'｜'+group.items.length+' 筆'+(group.teacher?'　'+group.teacher:'')));

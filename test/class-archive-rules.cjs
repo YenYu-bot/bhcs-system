@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,setDoc,updateDoc,deleteDoc,getDoc,deleteField}=require('firebase/firestore');
+const {doc,setDoc,updateDoc,deleteDoc,getDoc,deleteField,serverTimestamp}=require('firebase/firestore');
 
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore Emulator.');
@@ -28,6 +28,19 @@ const {doc,setDoc,updateDoc,deleteDoc,getDoc,deleteField}=require('firebase/fire
     await assertFails(setDoc(cls(owner,'alreadyArchived'),{teacherId:'owner',archived:true}));
     await assertFails(setDoc(cls(owner,'hiddenMetadata'),{teacherId:'owner',archivedAt:1}));
     await assertFails(updateDoc(cls(owner),{archived:true}));
+    const remind=(teacherId='owner',at=serverTimestamp())=>({homeworkReminder:{teacherId,at}});
+    await assertFails(setDoc(cls(owner,'forged'),{teacherId:'owner',...remind()}));
+    await assertFails(updateDoc(cls(owner),remind()));
+    await assertFails(updateDoc(cls(co),remind()));
+    await assertFails(updateDoc(cls(admin),remind('co')));
+    await assertFails(updateDoc(cls(admin),remind('owner',123)));
+    await assertSucceeds(updateDoc(cls(admin),remind()));
+    await assertFails(updateDoc(cls(admin),remind()));
+    await assertFails(updateDoc(cls(owner),{homeworkReminder:deleteField()}));
+    const notice=(await assertSucceeds(getDoc(cls(owner)))).data().homeworkReminder;
+    assert.equal(notice.teacherId,'owner');
+    assert.deepEqual(Object.keys(notice).sort(),['at','teacherId']);
+
     await assertFails(updateDoc(cls(co),{archivedNote:'不允許代課老師發起封存'}));
     await assertFails(deleteDoc(cls(owner))); // 主帶老師也不能硬刪
     await assertFails(deleteDoc(cls(co)));
@@ -36,6 +49,7 @@ const {doc,setDoc,updateDoc,deleteDoc,getDoc,deleteField}=require('firebase/fire
     await assertSucceeds(updateDoc(cls(co),{students:['合成學生','新同學']}));
     await assertSucceeds(updateDoc(cls(admin),{archived:true,archivedAt:42,archivedNote:'結業封存'}));
     await assertFails(updateDoc(cls(owner),{archived:deleteField()}));
+    await assertFails(updateDoc(cls(admin),remind()));
     await assertFails(updateDoc(cls(owner),{students:['改不動']}));
     await assertFails(setDoc(journal(owner,'2026-12-15'),lesson('owner','2026-12-15')));
     await assertFails(setDoc(journal(co,'2026-12-15'),lesson('co','2026-12-15')));
