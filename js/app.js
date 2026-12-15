@@ -85,6 +85,24 @@ const HW_CLASSES = {good:'hw-good', partial:'hw-partial', missing:'hw-missing'};
 const HW_LABELS  = {good:'優良', partial:'部分未完成', missing:'未完成/沒帶'};
 const HW_EMOJI   = {good:'✅', partial:'⚠️', missing:'❌'};
 
+const JOURNAL_LEAVE_NA = '請假，不適用';
+function journalParticipationApplies(attendance, student) {
+  return normAtt(attendance?.[student]) !== 'leave';
+}
+function journalHomework(entry, student) {
+  return journalParticipationApplies(entry.attendance, student) ? hwVal(entry.homework?.[student]) : null;
+}
+function journalRating(entry, student) {
+  return journalParticipationApplies(entry.attendance, student) ? (entry.classRating?.[student] || 0) : null;
+}
+function applicableJournalMap(values, marks) {
+  return Object.fromEntries(Object.entries(values || {}).filter(([student]) => journalParticipationApplies(marks, student)));
+}
+function renderJournalHomeworkTag(entry, student) {
+  const hw = journalHomework(entry, student);
+  const cls = hw === null ? '' : hw === 'good' ? 'tag-green' : hw === 'partial' ? 'tag-yellow' : 'tag-red';
+  return `<span class="tag ${cls}">${esc(student)}：${hw === null ? JOURNAL_LEAVE_NA : HW_LABELS[hw]}</span>`;
+}
 function hwVal(v) {
   if (v===true  || v==='good')    return 'good';
   if (v===false || v==='missing') return 'missing';
@@ -622,7 +640,7 @@ function renderHomeworkDiary(){
       return [...document.querySelectorAll('#homeworkGrid .hw-inline')].map((target,index)=>{
         const student=currentStudents[index];
         return {target,student,missing:hwVal(homework[student])!=='good'};
-      });
+      }).filter(({student})=>journalParticipationApplies(attendance,student));
     }
   })||(()=>{});
 }
@@ -893,8 +911,13 @@ function renderAttendance() {
 }
 window.cycleAtt = function(s) {
   const idx = ATT_STATES.indexOf(attendance[s]||'present');
+  const wasApplicable = journalParticipationApplies(attendance,s);
   attendance[s] = ATT_STATES[(idx+1) % ATT_STATES.length];
   renderAttendance();
+  if (wasApplicable !== journalParticipationApplies(attendance,s)) {
+    renderHomework();
+    renderRatingGrid();
+  }
 };
 
 function renderHomework() {
@@ -918,11 +941,15 @@ function renderHomework() {
   currentStudents.forEach((student,index)=>{
     const st=hwVal(homework[student]),chip=el.children[index].firstElementChild;
     chip.className='att-chip '+HW_CLASSES[st];
-    chip.lastElementChild.textContent=HW_LABELS[st];
+    const applies = journalParticipationApplies(attendance,student);
+    chip.disabled = !applies;
+    chip.lastElementChild.textContent=applies ? HW_LABELS[st] : JOURNAL_LEAVE_NA;
+    el.children[index].lastElementChild.hidden = !applies;
   });
   updateDiaryHomework();
 }
 window.cycleHw = function(s) {
+  if (!journalParticipationApplies(attendance,s)) return;
   const idx = HW_STATES.indexOf(hwVal(homework[s]));
   homework[s] = HW_STATES[(idx+1) % HW_STATES.length];
   renderHomework();
@@ -932,6 +959,9 @@ function renderRatingGrid() {
   const el = document.getElementById('ratingGrid');
   if (!el) return;
   el.innerHTML = currentStudents.map(s => {
+    if (!journalParticipationApplies(attendance,s)) {
+      return `<div class="rating-row"><span class="rating-name">${esc(s)}</span><span class="rating-label">${JOURNAL_LEAVE_NA}</span></div>`;
+    }
     const r = classRating[s] || 0;
     return `<div class="rating-row">
       <span class="rating-name">${s}</span>
@@ -943,6 +973,7 @@ function renderRatingGrid() {
   }).join('');
 }
 window.setRating = function(s, val) {
+  if (!journalParticipationApplies(attendance,s)) return;
   classRating[s] = classRating[s] === val ? 0 : val;
   renderRatingGrid();
 };
@@ -1098,9 +1129,9 @@ window.saveEntry = async function() {
     date,
     weekday: validJournalISO(date) ? journalWeekday(date) : (explicitEdit?.weekday || ''),
     students:[...currentStudents],
-    attendance:{...attendance}, homework:{...homework},
+    attendance:{...attendance}, homework:applicableJournalMap(homework,attendance),
     exams:exams.map(ex=>({...ex, scores:{...ex.scores}})),
-    classRating:{...classRating},
+    classRating:applicableJournalMap(classRating,attendance),
     todayProgress: document.getElementById('fProgress')?.value||'',
     todayHomework: document.getElementById('fHomework')?.value||'',
     nextExam:      document.getElementById('fNextExam')?.value||'',
@@ -1227,13 +1258,13 @@ function renderHistory() {
   el.innerHTML = entries.map((e,i) => {
     const sts = e.students||[];
     const attMap = e.attendance||{};
-    const hwMiss    = sts.filter(s => hwVal(e.homework?.[s])!=='good');
+    const hwMiss    = sts.filter(s => journalHomework(e,s)!==null && journalHomework(e,s)!=='good');
     const absentCount = sts.filter(s => normAtt(attMap[s])==='absent').length;
     const lateCount   = sts.filter(s => attMap[s]==='late').length;
     const entryExams  = e.exams?.length ? e.exams : (Object.keys(e.scores||{}).some(k=>e.scores[k]!==''&&e.scores[k]!=null) ? [{id:0,range:'',mode:'score',maxScore:e.maxScore||100,scores:e.scores||{}}] : []);
     const hasScores   = entryExams.some(ex=>sts.some(s=>ex.scores?.[s]!==''&&ex.scores?.[s]!=null));
     const ratingMap   = e.classRating||{};
-    const ratedStudents = sts.filter(s => ratingMap[s]>0);
+    const ratedStudents = sts.filter(s => journalRating(e,s)>0);
     const avgRating   = ratedStudents.length ? (ratedStudents.reduce((a,s)=>a+(ratingMap[s]||0),0)/ratedStudents.length).toFixed(1) : null;
     return `<div class="entry-card">
       <div class="entry-header" onclick="toggleE(${i})">
@@ -1257,7 +1288,7 @@ function renderHistory() {
       </div>
       <div class="entry-body" id="body-${i}">
         <div class="detail-row"><div class="detail-label">出勤</div><div class="detail-value">${sts.map(s=>`<span class="tag ${ATT_TAG[normAtt(attMap[s])]}">${s}：${ATT_LABELS[normAtt(attMap[s])]}</span>`).join('')}</div></div>
-        <div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${sts.map(s=>{const hw=hwVal(e.homework?.[s]);const cls=hw==='good'?'tag-green':hw==='partial'?'tag-yellow':'tag-red';return `<span class="tag ${cls}">${s}：${HW_LABELS[hw]}</span>`;}).join('')}</div></div>
+        <div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${sts.map(s=>renderJournalHomeworkTag(e,s)).join('')}</div></div>
         ${ratedStudents.length?`<div class="detail-row"><div class="detail-label">上課評分</div><div class="detail-value">${ratedStudents.map(s=>{const r=ratingMap[s];return `<span class="tag" style="background:rgba(255,255,255,.07);color:${RATING_COLORS[r]}">${s}：${'⭐'.repeat(r)}（${r}分）</span>`;}).join('')}</div></div>`:''}
         ${hasScores?renderExamRows(entryExams,sts):''}
         ${e.todayProgress?`<div class="detail-row"><div class="detail-label">進度</div><div class="detail-value">${e.todayProgress}</div></div>`:''}
@@ -1523,11 +1554,12 @@ function buildHwTable(es, dates, students) {
       <th style="padding:8px;border:1px solid var(--border);text-align:center">異常</th>
     </tr></thead><tbody>`;
   students.forEach(s => {
-    const hwList = es.map(e=>hwVal(e.homework?.[s]));
+    const hwList = es.map(e=>journalHomework(e,s));
     const done   = hwList.filter(h=>h==='good').length;
-    const miss   = es.length - done;
+    const miss   = hwList.filter(h=>h!==null && h!=='good').length;
     t += `<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
       ${hwList.map(h=>{
+        if (h===null) return `<td style="padding:6px;border:1px solid var(--border);text-align:center">${JOURNAL_LEAVE_NA}</td>`;
         const bg=h==='good'?'rgba(86,204,178,.2)':h==='partial'?'rgba(255,209,102,.2)':'rgba(255,107,107,.2)';
         return `<td style="padding:6px;border:1px solid var(--border);text-align:center;background:${bg};font-size:14px">${HW_EMOJI[h]}</td>`;
       }).join('')}
@@ -1576,11 +1608,12 @@ window.generateStudentReport = function() {
   studentEntries.forEach(e=>{const k=e.className||'未知';if(!byClass[k])byClass[k]=[];byClass[k].push(e);});
   const totalPresent = studentEntries.filter(e=>normAtt(e.attendance?.[name])==='present').length;
   const totalAbsent  = studentEntries.length-totalPresent;
-  const totalHwDone  = studentEntries.filter(e=>hwVal(e.homework?.[name])==='good').length;
+  const applicableHwDays = studentEntries.filter(e=>journalParticipationApplies(e.attendance,name));
+  const totalHwDone = applicableHwDays.filter(e=>journalHomework(e,name)==='good').length;
   const scoreList    = studentEntries.flatMap(e=>getStudentScores(e,name).filter(s=>s.mode!=='grade'));
   const avgPct       = scoreList.length ? Math.round(scoreList.reduce((a,s)=>a+parseFloat(s.score)/s.max*100,0)/scoreList.length) : null;
   const avgColor     = avgPct===null?'var(--muted)':avgPct>=90?'var(--teal)':avgPct>=60?'var(--yellow)':'var(--red)';
-  const ratingList   = studentEntries.filter(e=>(e.classRating||{})[name]>0);
+  const ratingList   = studentEntries.filter(e=>journalRating(e,name)>0);
   const avgRating    = ratingList.length ? (ratingList.reduce((a,e)=>a+(e.classRating[name]||0),0)/ratingList.length).toFixed(1) : null;
 
   let html=`<div style="background:rgba(192,132,252,.08);border:1px solid rgba(192,132,252,.25);border-radius:14px;padding:18px;margin-bottom:18px">
@@ -1589,7 +1622,7 @@ window.generateStudentReport = function() {
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:var(--teal)">${totalPresent}</div><div style="font-size:12px;color:var(--muted)">出勤次數</div></div>
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalAbsent>0?'var(--red)':'var(--muted)'}">${totalAbsent}</div><div style="font-size:12px;color:var(--muted)">缺課次數</div></div>
-      <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalHwDone<studentEntries.length?'var(--yellow)':'var(--teal)'}">${totalHwDone}/${studentEntries.length}</div><div style="font-size:12px;color:var(--muted)">作業繳交</div></div>
+      <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalHwDone<applicableHwDays.length?'var(--yellow)':'var(--teal)'}">${applicableHwDays.length ? `${totalHwDone}/${applicableHwDays.length}` : '不適用'}</div><div style="font-size:12px;color:var(--muted)">作業繳交</div></div>
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${avgColor}">${avgPct!==null?avgPct+'%':'—'}</div><div style="font-size:12px;color:var(--muted)">平均成績%</div></div>
       ${avgRating?`<div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:var(--yellow)">⭐${avgRating}</div><div style="font-size:12px;color:var(--muted)">平均上課評分</div></div>`:''}
     </div>
@@ -1610,16 +1643,16 @@ window.generateStudentReport = function() {
         </tr></thead><tbody>`;
     es.forEach(e=>{
       const st     = normAtt(e.attendance?.[name]);
-      const hw     = hwVal(e.homework?.[name]);
-      const hwBg   = hw==='good'?'rgba(86,204,178,.15)':hw==='partial'?'rgba(255,209,102,.15)':'rgba(255,107,107,.15)';
-      const rating = (e.classRating||{})[name]||0;
+      const hw     = journalHomework(e,name);
+      const hwBg   = hw===null?'transparent':hw==='good'?'rgba(86,204,178,.15)':hw==='partial'?'rgba(255,209,102,.15)':'rgba(255,107,107,.15)';
+      const rating = journalRating(e,name);
       const rColor = rating?RATING_COLORS[rating]:'var(--muted)';
       html+=`<tr>
         <td style="padding:8px 10px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${e.weekday||''}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${ATT_BG[st]}">${ATT_EMOJI[st]} <span style="font-size:11px">${ATT_LABELS[st]}</span></td>
-        <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${HW_EMOJI[hw]} <span style="font-size:11px">${HW_LABELS[hw]}</span></td>
+        <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${hw===null?JOURNAL_LEAVE_NA:`${HW_EMOJI[hw]} <span style="font-size:11px">${HW_LABELS[hw]}</span>`}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;line-height:1.6">${renderScoreCell(e,name)}</td>
-        <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${rColor}">${rating?`${'⭐'.repeat(rating)} ${rating}分`:'—'}</td>
+        <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${rColor}">${rating===null?JOURNAL_LEAVE_NA:rating?`${'⭐'.repeat(rating)} ${rating}分`:'—'}</td>
         <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${e.todayProgress||'—'}</td>
         <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${e.todayHomework||'—'}</td>
       </tr>`;
@@ -1781,7 +1814,7 @@ function showAdminTodo() {
 
 function adminRenderOverview() {
   const totalAbsent  = allEntries.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>!v).length,0);
-  const totalHwMiss  = allEntries.reduce((a,e)=>a+Object.values(e.homework||{}).filter(v=>v===false).length,0);
+  const totalHwMiss  = allEntries.reduce((a,e)=>a+Object.entries(e.homework||{}).filter(([s,v])=>journalParticipationApplies(e.attendance,s) && v===false).length,0);
   document.getElementById('summaryGrid').innerHTML=`
     <div class="summary-card"><div class="summary-num" style="color:var(--teal)">${allEntries.length}</div><div class="summary-lbl">日誌總數</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${teachers.length}</div><div class="summary-lbl">老師</div></div>
@@ -1838,7 +1871,7 @@ window.adminRenderEntries = function() {
 function adminEntryCard(e, prefix) {
   const sts    = e.students||[];
   const absent = sts.filter(s=>normAtt(e.attendance?.[s])!=='present');
-  const hwMiss = sts.filter(s=>hwVal(e.homework?.[s])!=='good');
+  const hwMiss = sts.filter(s=>journalHomework(e,s)!==null && journalHomework(e,s)!=='good');
   const entryExams = e.exams?.length ? e.exams : (Object.keys(e.scores||{}).some(k=>e.scores[k]!==''&&e.scores[k]!=null) ? [{id:0,range:'',mode:'score',maxScore:e.maxScore||100,scores:e.scores||{}}] : []);
   const hasSc  = entryExams.some(ex=>sts.some(s=>ex.scores?.[s]!==''&&ex.scores?.[s]!=null));
   return `<div class="entry-card">
@@ -1852,7 +1885,7 @@ function adminEntryCard(e, prefix) {
     </div>
     <div class="entry-body" id="body-${prefix}">
       <div class="detail-row"><div class="detail-label">出勤</div><div class="detail-value">${sts.map(s=>`<span class="tag ${ATT_TAG[normAtt(e.attendance?.[s])]}">${s}：${ATT_LABELS[normAtt(e.attendance?.[s])]}</span>`).join('')}</div></div>
-      <div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${sts.map(s=>{const hw=hwVal(e.homework?.[s]);const cls=hw==='good'?'tag-green':hw==='partial'?'tag-yellow':'tag-red';return `<span class="tag ${cls}">${s}：${HW_LABELS[hw]}</span>`;}).join('')}</div></div>
+      <div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${sts.map(s=>renderJournalHomeworkTag(e,s)).join('')}</div></div>
       ${hasSc?renderExamRows(entryExams,sts):''}
       ${e.todayProgress?`<div class="detail-row"><div class="detail-label">進度</div><div class="detail-value">${e.todayProgress}</div></div>`:''}
       ${e.todayHomework?`<div class="detail-row"><div class="detail-label">作業</div><div class="detail-value">${e.todayHomework}</div></div>`:''}
@@ -1875,7 +1908,7 @@ function adminRenderStats() {
   document.getElementById('statsList').innerHTML = names.map(t=>{
     const te = allEntries.filter(e=>e.teacherName===t);
     const totalAbsent = te.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>normAtt(v)!=='present').length,0);
-    const totalHwMiss = te.reduce((a,e)=>a+Object.values(e.homework||{}).filter(v=>v===false).length,0);
+    const totalHwMiss = te.reduce((a,e)=>a+Object.entries(e.homework||{}).filter(([s,v])=>journalParticipationApplies(e.attendance,s) && v===false).length,0);
     return `<div class="teacher-stat">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span style="font-size:16px;font-weight:900">${t}</span>
@@ -1930,7 +1963,8 @@ window.adminStudentSearch = function() {
 
   const totalPresent = studentEntries.filter(e=>normAtt(e.attendance?.[name])==='present').length;
   const totalAbsent  = studentEntries.length-totalPresent;
-  const totalHwDone  = studentEntries.filter(e=>hwVal(e.homework?.[name])==='good').length;
+  const applicableHwDays = studentEntries.filter(e=>journalParticipationApplies(e.attendance,name));
+  const totalHwDone = applicableHwDays.filter(e=>journalHomework(e,name)==='good').length;
   const scoreList2   = studentEntries.flatMap(e=>getStudentScores(e,name).filter(s=>s.mode!=='grade'));
   const avgPct       = scoreList2.length?Math.round(scoreList2.reduce((a,s)=>a+parseFloat(s.score)/s.max*100,0)/scoreList2.length):null;
   const avgColor     = avgPct===null?'var(--muted)':avgPct>=90?'var(--teal)':avgPct>=60?'var(--yellow)':'var(--red)';
@@ -1941,7 +1975,7 @@ window.adminStudentSearch = function() {
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:var(--teal)">${totalPresent}</div><div style="font-size:12px;color:var(--muted)">出勤次數</div></div>
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalAbsent>0?'var(--red)':'var(--muted)'}">${totalAbsent}</div><div style="font-size:12px;color:var(--muted)">缺課次數</div></div>
-      <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalHwDone<studentEntries.length?'var(--yellow)':'var(--teal)'}">${totalHwDone}/${studentEntries.length}</div><div style="font-size:12px;color:var(--muted)">作業繳交</div></div>
+      <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${totalHwDone<applicableHwDays.length?'var(--yellow)':'var(--teal)'}">${applicableHwDays.length ? `${totalHwDone}/${applicableHwDays.length}` : '不適用'}</div><div style="font-size:12px;color:var(--muted)">作業繳交</div></div>
       <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:14px;text-align:center"><div style="font-size:26px;font-weight:900;color:${avgColor}">${avgPct!==null?avgPct+'%':'—'}</div><div style="font-size:12px;color:var(--muted)">平均成績%</div></div>
     </div>
   </div>`;
@@ -1961,15 +1995,15 @@ window.adminStudentSearch = function() {
         </tr></thead><tbody>`;
     g.entries.forEach(e=>{
       const st    = normAtt(e.attendance?.[name]);
-      const hw    = hwVal(e.homework?.[name]);
-      const hwBg  = hw==='good'?'rgba(86,204,178,.15)':hw==='partial'?'rgba(255,209,102,.15)':'rgba(255,107,107,.15)';
-      const rating= (e.classRating||{})[name]||0;
+      const hw    = journalHomework(e,name);
+      const hwBg  = hw===null?'transparent':hw==='good'?'rgba(86,204,178,.15)':hw==='partial'?'rgba(255,209,102,.15)':'rgba(255,107,107,.15)';
+      const rating= journalRating(e,name);
       html+=`<tr>
         <td style="padding:8px;border:1px solid var(--border);font-weight:700;white-space:nowrap">${esc(journalDateLabel(e))} 星期${e.weekday||''}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${ATT_BG[st]}">${ATT_EMOJI[st]}</td>
-        <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${HW_EMOJI[hw]}</td>
+        <td style="padding:8px;border:1px solid var(--border);text-align:center;background:${hwBg}">${hw===null?JOURNAL_LEAVE_NA:HW_EMOJI[hw]}</td>
         <td style="padding:8px;border:1px solid var(--border);text-align:center;line-height:1.6">${renderScoreCell(e,name)}</td>
-        <td style="padding:8px;border:1px solid var(--border);text-align:center;color:${rating?RATING_COLORS[rating]:'var(--muted)'}">${rating?'⭐'.repeat(rating):'—'}</td>
+        <td style="padding:8px;border:1px solid var(--border);text-align:center;color:${rating?RATING_COLORS[rating]:'var(--muted)'}">${rating===null?JOURNAL_LEAVE_NA:rating?'⭐'.repeat(rating):'—'}</td>
         <td style="padding:8px;border:1px solid var(--border);font-size:12px;color:var(--muted)">${e.todayProgress||'—'}</td>
       </tr>`;
     });
@@ -2030,8 +2064,8 @@ function collectAlertData() {
       if (!studentIssues[s]) studentIssues[s] = { name:s, hwMiss:[], lowScore:[], absent:[], classes:new Set() };
       studentIssues[s].classes.add(`${e.className}（${e.teacherName||''}）`);
       if (checkHw) {
-        const hw = hwVal(e.homework?.[s]);
-        if (hw !== 'good') studentIssues[s].hwMiss.push({ date:esc(journalDateLabel(e)), class:e.className, status:HW_LABELS[hw] });
+        const hw = journalHomework(e,s);
+        if (hw !== null && hw !== 'good') studentIssues[s].hwMiss.push({ date:esc(journalDateLabel(e)), class:e.className, status:HW_LABELS[hw] });
       }
       if (checkScore) {
         getStudentScores(e, s).forEach(sc => {
@@ -2667,8 +2701,6 @@ window.openAdminEditModal = function(entryId) {
 
   const sts = entry.students||[];
   const attMap = entry.attendance||{};
-  const hwMap  = entry.homework||{};
-  const ratingMap = entry.classRating||{};
   const entryExams = entry.exams?.length
     ? entry.exams
     : (Object.keys(entry.scores||{}).some(k=>entry.scores[k]!==''&&entry.scores[k]!=null)
@@ -2691,10 +2723,11 @@ window.openAdminEditModal = function(entryId) {
 
   // Homework
   document.getElementById('adminEditHomework').innerHTML = sts.map(s=>{
-    const hw=hwVal(hwMap[s]);
+    const hw=journalHomework(entry,s) ?? 'good';
     return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
       <span style="min-width:60px;font-weight:700;font-size:14px">${s}</span>
       <select id="adm_hw_${s.replace(/\s/g,'_')}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
+        <option value="" disabled hidden>${JOURNAL_LEAVE_NA}</option>
         ${HW_STATES.map(h=>`<option value="${h}"${h===hw?' selected':''}>${HW_LABELS[h]}</option>`).join('')}
       </select>
     </div>`;
@@ -2702,15 +2735,32 @@ window.openAdminEditModal = function(entryId) {
 
   // Rating
   document.getElementById('adminEditRating').innerHTML = sts.map(s=>{
-    const r=ratingMap[s]||0;
+    const r=journalRating(entry,s) ?? 0;
     return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
       <span style="min-width:60px;font-weight:700;font-size:14px">${s}</span>
       <select id="adm_rat_${s.replace(/\s/g,'_')}" style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;cursor:pointer">
+        <option value="" disabled hidden>${JOURNAL_LEAVE_NA}</option>
         <option value="0"${r===0?' selected':''}>未評分</option>
         ${[1,2,3,4,5].map(i=>`<option value="${i}"${r===i?' selected':''}>${'⭐'.repeat(i)} ${i}分</option>`).join('')}
       </select>
     </div>`;
   }).join('');
+  const attControls = document.querySelectorAll('#adminEditAttendance select');
+  const hwControls = document.querySelectorAll('#adminEditHomework select');
+  const ratingControls = document.querySelectorAll('#adminEditRating select');
+  attControls.forEach((control,index)=>{
+    const sync = ()=>{
+      const disabled = normAtt(control.value) === 'leave';
+      for (const field of [hwControls[index],ratingControls[index]]) {
+        if (disabled && !field.disabled) field.dataset.beforeLeave = field.value;
+        if (!disabled && field.disabled) field.value = field.dataset.beforeLeave;
+        if (disabled) field.value = '';
+        field.disabled = disabled;
+      }
+    };
+    control.addEventListener('change',sync);
+    sync();
+  });
 
   // Exams
   document.getElementById('adminEditExams').innerHTML = entryExams.map((ex,ei)=>{
@@ -2778,13 +2828,13 @@ window.saveAdminEdit = async function() {
   const newHw = {};
   sts.forEach(s=>{
     const el=document.getElementById('adm_hw_'+s.replace(/\s/g,'_'));
-    newHw[s]=el?el.value:'good';
+    if (journalParticipationApplies(newAtt,s)) newHw[s]=el?el.value:'good';
   });
   // Collect rating
   const newRating = {};
   sts.forEach(s=>{
     const el=document.getElementById('adm_rat_'+s.replace(/\s/g,'_'));
-    newRating[s]=el?parseInt(el.value)||0:0;
+    if (journalParticipationApplies(newAtt,s)) newRating[s]=el?parseInt(el.value)||0:0;
   });
   // Collect exams
   const newExams = entryExams.map((ex,ei)=>{
@@ -2879,7 +2929,7 @@ window.generateClassReport = function() {
 };
 
 function buildRatingTable(es, dates, students) {
-  if (!es.some(e=>students.some(s=>(e.classRating||{})[s]>0))) return '';
+  if (!es.some(e=>students.some(s=>journalRating(e,s)>0))) return '';
   let t=`<div style="margin-bottom:20px"><div style="font-size:14px;font-weight:700;color:var(--teal);margin-bottom:10px">⭐ 上課評分</div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead><tr style="background:rgba(255,255,255,.06)">
       <th style="padding:8px 10px;text-align:left;border:1px solid var(--border)">學生</th>
@@ -2887,11 +2937,11 @@ function buildRatingTable(es, dates, students) {
       <th style="padding:8px;border:1px solid var(--border);text-align:center">平均</th>
     </tr></thead><tbody>`;
   students.forEach(s=>{
-    const vals=es.map(e=>(e.classRating||{})[s]||0);
+    const vals=es.map(e=>journalRating(e,s));
     const rated=vals.filter(v=>v>0);
     const avg=rated.length?(rated.reduce((a,b)=>a+b,0)/rated.length).toFixed(1):null;
     t+=`<tr><td style="padding:8px 10px;border:1px solid var(--border);font-weight:700">${s}</td>
-      ${vals.map(v=>`<td style="padding:6px;border:1px solid var(--border);text-align:center;color:${v?RATING_COLORS[v]:'var(--muted)'}">${v?'⭐'.repeat(v):'-'}</td>`).join('')}
+      ${vals.map(v=>`<td style="padding:6px;border:1px solid var(--border);text-align:center;color:${v?RATING_COLORS[v]:'var(--muted)'}">${v===null?JOURNAL_LEAVE_NA:v?'⭐'.repeat(v):'-'}</td>`).join('')}
       <td style="padding:8px;border:1px solid var(--border);text-align:center;font-weight:700;color:${avg?RATING_COLORS[Math.round(parseFloat(avg))]:'var(--muted)'}">${avg?avg+'分':'-'}</td>
     </tr>`;
   });
