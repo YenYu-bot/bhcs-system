@@ -191,6 +191,19 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(getDocs(collection(teacher,'vm_notifications')));
     await assertFails(updateDoc(doc(teacher,'vm_rank','bhcs00001'),{score:0,updatedAt:2}));
 
+    // 沿用百宏雲端學院的四位數學號：主管建立後，學生用起來和自動編號的學號一樣
+    const cloud=as('uidCloud','bhcs0033@stu.bhcs.local');
+    await assertSucceeds(setDoc(doc(admin,'vm_accounts','bhcs0033'),{role:'student',name:'合成雲端生',nameKey:'合成雲端生',classes:['國中-國一'],uid:'uidCloud',authEmail:'bhcs0033@stu.bhcs.local'}));
+    await assertSucceeds(setDoc(doc(admin,'vm_uids','uidCloud'),{accountId:'bhcs0033',role:'student'}));
+    await assertSucceeds(setDoc(doc(admin,'logins','bhcs0033'),{authEmail:'bhcs0033@stu.bhcs.local',uid:'uidCloud'}));
+    await assertSucceeds(getDoc(doc(cloud,'vm_accounts','bhcs0033')));
+    await assertFails(getDoc(doc(cloud,'vm_accounts','bhcs00001')));
+    await assertSucceeds(setDoc(doc(cloud,'vm_users','bhcs0033'),{score:0,known:{}}));
+    await assertFails(updateDoc(doc(cloud,'vm_accounts','bhcs0033'),{classes:['高中-高三']}));
+    // 其他長度不算學號：老師不能用三位數或六位數建立學生
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs033'),acct()));
+    await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs000004'),acct()));
+
     // 主管：全權
     await assertSucceeds(setDoc(doc(admin,'vm_uids','uidC'),{accountId:'bhcs00003',role:'student'}));
     await assertSucceeds(setDoc(doc(admin,'vm_accounts','bhcs00003'),{role:'student',name:'合成生丙',classes:[]}));
