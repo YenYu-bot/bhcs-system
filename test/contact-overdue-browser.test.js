@@ -17,10 +17,12 @@ a.match(await t.toast(),/已存為補做/);
 a.deepEqual([(await t.store()).contacts.old.date,(await t.store()).contacts.old.creditPeriod],['2026-12-11','2026-11']);
 a.match(await page.locator('#ctTeacherSummary').innerText(),/0 \/ 1/);
 await page.fill('#ctTeacherMonth','2026-11');await page.locator('#ctTeacherMonth').dispatchEvent('change');
+await page.locator('#ctTeacherSummary').getByText('1',{exact:true}).waitFor();
 a.match(await page.locator('#ctTeacherSummary').innerText(),/1 \/ 1/);
 await page.fill('#ctTeacherMonth','2026-12');await page.locator('#ctTeacherMonth').dispatchEvent('change');
 await card.getByText('＋ 新增電訪').click();await page.fill('#ctfContent','合成第二次聯絡');
 await page.click('#ctModal >> text=☁️ 儲存');await page.locator('#ctModal').waitFor({state:'hidden'});
+await page.locator('#ctTeacherSummary').getByText('1',{exact:true}).waitFor();
 a.match(await page.locator('#ctTeacherSummary').innerText(),/1 \/ 1/);
 console.log('contact overdue browser test OK at width',width);
 }finally{await t.finish()}
