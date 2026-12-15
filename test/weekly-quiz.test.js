@@ -127,7 +127,7 @@ const {launch}=require('./helpers');
     assert.equal(await teacher.getByText(/免排/).count(),0);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=390));
     await t.logout();await t.login('quiz_exempt_teacher','teach123');
-    await page.locator('#teacherQuizTab').click();
+    await t.revealTeacherMore(); await page.locator('#teacherQuizTab').click();
     await teacher.getByText('目前沒有需要安排每週小考的班級。').waitFor();
     assert.equal(await teacher.locator('select').count(),0);
     await t.logout();await t.login('admin','admin123');

@@ -68,9 +68,9 @@ const fs = require('fs');
 
   // 快取：切 tab 不重撈
   const r1 = await page.evaluate(() => window.__reads);
-  await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(150);
+  await t.revealTeacherMore(); await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(150);
   await page.click('#appPage >> text=📞 電訪表'); await page.waitForTimeout(150);
-  await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(150);
+  await t.revealTeacherMore(); await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(150);
   await page.click('#appPage >> text=📞 電訪表'); await page.waitForTimeout(150);
   const r2 = await page.evaluate(() => window.__reads);
   ok(r2 - r1 <= 1, `tab switches cached (reads=${r2 - r1})`);

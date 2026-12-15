@@ -42,13 +42,13 @@ const {launch} = require('./helpers');
     assert.equal(first.homework.學生乙,'good');
     assert.equal(Object.keys((await t.store()).homeworkFollowups||{}).length,0);
 
-    await page.locator('#appPage .tab').filter({hasText:'歷史記錄'}).click();
+    await t.revealTeacherMore(); await page.locator('#appPage .tab').filter({hasText:'歷史記錄'}).click();
     const old = page.locator('#historyList .entry-card').filter({hasText:'2026-12-14'});
     await old.locator('.entry-header').click();
     await old.getByText('學生甲：請假，不適用',{exact:true}).waitFor();
     assert.equal(await old.getByText(/學生甲：.*5分/).count(),0);
     assert.equal(await old.getByText('作業1人',{exact:true}).count(),0);
-    await page.locator('#appPage .tab').filter({hasText:'報表'}).click();
+    await t.revealTeacherMore(); await page.locator('#appPage .tab').filter({hasText:'報表'}).click();
     await page.locator('#reportClassList .class-check-label').click();
     await page.locator('#reportModeClass button[onclick="generateReport()"]').click();
     assert.match(await page.locator('#reportOutput').innerText(),/請假，不適用/);

@@ -4,7 +4,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   const t = await launch(); const { page, log, toast, visible } = t;
   await t.setupAdmin(); await t.addTeacher('T', 't1'); await t.logout(); await t.login('t1', 'teach123');
   // 班級
-  await page.click('#appPage >> text=🏫 班級管理'); await page.waitForTimeout(200);
+  await t.revealTeacherMore(); await page.click('#appPage >> text=🏫 班級管理'); await page.waitForTimeout(200);
   await page.click('text=＋ 新增班級'); await page.waitForTimeout(200);
   await page.fill('#className', '國一英文');
   await page.click('#classModal >> text=＋ 新增學生'); await page.locator('.student-build-input').nth(0).fill('甲');
@@ -27,7 +27,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   const e = Object.values((await t.store()).entries)[0];
   eq([e.teacherId, e.classId, e.date, e.attendance['乙'], e.todayProgress], ['t1', cid, '2026-10-31', 'late', 'WB p46'], 'entry saved');
   // 歷史
-  await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(300);
+  await t.revealTeacherMore(); await page.click('#appPage >> text=📋 歷史記錄'); await page.waitForTimeout(300);
   eq(await page.locator('#historyList .entry-card').count(), 1, 'history shows entry');
   // 停課申請
   await page.click('#appPage >> text=📝 填寫日誌'); await page.waitForTimeout(200);

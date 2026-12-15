@@ -41,7 +41,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(records.old,before);
     assert.equal(Object.values(records).filter(e=>e.date==='2027-01-04').length,1);
     assert.equal(Object.values(records).find(e=>e.date==='2027-01-04').todayProgress,'同日更新');
-    await page.locator('#appPage').getByText('歷史記錄',{exact:false}).first().click();
+    await t.revealTeacherMore(); await page.locator('#appPage').getByText('歷史記錄',{exact:false}).first().click();
     const legacy = page.locator('#historyList .entry-card').filter({hasText:'年份未記錄'});
     assert.equal(await legacy.count(),1);
     await legacy.locator('.entry-header').click().catch(()=>legacy.locator('.entry-date').click());
@@ -53,7 +53,7 @@ const assert = require('node:assert/strict');
     assert.equal((await t.store()).entries.old.date,'01/04');
     assert.equal((await t.store()).entries.old.todayProgress,'指定編輯舊記錄');
     // Test report via the regular teacher UI.
-    await page.locator('#appPage .tab').filter({hasText:'報表'}).click();
+    await t.revealTeacherMore(); await page.locator('#appPage .tab').filter({hasText:'報表'}).click();
     await page.locator('#reportClassList .class-check-label').click();
     await page.fill('#reportStart','2026-12-31');
     await page.fill('#reportEnd','2027-01-01');
