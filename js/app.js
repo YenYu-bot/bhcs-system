@@ -121,6 +121,32 @@ function normAtt(v) {
   return ATT_STATES.includes(v) ? v : 'present';
 }
 
+// Keep report counts compatible with boolean records, without treating leave,
+// late, blank, or partial homework as absence or missing homework.
+function journalStatusTotals(records) {
+  const counts={absent:0, sick:0, leave:0, late:0, missing:0, partial:0};
+  for (const e of records) {
+    const marks=e.attendance||{};
+    for (const raw of Object.values(marks)) {
+      const state=normAtt(raw);
+      if (state!=='present') counts[state]++;
+    }
+    for (const [student,raw] of Object.entries(e.homework||{})) {
+      if (!journalParticipationApplies(marks,student)) continue;
+      const state=hwVal(raw);
+      if(state!=='good')counts[state]++;
+    }
+  }
+  return counts;
+}
+
+function journalClassReportKey(e) {
+  if (e.classId) return 'id:'+e.classId;
+  if (!e.className) return '';
+  // Without a class ID we cannot prove an old record belongs to a current class.
+  return 'legacy:'+JSON.stringify([e.className,e.teacherId || e.teacherName || '']);
+}
+
 // Get all exam scores for a student from an entry (handles both old e.scores and new e.exams)
 function getStudentScores(e, name) {
   // New format: e.exams array
@@ -2096,16 +2122,16 @@ function showAdminTodo() {
 }
 
 function adminRenderOverview() {
-  const totalAbsent  = allEntries.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>!v).length,0);
-  const totalHwMiss  = allEntries.reduce((a,e)=>a+Object.entries(e.homework||{}).filter(([s,v])=>journalParticipationApplies(e.attendance,s) && v===false).length,0);
+  const {absent, leave, sick, missing} = journalStatusTotals(allEntries);
   document.getElementById('summaryGrid').innerHTML=`
     <div class="summary-card"><div class="summary-num" style="color:var(--teal)">${allEntries.length}</div><div class="summary-lbl">日誌總數</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${teachers.length}</div><div class="summary-lbl">老師</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${allClasses.filter(c=>!c.archived).length}</div><div class="summary-lbl">班級</div></div>
-    <div class="summary-card"><div class="summary-num" style="color:var(--red)">${totalAbsent}</div><div class="summary-lbl">累計缺席</div></div>
-    <div class="summary-card"><div class="summary-num" style="color:var(--yellow)">${totalHwMiss}</div><div class="summary-lbl">累計未繳</div></div>`;
+    <div class="summary-card"><div class="summary-num" style="color:var(--red)">${absent}</div><div class="summary-lbl">缺席（曠課）</div></div>
+    <div class="summary-card"><div class="summary-num" style="color:var(--yellow)">${missing}</div><div class="summary-lbl">未繳作業</div></div>
+    <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${leave+sick}</div><div class="summary-lbl">請假（事假／病假）</div></div>`;
   if(adminJournalState().result!=='ready') {
-    for(const card of [0,3,4])document.querySelectorAll('#summaryGrid .summary-num')[card].textContent='—';
+    for(const card of [0,3,4,5])document.querySelectorAll('#summaryGrid .summary-num')[card].textContent='—';
   }
   document.getElementById('recentList').innerHTML = adminJournalState().result!=='ready' ? '<p>日誌尚未確認，請重試。</p>' : allEntries.slice(0,8).map((e,i)=>adminEntryCard(e,'r'+i)).join('') || '<div class="empty"><div class="empty-icon">📭</div><div>尚無日誌</div></div>';
   // Show today's schedule status in overview
@@ -2124,23 +2150,34 @@ function adminPopulateFilters() {
 async function populateClassReportSelect() {
   const sel = document.getElementById('classReportSelect');
   if (!sel) return;
-  // Merge from allEntries + allClasses (already loaded in renderPromoteTab)
-  // Also try to load from Firestore if allClasses is empty
-  let classList = allClasses.filter(c=>!c.archived);
+  const user=currentUser;
+  const previous=sel.value;
+  let classList=allClasses;
   if (!classList.length) {
     try {
-      const snap = await getDocs(collection(db,'classes'));
-      classList = snap.docs.map(d=>({_id:d.id,...d.data()})).filter(c=>!c.archived);
+      const snap=await getDocs(collection(db,'classes'));
+      classList=snap.docs.map(d=>({_id:d.id,...d.data()}));
     } catch(e) { console.error(e); }
   }
-  // Also add classes from entries that might not be in allClasses
-  const entryClasses = [...new Set(allEntries.map(e=>e.className).filter(Boolean))];
-  const classNames = new Set([
-    ...classList.map(c=>c.name),
-    ...entryClasses
-  ]);
-  sel.innerHTML = '<option value="">-- 請選擇班級 --</option>' +
-    [...classNames].sort().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if (user!==currentUser) return;
+  const teacherName=id=>teachers.find(t=>t.userId===id)?.name || '';
+  const options=new Map();
+  for (const c of classList) {
+    options.set('id:'+c._id,{name:c.name||c._id,teacher:teacherName(c.teacherId),archived:!!c.archived});
+  }
+  for (const e of allEntries) {
+    const key=journalClassReportKey(e);
+    if(key && !options.has(key))
+      options.set(key,{name:e.className||e.classId,teacher:teacherName(e.teacherId)||e.teacherName||'',legacy:!e.classId});
+  }
+  const rows=[...options].map(([key,x])=>({key,...x, label:x.name+
+    (x.teacher?'（'+x.teacher+'）':'')+(x.archived?'（已封存）':'')+(x.legacy?'（舊紀錄未標班級）':'')}));
+  const counts=new Map();
+  for(const x of rows)counts.set(x.label,(counts.get(x.label)||0)+1);
+  rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-Hant') || a.key.localeCompare(b.key));
+  sel.innerHTML='<option value="">-- 請選擇班級 --</option>'+rows.map(x=>
+    `<option value="${esc(x.key)}" data-name="${esc(x.name)}">${esc(x.label+(counts.get(x.label)>1?' · '+x.key.slice(3):''))}</option>`).join('');
+  if(options.has(previous))sel.value=previous;
 }
 
 window.adminRenderEntries = function() {
@@ -2159,16 +2196,19 @@ window.adminRenderEntries = function() {
 
 function adminEntryCard(e, prefix) {
   const sts    = e.students||[];
-  const absent = sts.filter(s=>normAtt(e.attendance?.[s])!=='present');
-  const hwMiss = sts.filter(s=>journalHomework(e,s)!==null && journalHomework(e,s)!=='good');
+  const status = journalStatusTotals([e]);
   const entryExams = e.exams?.length ? e.exams : (Object.keys(e.scores||{}).some(k=>e.scores[k]!==''&&e.scores[k]!=null) ? [{id:0,range:'',mode:'score',maxScore:e.maxScore||100,scores:e.scores||{}}] : []);
   const hasSc  = entryExams.some(ex=>sts.some(s=>ex.scores?.[s]!==''&&ex.scores?.[s]!=null));
   return `<div class="entry-card">
     <div class="entry-header" ${journalAction('click','adminToggle',prefix)}>
       <div><span class="entry-date">${esc(journalDateLabel(e))}</span><span class="entry-teacher">${esc(e.teacherName||'')}</span><span style="font-size:12px;color:var(--purple);margin-left:6px">${esc(e.className||'')}</span></div>
       <div class="entry-badges">
-        ${absent.length?`<span class="ebadge ebadge-red">缺${absent.length}</span>`:''}
-        ${hwMiss.length?`<span class="ebadge ebadge-yellow">作業${hwMiss.length}人</span>`:''}
+        ${status.absent?`<span class="ebadge ebadge-red">曠課 ${status.absent}</span>`:''}
+        ${status.late?`<span class="ebadge ebadge-orange">遲到 ${status.late}</span>`:''}
+        ${status.leave?`<span class="ebadge">事假 ${status.leave}</span>`:''}
+        ${status.sick?`<span class="ebadge">病假 ${status.sick}</span>`:''}
+        ${status.missing?`<span class="ebadge ebadge-yellow">未繳 ${status.missing}</span>`:''}
+        ${status.partial?`<span class="ebadge ebadge-yellow">作業部分未完成 ${status.partial}</span>`:''}
         <span class="chevron" id="chev-${esc(prefix)}">▼</span>
       </div>
     </div>
@@ -2195,21 +2235,29 @@ function adminRenderStats() {
   if(adminJournalState().result!=='ready') {
     document.getElementById('statsList')?.replaceChildren(document.createTextNode('日誌尚未確認，請重試。'));return;
   }
-  const names = [...new Set(allEntries.map(e=>e.teacherName))].sort();
-  if (!names.length) { document.getElementById('statsList').innerHTML='<div class="empty"><div class="empty-icon">📈</div><div>尚無資料</div></div>'; return; }
-  document.getElementById('statsList').innerHTML = names.map(t=>{
-    const te = allEntries.filter(e=>e.teacherName===t);
-    const totalAbsent = te.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>normAtt(v)!=='present').length,0);
-    const totalHwMiss = te.reduce((a,e)=>a+Object.entries(e.homework||{}).filter(([s,v])=>journalParticipationApplies(e.attendance,s) && v===false).length,0);
+  const groups=new Map();
+  const teacherNames=new Map(teachers.map(t=>[t.userId,t.name]));
+  for(const e of allEntries) {
+    const key=e.teacherId?'id:'+e.teacherId:'legacy:'+(e.teacherName||'');
+    if(!groups.has(key))groups.set(key,{id:e.teacherId||'',name:teacherNames.get(e.teacherId)||e.teacherName||'未記錄老師',entries:[]});
+    groups.get(key).entries.push(e);
+  }
+  if (!groups.size) { document.getElementById('statsList').innerHTML='<div class="empty"><div class="empty-icon">📈</div><div>尚無資料</div></div>'; return; }
+  const labelCounts=new Map();
+  for(const {name} of groups.values())labelCounts.set(name,(labelCounts.get(name)||0)+1);
+  document.getElementById('statsList').innerHTML = [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant')).map(({id,name,entries:te})=>{
+    const t=labelCounts.get(name)>1?name+'（'+(id||'舊紀錄未標帳號')+'）':name;
+    const {absent,leave,sick,missing}=journalStatusTotals(te);
     return `<div class="teacher-stat">
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <span style="font-size:16px;font-weight:900">${t}</span>
-        <span style="font-size:12px;color:var(--muted)">最後填寫：${te[0]?.date||'-'}</span>
+        <span style="font-size:16px;font-weight:900">${esc(t)}</span>
+        <span style="font-size:12px;color:var(--muted)">最後填寫：${esc(te[0]?.date||'-')}</span>
       </div>
       <div class="mini-stats">
         <div class="mini-stat"><div class="mini-stat-num" style="color:var(--purple)">${te.length}</div><div class="mini-stat-lbl">📋 日誌數</div></div>
-        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--red)">${totalAbsent}</div><div class="mini-stat-lbl">❌ 缺席次</div></div>
-        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--yellow)">${totalHwMiss}</div><div class="mini-stat-lbl">⚠️ 未繳次</div></div>
+        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--red)">${absent}</div><div class="mini-stat-lbl">缺席（曠課）</div></div>
+        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--yellow)">${missing}</div><div class="mini-stat-lbl">未繳作業</div></div>
+        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--purple)">${leave+sick}</div><div class="mini-stat-lbl">請假（事假／病假）</div></div>
       </div>
     </div>`;
   }).join('');
@@ -3196,7 +3244,9 @@ window.saveAdminEdit = async function() {
 
 // ── ADMIN CLASS REPORT ──
 window.generateClassReport = async function() {
-  const classId = document.getElementById('classReportSelect').value;
+  const classSelect=document.getElementById('classReportSelect');
+  const classId=classSelect.value;
+  const selectedName=classSelect.selectedOptions[0]?.dataset.name;
   const startStr = document.getElementById('classReportStart').value;
   const endStr   = document.getElementById('classReportEnd').value;
   if (!classId) { showToast('請選擇班級','error'); return; }
@@ -3209,7 +3259,7 @@ window.generateClassReport = async function() {
   if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
   if(document.getElementById('classReportSelect').value!==classId || document.getElementById('classReportStart').value!==startDate || document.getElementById('classReportEnd').value!==endDate)return;
   const classEntries = records.filter(e=>{
-    if (e.className !== classId) return false;
+    if (journalClassReportKey(e) !== classId) return false;
     return journalInRange(e, startDate, endDate);
   }).sort(compareJournalDates);
 
@@ -3230,8 +3280,14 @@ window.generateClassReport = async function() {
 
   const dates   = normalizedEntries.map(e=>journalDateLabel(e));
   const allStus = [...new Set(normalizedEntries.flatMap(e=>e.students||[]))];
-  const className = normalizedEntries[0].className||classId;
-  const teacherName = normalizedEntries[0].teacherName||'';
+  const className=selectedName||normalizedEntries[0].className||'班級';
+  const teacherLabels=new Map();
+  for(const e of normalizedEntries) {
+    const key=e.teacherId || e.teacherName;
+    if(key && !teacherLabels.has(key))
+      teacherLabels.set(key,teachers.find(t=>t.userId===e.teacherId)?.name || e.teacherName || '未記錄老師');
+  }
+  const teacherName=[...teacherLabels.values()].join('、');
 
   let html = `<div style="font-size:16px;font-weight:900;color:var(--purple);margin-bottom:4px">🏫 ${esc(className)}</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:16px">授課老師：${esc(teacherName)}　共 ${normalizedEntries.length} 筆記錄　${startStr||''}${startStr&&endStr?' ～ ':''}${endStr||''}</div>`;
