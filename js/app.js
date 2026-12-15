@@ -1,7 +1,7 @@
-import { stageClassPromotion } from './class-promotion.mjs?v=202612150815';
-import {setupJournalArchive} from './journal-archive.mjs?v=202612150815';
-import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
+import { stageClassPromotion } from './class-promotion.mjs?v=202612150844';
+import {setupJournalArchive} from './journal-archive.mjs?v=202612150844';
+import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150844';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150844';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 靜態按鈕保留既有介面；動態事件的文字與 ID 以資料傳入，不拼接事件程式碼。
@@ -9,17 +9,17 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=202612150815';
-import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
-import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
-import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=202612150815';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202612150815';
-import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202612150815';
-import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
-import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=202612150815';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202612150815';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=202612150844';
+import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150844';
+import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150844';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150844';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=202612150844';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202612150844';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150844';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202612150844';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150844';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=202612150844';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202612150844';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。

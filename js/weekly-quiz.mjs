@@ -1,7 +1,7 @@
 // The weekly requirement is independent of the existing journal exam history.
 const DATE = /^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-import {classWeeklyQuizExemption,quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
+import {classWeeklyQuizExemption,quizSubjectExemption} from './class-exemptions.mjs?v=202612150844';
 export function quizExemption(cls) {
   if (quizSubjectExemption(cls)) return '國文／社會科免排';
   if (classWeeklyQuizExemption(cls)) return '指定免排班級';

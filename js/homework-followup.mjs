@@ -1,8 +1,8 @@
 // 欠交作業：班級範圍內的追蹤，照片不與清單或通報一起讀取。
 import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, setDoc, where } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan } from './followup-plan.mjs?v=202612150815';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
-import { renderFollowupPlanEditor } from './followup-plan-ui.mjs?v=202612150815';
+import { planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan } from './followup-plan.mjs?v=202612150844';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150844';
+import { renderFollowupPlanEditor } from './followup-plan-ui.mjs?v=202612150844';
 
 const ACTIONS = Object.freeze({copy:'留班罰寫',test:'留班寫考卷'});
 const mounts = new Map();

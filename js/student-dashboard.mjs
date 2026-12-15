@@ -1,5 +1,5 @@
-import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150815';
-import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150815';
+import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150844';
+import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150844';
 // UI and sorting for teachers' open work. Data is always read from the original records.
 const types={homework:'缺繳作業',worksheet:'加發試卷',tutoring:'需要輔導',makeup:'缺席補課'};
 const contexts=new WeakMap();
