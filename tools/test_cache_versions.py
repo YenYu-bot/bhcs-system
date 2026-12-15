@@ -43,6 +43,16 @@ class CacheVersions(unittest.TestCase):
     def run_gate(self, args=()):
         return subprocess.run([sys.executable, CHECKER, *args], cwd=self.root, text=True, capture_output=True)
 
+    def test_ignored_import_examples(self):
+        self.write("js/leaf.mjs", """// import './not-a-file.mjs';
+/* import sample from './also-not-a-file.mjs'; */
+const guide = "import './example.mjs';";
+export const n = 1;
+""")
+        self.commit()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unchanged(self):
         self.assertEqual(self.run_gate(("--base", self.base)).returncode, 0)
 

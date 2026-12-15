@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ASSET_TYPES = {".js", ".mjs", ".css"}
 # Static imports/re-exports and literal dynamic imports. Computed URLs and CDN URLs are out of scope.
-MODULE_RE = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"'\n]+)["']""")
+JS_TOKEN_RE = re.compile(r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|[A-Za-z_$][\w$]*|[^\s]""")
 CSS_RE = re.compile(r"""@import\s+(?:url\(\s*)?["']([^"'\n]+)["']""")
 
 
@@ -51,13 +51,37 @@ def runtime(path):
     return path.startswith(("js/", "css/")) and PurePosixPath(path).suffix in ASSET_TYPES
 
 
+def module_urls(raw):
+    tokens = [t for t in JS_TOKEN_RE.findall(raw) if not t.startswith(("//", "/*"))]
+    for i, token in enumerate(tokens[:-1]):
+        nxt = tokens[i + 1]
+        if token == "import" and (i == 0 or tokens[i - 1] != "."):
+            if nxt[0] in "'\"":
+                yield nxt[1:-1]
+                continue
+            if nxt == "(" and i + 2 < len(tokens) and tokens[i + 2][0] in "'\"":
+                yield tokens[i + 2][1:-1]
+                continue
+            if nxt in ("(", "."):
+                continue
+        elif token != "export" or nxt not in ("{", "*"):
+            continue
+        # A static import/export statement may span several lines.
+        for j in range(i + 1, min(i + 400, len(tokens) - 1)):
+            if tokens[j] in (";", "import", "export"):
+                break
+            if tokens[j] == "from" and tokens[j + 1][0] in "'\"":
+                yield tokens[j + 1][1:-1]
+                break
+
+
 def refs(path, raw):
     if path.endswith(".html"):
         parser = EntryParser()
         parser.feed(raw)
-        urls = parser.urls + MODULE_RE.findall("\n".join(parser.inline))
+        urls = parser.urls + list(module_urls("\n".join(parser.inline)))
     else:
-        urls = (CSS_RE if path.endswith(".css") else MODULE_RE).findall(raw)
+        urls = CSS_RE.findall(raw) if path.endswith(".css") else module_urls(raw)
     for url in urls:
         parts = urlsplit(url)
         if parts.scheme or parts.netloc or not parts.path or parts.path.startswith("/"):
