@@ -2,7 +2,7 @@
   --bg:#0d1117;--surface:#161b22;--surface2:#1c2128;--surface3:#21262d;
   --border:rgba(255,255,255,.08);
   --red:#ff6b6b;--teal:#56ccb2;--yellow:#ffd166;--orange:#ff9f43;--purple:#c084fc;
-  --text:#e6edf3;--muted:rgba(230,237,243,.45);--radius:14px;
+  --text:#e6edf3;--muted:rgba(230,237,243,.72);--radius:14px;
 }
 *{box-sizing:border-box;margin:0;padding:0;}
 body{background:var(--bg);color:var(--text);font-family:'Noto Sans TC',sans-serif;min-height:100vh;}
@@ -213,3 +213,17 @@ body{background:var(--bg);color:var(--text);font-family:'Noto Sans TC',sans-seri
   .mini-stat-num{font-size:15px;font-weight:700;} .mini-stat-lbl{font-size:10px;color:var(--muted);margin-top:2px;}
   .entry-teacher{font-size:13px;color:var(--teal);margin-left:8px;font-weight:700;}
   @media print{body>*{display:none!important;}#printArea{display:block!important;background:#fff;}}
+
+/* 教師手機版：次要欄位名稱讀得清楚，輸入時避免畫面自動放大。 */
+@media(max-width:640px){
+  #appPage .field-label{font-size:13px;letter-spacing:.35px;}
+  #appPage .field-input,#appPage .select-input{font-size:16px;}
+}
+
+/* 教師日誌的原生選單：可用鍵盤，手機使用系統選擇器。 */
+.att-chip.journal-status-card{min-width:0;padding:4px 8px 4px 12px;cursor:default;user-select:auto;gap:8px;}
+.journal-status-card .chip-name{min-width:0;overflow-wrap:anywhere;}
+.journal-status-card .journal-status-select{width:clamp(128px,46%,152px);max-width:56%;min-height:44px;flex-shrink:0;font-family:inherit;font-size:16px;font-weight:700;border:1px solid var(--border);border-radius:8px;padding:4px 8px;cursor:pointer;color:var(--text);}
+.journal-status-select option{background:var(--surface2);color:var(--text);}
+.journal-status-select:focus-visible{outline:2px solid var(--teal);outline-offset:1px;}
+.journal-status-select:disabled{cursor:default;opacity:.85;}

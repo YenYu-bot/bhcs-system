@@ -903,27 +903,46 @@ window.onClassSelect = function(force=false, day=null) {
 // ── MULTI-EXAM SYSTEM ──
 let examIdCounter = 1;
 
+function makeJournalChoice(student,title,states,labels,onChange,unavailable=false) {
+  const label=document.createElement('label');
+  const name=document.createElement('span'), choice=document.createElement('select');
+  name.className='chip-name'; name.textContent=student;
+  choice.className='att-status journal-status-select';
+  choice.setAttribute('aria-label',student+'：'+title);
+  if (unavailable) {
+    const option=new Option(JOURNAL_LEAVE_NA,'');
+    option.hidden=true; option.disabled=true; choice.append(option);
+  }
+  for (const key of states) choice.append(new Option(labels[key],key));
+  choice.addEventListener('change',()=>onChange(choice.value));
+  label.append(name,choice);
+  return label;
+}
 function renderAttendance() {
   const el = document.getElementById('attendanceGrid');
   if (!el) return;
   const hint=document.getElementById('makeupJournalHint');
   if(hint)hint.hidden=!currentStudents.some(s=>needsMakeup(attendance[s]));
-  el.innerHTML = currentStudents.map(s => `
-    <div class="att-chip ${ATT_CLASSES[attendance[s]||'present']}" ${journalAction('click','cycleAtt',s)}>
-      <span class="chip-name">${esc(s)}</span>
-      <span class="att-status">${ATT_LABELS[attendance[s]||'present']}</span>
-    </div>`).join('');
-}
-window.cycleAtt = function(s) {
-  const idx = ATT_STATES.indexOf(attendance[s]||'present');
-  const wasApplicable = journalParticipationApplies(attendance,s);
-  attendance[s] = ATT_STATES[(idx+1) % ATT_STATES.length];
-  renderAttendance();
-  if (wasApplicable !== journalParticipationApplies(attendance,s)) {
-    renderHomework();
-    renderRatingGrid();
+  const names=JSON.stringify(currentStudents);
+  if(el.dataset.roster!==names||el.children.length!==currentStudents.length){
+    el.dataset.roster=names;
+    el.replaceChildren(...currentStudents.map(student=>makeJournalChoice(student,'出勤',ATT_STATES,ATT_LABELS,state=>{
+      if(!currentStudents.includes(student)||!ATT_STATES.includes(state))return;
+      const wasApplicable=journalParticipationApplies(attendance,student);
+      attendance[student]=state;
+      renderAttendance();
+      if (wasApplicable!==journalParticipationApplies(attendance,student)) {
+        renderHomework();
+        renderRatingGrid();
+      }
+    })));
   }
-};
+  currentStudents.forEach((student,i)=>{
+    const st=normAtt(attendance[student]), row=el.children[i];
+    row.className='att-chip journal-status-card '+ATT_CLASSES[st];
+    row.lastElementChild.value=st;
+  });
+}
 
 function renderHomework() {
   const el = document.getElementById('homeworkGrid');
@@ -932,12 +951,12 @@ function renderHomework() {
   if(el.dataset.roster!==names||el.children.length!==currentStudents.length){
     el.dataset.roster=names;
     el.replaceChildren(...currentStudents.map(student=>{
-      const row=document.createElement('div'),chip=document.createElement('button');
-      chip.type='button';
-      const name=document.createElement('span'),state=document.createElement('span');
-      name.className='chip-name';name.textContent=student;state.className='att-status';
-      chip.append(name,state);
-      chip.onclick=()=>window.cycleHw(student);
+      const row=document.createElement('div');
+      const chip=makeJournalChoice(student,'作業繳交',HW_STATES,HW_LABELS,state=>{
+        if(!currentStudents.includes(student)||!journalParticipationApplies(attendance,student)||!HW_STATES.includes(state))return;
+        homework[student]=state;
+        renderHomework();
+      },true);
       const followup=document.createElement('div');followup.className='hw-inline';
       row.append(chip,followup);
       return row;
@@ -945,20 +964,15 @@ function renderHomework() {
   }
   currentStudents.forEach((student,index)=>{
     const st=hwVal(homework[student]),chip=el.children[index].firstElementChild;
-    chip.className='att-chip '+HW_CLASSES[st];
-    const applies = journalParticipationApplies(attendance,student);
-    chip.disabled = !applies;
-    chip.lastElementChild.textContent=applies ? HW_LABELS[st] : JOURNAL_LEAVE_NA;
-    el.children[index].lastElementChild.hidden = !applies;
+    chip.className='att-chip journal-status-card '+HW_CLASSES[st];
+    const applies=journalParticipationApplies(attendance,student), choice=chip.lastElementChild;
+    choice.disabled=!applies;
+    choice.value=applies?st:'';
+    el.children[index].lastElementChild.hidden=!applies;
   });
   updateDiaryHomework();
 }
-window.cycleHw = function(s) {
-  if (!journalParticipationApplies(attendance,s)) return;
-  const idx = HW_STATES.indexOf(hwVal(homework[s]));
-  homework[s] = HW_STATES[(idx+1) % HW_STATES.length];
-  renderHomework();
-};
+
 
 function renderRatingGrid() {
   const el = document.getElementById('ratingGrid');
@@ -3696,7 +3710,6 @@ const journalActions = new Set([
   'ctTogglePair',
   'ctToggleStudent',
   'ctToggleStudentActive',
-  'cycleAtt',
   'deleteArchive',
   'deleteClass',
   'deleteClosure',

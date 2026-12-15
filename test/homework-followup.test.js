@@ -24,10 +24,10 @@ const {launch}=require('./helpers');
     const ui=page.locator('#teacherHomeworkFollowup'), date=page.locator('#fDate');
     await page.locator('#journalClassSelect').selectOption('class_hw_1');
     const grid=page.locator('#homeworkGrid');
-    const chip=name=>grid.getByRole('button',{name:new RegExp('^'+name)});
+    const chip=name=>grid.getByRole('combobox',{name:name+'：作業繳交',exact:true});
     const actions=name=>grid.getByLabel(name+'：留班處理方式',{exact:true});
     const enroll=async(name,act)=>{
-      if(!await actions(name).isVisible())await chip(name).click();
+      if(!await actions(name).isVisible())await chip(name).selectOption('partial');
       const row=actions(name).locator('../..');
       await actions(name).selectOption(act);
       await row.getByRole('button',{name:'登記未繳交'}).click();
@@ -35,15 +35,15 @@ const {launch}=require('./helpers');
     await date.fill('2026-12-31');
     await ui.getByText('目前沒有待補交作業。').waitFor();
     assert.equal(await ui.getByLabel('學生',{exact:true}).count(),0,'no second student picker');
-    assert.equal(await grid.getByRole('combobox').count(),0,'completed students need no action');
+    assert.equal(await grid.getByRole('combobox',{name:/留班處理方式/}).count(),0,'completed students need no action');
     assert.equal(await page.getByText('作業繳交與補交',{exact:false}).count(),1);
-    await chip('合成生甲').click();
+    await chip('合成生甲').selectOption('partial');
     assert.equal(await actions('合成生乙').count(),0);
     assert.equal(await grid.getByRole('button',{name:'登記未繳交'}).isEnabled(),false);
     await actions('合成生甲').selectOption('copy');
-    await chip('合成生乙').click();
+    await chip('合成生乙').selectOption('partial');
     assert.equal(await actions('合成生甲').inputValue(),'copy','another student must not reset this selection');
-    await chip('合成生乙').click(); // also support 未完成／沒帶
+    await chip('合成生乙').selectOption('missing'); // also support 未完成／沒帶
     assert.equal(await actions('合成生乙').isVisible(),true);
     assert.equal(await grid.evaluate(x=>x.scrollWidth<=x.clientWidth+1),true);
     await enroll('合成生甲','copy');
@@ -56,8 +56,7 @@ const {launch}=require('./helpers');
     assert.equal(store.homeworkFollowups[id].status,'pending');
     assert.equal(store.homeworkFollowups[id].action,'copy');
     await grid.getByText('留班罰寫 · 已登記，待補交',{exact:true}).waitFor();
-    await chip('合成生甲').click();
-    await chip('合成生甲').click();
+    await chip('合成生甲').selectOption('good');
     assert.equal(await actions('合成生甲').count(),0,'existing follow-up persists when journal status is corrected');
 
     assert.equal(Object.keys((await t.store()).homeworkFollowups).length,3);
