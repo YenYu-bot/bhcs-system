@@ -26,3 +26,7 @@
 - 月報排程獨立於 `installTrigger` 和 `removeTriggers`。維護時確認每月 9 日約 10:00（Asia/Taipei）的 `monthlyContactReport` 觸發器只有一個；既有觸發器不要重裝。檢查函式僅核對名稱是否存在，不會驗證設定的時間或去除重複項目。
 - 每批均成功後才會寫當日成功日期。失敗時查執行紀錄及晚間告警；即使部分訊息已被接受，也不自動補送。不要手動重跑 `monthlyContactReport`，避免重複推播。
 - `node test/line-report-health.test.js` 使用合成名冊與推播替身。`testMonthlyContactSetup` 是會讀正式名冊的統計預覽，不會發訊息或寫成功日期，不作自動測試。
+
+## 晚間 LINE 的待補交作業
+
+未結案作業按班級目前的負責老師合併列出，保留學生、班級及處理方式。找不到負責老師的另列待核對；已封存班如仍有未結案，會另外標示，不算成已完成。今日結案獨立列出，作廢不列。沿用既有兩次作業查詢、收件人及觸發器，不另發 LINE，也不傳照片。用 `node test/homework-report.test.js` 驗證合成資料。
