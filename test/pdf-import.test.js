@@ -20,7 +20,7 @@ if (!fs.existsSync(PDF)) { console.log('• pdf-import.test SKIPPED（沒有 tes
   ok(tables.every(x => x[0]), 'every table has a class name');
   ok(tables.some(x => x[2] === 'bhcst0010'), 'teacher auto-matched by name');
   ok(tables.some(x => x[2] === 'bhcst0002'), 'teacher auto-matched by alias');
-  await page.evaluate(() => document.querySelectorAll('#ctImportPreview select').forEach(sel => { if (!sel.value) { sel.value = 'bhcst0010'; sel.dispatchEvent(new Event('change')); } }));
+  await page.evaluate(() => document.querySelectorAll('#ctImportPreview .ct-import-teacher').forEach(sel => { if (!sel.value) { sel.value = 'bhcst0010'; sel.dispatchEvent(new Event('change')); } }));
   await page.check('#ctImportReplace');
   await page.click('text=✅ 匯入勾選的學生'); await page.waitForTimeout(3000);
   const first = await toast(); includes(first, '匯入完成');
@@ -29,7 +29,7 @@ if (!fs.existsSync(PDF)) { console.log('• pdf-import.test SKIPPED（沒有 tes
   await page.click('#ctSubTabs >> text=📥 匯入名冊'); await page.waitForTimeout(200);
   await page.setInputFiles('#ctImportFile', PDF);
   await page.waitForFunction(() => document.querySelectorAll('#ctImportPreview .card').length > 0, null, { timeout: 120000 });
-  await page.evaluate(() => document.querySelectorAll('#ctImportPreview select').forEach(sel => { if (!sel.value) { sel.value = 'bhcst0010'; sel.dispatchEvent(new Event('change')); } }));
+  await page.evaluate(() => document.querySelectorAll('#ctImportPreview .ct-import-teacher').forEach(sel => { if (!sel.value) { sel.value = 'bhcst0010'; sel.dispatchEvent(new Event('change')); } }));
   await page.check('#ctImportReplace');
   await page.click('text=✅ 匯入勾選的學生'); await page.waitForTimeout(3000);
   includes(await toast(), '新增 0'); includes(await toast(), '移除班別 0');

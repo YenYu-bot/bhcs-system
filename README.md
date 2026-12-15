@@ -41,7 +41,7 @@
 
 - 老師端只看得到 `teacherIds` 含自己的學生、只讀寫自己的紀錄（由 `firestore.rules` 強制）。
 - 主管端：未填回報（每個老師×學生配對在期間內至少一筆）、配對矩陣、紀錄瀏覽／匯出（CSV、列印版）、從點名表 PDF 匯入名冊（pdf.js 於瀏覽器端解析；也可貼文字）。
-- 名冊合併規則：姓名相同且至少一支電話相同視為同一人；同名不同電話另建一筆並標示「同名」。有電訪紀錄的學生不能刪除（請用停用或合併重複）。
+- 名冊匯入：只有一筆同名名冊的電話相符才自動合併；無法唯一辨識時請在預覽選擇合併或新增。不完整名冊不能覆蓋整班。有電訪紀錄的學生不能刪除（請用停用或合併重複）。
 - 「未接通」不算完成一次電訪（`CT_COUNT_NOANSWER = false`，網站與 GAS 一致），卡片會顯示已嘗試次數。
 - 主管端 `contacts` 預設只載入最近 3 期（`CT_ADMIN_PERIODS`），選更早的月份或按「全部」才補撈；旗標紀錄一律載入。老師端資料有 60 秒快取，右上 🔄 可強制重撈。
 - LINE 推播失敗通知：`dailyCheck` 出錯會推錯誤到 LINE 並寄 Email（指令碼屬性 `ALERT_EMAIL`，沒設就寄給執行者）；`healthCheck` 每晚 23:30 檢查當天是否成功，沒成功就提醒。`installTrigger` 會同時裝三個觸發器（含下一行的每月名單）。
@@ -112,7 +112,9 @@ node test/contacts-admin.test.js                          # 單一檔
 - `migration`：舊系統搬遷
 - `pdf-import`：真實點名表 PDF，需要把 PDF 放到 `test/fixtures/roster.pdf`（含個資，已 gitignore）；沒有會自動略過。連不到 CDN 的環境可設 `PDFJS_DIR=<pdfjs-dist/build>` 用本機 pdf.js。
 
-**Firestore 規則沒有自動測試**（需要 Firebase 模擬器）。改規則後請用老師帳號實測：填日誌、改歷史、班級增改刪、停課申請、抽查上傳、電訪新增／編輯、新增學生。舊規則在 `firestore.rules.prev`。
+**GitHub Actions 有兩套自動檢查**：Browser tests 跑瀏覽器回歸並檢查靜態資源版本；Firestore 規則工作使用 Emulator 和合成資料。測試通過不會自動發布 Firebase 規則。
+
+規則回復請在 Firebase Console 確認專案為 `bhcs-system`，從規則發布歷史選擇事前核對過的上一個版本並確認發布時間；`firestore.rules.prev` 只是早期留存，不可直接拿來覆蓋現行規則。規則、Apps Script 與網頁各自發布，依該功能已驗證的順序安排。
 
 ## 教室值日生與教師環境整潔
 

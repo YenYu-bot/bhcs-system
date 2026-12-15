@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, query, setDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-journal-safe-text";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, limit, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20261215-archive-clear-safe";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -18,6 +18,7 @@ let ctContacts      = [];   // admin: 全部；teacher: 我的
 let ctOpenStudentId = null; // teacher 端展開的學生
 let ctAdminSection  = 'missing';
 let ctImportPages   = [];   // 匯入預覽 [{className, teacherName, teacherId, students:[{name, phones, english, include}]}]
+let ctImportIncomplete = false;
 let _pdfjs          = null;
 
 const CT_METHODS = { phone:'電話', line:'LINE', inperson:'面談', noanswer:'未接通' };
@@ -277,7 +278,7 @@ async function ctPdfjs() {
 async function ctPdfPages(file) {
   const pdfjs = await ctPdfjs();
   const pdf   = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-  const pages = [];
+  const pages = [], unread = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const tc   = await page.getTextContent();
@@ -285,8 +286,9 @@ async function ctPdfPages(file) {
       .map(x => ({ str:x.str, x:x.transform[4], y:x.transform[5], w:x.width }));
     const r = ctParseRosterPage(items);
     if (r && r.students.length) pages.push(r);
+    else unread.push(i);
   }
-  return pages;
+  return {pages,unread};
 }
 
 // ── 電訪表單（老師與主管共用）──
@@ -942,39 +944,43 @@ window.ctExportAdmin = function(fmt) {
 };
 
 // 匯入名冊
+function ctTeacherKey(name) {
+  return String(name || '').trim().replace(/老師$/, '').trim();
+}
 function ctMatchTeacher(name) {
-  const n = String(name||'').replace(/老師$/,'').trim();
+  const n = ctTeacherKey(name);
   if (!n) return '';
-  const strip = x => String(x||'').replace(/老師$/,'').trim();
-  const t = teachers.find(t => (t.aliases||[]).some(a => a === name || strip(a) === n))   // 點名表姓名（別名）優先
-    || teachers.find(t => t.name === name)
-    || teachers.find(t => strip(t.name) === n)
-    || teachers.find(t => t.name.includes(n) || n.includes(strip(t.name)));
-  return t?.userId || '';
+  const ids = [...new Set(teachers.filter(t => t.userId &&
+    [t.name, ...(t.aliases || [])].some(a => ctTeacherKey(a) === n)).map(t => t.userId))];
+  return ids.length === 1 ? ids[0] : '';
 }
-// 名冊內是否已有同一人：姓名相同且至少一支電話相同（或雙方都沒電話）
-// 同名時視為同一人的條件：電話有重疊、或任一方沒有電話、或既有那筆是「沒班別沒配對」的空殼
 function ctSamePerson(s, phones) {
-  const sp = s.phones || [];
-  if (!sp.length || !phones.length) return true;
-  if (sp.some(p => phones.includes(p))) return true;
-  return !(s.sourceClasses||[]).length && !(s.teacherIds||[]).length;
+  return (s.phones || []).some(p => p && phones.includes(p));
 }
-function ctFindExisting(name, phones) {
-  const same = ctStudents.filter(s => s.name === name);
-  if (!same.length) return { match:null, sameName:false };
-  // 多筆都符合時優先選：啟用中 → 有班別 → 建立較早
-  const cands = same.filter(s => ctSamePerson(s, phones))
-    .sort((a,b) => ((b.active!==false)-(a.active!==false)) || ((b.sourceClasses||[]).length-(a.sourceClasses||[]).length) || ((a.createdAt||0)-(b.createdAt||0)));
-  return { match:cands[0] || null, sameName:true };
+function ctImportMatch(s, roster = ctStudents) {
+  const candidates = roster.filter(st => st.name === s.name);
+  const verified = candidates.filter(st => ctSamePerson(st, s.phones));
+  if (s.decision === 'new') return { candidates, match:null, pending:false };
+  if (s.decision) {
+    const match = candidates.find(st => st._id === s.decision);
+    return { candidates, match, pending:!match };
+  }
+  const match = verified.length === 1 ? verified[0] : null;
+  return { candidates, match, pending:!match && candidates.length > 0 };
+}
+function ctImportStatus(s) {
+  const { candidates, match, pending } = ctImportMatch(s);
+  const tag = pending ? '<span class="tag tag-yellow">待確認：同名學生</span>'
+    : match ? '<span class="tag tag-green">合併既有</span>' : '<span class="tag tag-blue">新增</span>';
+  return { tag, candidates };
 }
 
 // 找出名冊裡的重複學生：同名且 ctSamePerson 成立 → 分成一組
 function ctDuplicateGroups() {
-  const byName = {};
-  ctStudents.forEach(s => (byName[s.name] ||= []).push(s));
+  const byName = new Map();
+  ctStudents.forEach(s => { if (!byName.has(s.name)) byName.set(s.name,[]); byName.get(s.name).push(s); });
   const groups = [];
-  Object.values(byName).forEach(arr => {
+  byName.forEach(arr => {
     if (arr.length < 2) return;
     const rest = arr.slice();
     while (rest.length) {
@@ -1045,13 +1051,15 @@ window.ctImportFiles = async function(files) {
   showLoading('解析 PDF...');
   try {
     for (const f of files) {
-      const pages = await ctPdfPages(f);
-      if (!pages.length) { showToast(`${f.name}：找不到點名表格式，請改用貼上文字`, 'error'); continue; }
+      const firstPage = ctImportPages.length;
+      const {pages,unread} = await ctPdfPages(f);
+      if (unread.length) ctImportIncomplete = true;
+      if (!pages.length) { ctImportIncomplete = true; showToast(`${f.name}：找不到點名表格式，請改用貼上文字`, 'error'); continue; }
       // 同一班超過一頁（例如 36 格分兩頁）：班別相同的連續頁合併成一張表
       pages.forEach(p => {
         const last = ctImportPages[ctImportPages.length - 1];
         const students = p.students.map(s => ({ ...s, include:true }));
-        if (last && last._file === f.name && last.className && last.className === p.className) {
+        if (ctImportPages.length > firstPage && last && last._file === f.name && last.className && last.className === p.className) {
           last.students.push(...students);
           return;
         }
@@ -1060,7 +1068,7 @@ window.ctImportFiles = async function(files) {
     }
     document.getElementById('ctImportFile').value = '';
     ctRenderImportPreview();
-  } catch(e) { showToast('❌ PDF 解析失敗：' + (e.message||e), 'error'); console.error(e); }
+  } catch(e) { ctImportIncomplete = true; showToast('❌ PDF 解析失敗：' + (e.message||e), 'error'); console.error(e); }
   hideLoading();
 };
 window.ctImportText = function() {
@@ -1072,36 +1080,73 @@ window.ctImportText = function() {
   document.getElementById('ctImportTextArea').value = '';
   ctRenderImportPreview();
 };
-window.ctImportClear = function() { ctImportPages = []; ctRenderImportPreview(); };
+window.ctImportClear = function() { ctImportPages = []; ctImportIncomplete = false; ctRenderImportPreview(); };
 window.ctImportSetClass   = (pi, v) => { ctImportPages[pi].className = v.trim(); };
-window.ctImportSetTeacher = (pi, v) => { ctImportPages[pi].teacherId = v; };
+window.ctImportSetTeacher = (pi, v) => {
+  const p = ctImportPages[pi]; p.teacherId = v === "none" ? "" : v; p.teacherConfirmed = !!v;
+};
 window.ctImportToggle     = (pi, si, on) => { ctImportPages[pi].students[si].include = on; };
-window.ctImportSetPhones  = (pi, si, v) => { const ph = []; ctExtractPhones(v, ph); ctImportPages[pi].students[si].phones = ph; };
-window.ctImportSetName    = (pi, si, v) => { ctImportPages[pi].students[si].name = v.trim(); };
-window.ctImportRemovePage = pi => { ctImportPages.splice(pi,1); ctRenderImportPreview(); };
+window.ctImportSetPhones  = (pi, si, v) => {
+  const ph = []; ctExtractPhones(v, ph);
+  const s = ctImportPages[pi].students[si]; s.phones = ph; delete s.decision; ctUpdateImportStatus(pi,si);
+};
+window.ctImportSetName    = (pi, si, v) => {
+  const s = ctImportPages[pi].students[si]; s.name = v.trim(); delete s.decision; ctUpdateImportStatus(pi,si);
+};
+window.ctImportRemovePage = pi => { ctImportPages.splice(pi,1); ctImportIncomplete = true; ctRenderImportPreview(); };
+function ctImportStatusMarkup(s, pi, si) {
+  const {tag,candidates} = ctImportStatus(s);
+  if (!candidates.length || (!s.decision && !ctImportMatch(s).pending)) return tag;
+  const options = candidates.map(st => {
+    const phones = (st.phones || []).map(p => '末四碼 '+p.slice(-4)).join('、') || '無電話';
+    const label = (st.sourceClasses || []).join('、') || '未登記班別';
+    return '<option value="'+esc(st._id)+'"'+(st._id===s.decision?' selected':'')+'>合併：'+esc(label+'／'+phones+'／#'+st._id.slice(-5))+'</option>';
+  }).join('');
+  return tag+'<select class="select-input ct-import-decision" style="max-width:100%;font-size:13px" aria-label="'+esc(s.name)+'：同名處理" onchange="ctImportDecision('+pi+','+si+',this.value)">'
+    +'<option value="">請選擇</option>'+options
+    +'<option value="new"'+(s.decision==='new'?' selected':'')+'>新增為不同學生</option></select>';
+}
+function ctUpdateImportStatus(pi,si) {
+  const cell = document.getElementById('ctImportStatus-'+pi+'-'+si);
+  const s = ctImportPages[pi]?.students[si];
+  if (cell && s) cell.innerHTML = ctImportStatusMarkup(s,pi,si);
+}
+window.ctImportDecision = (pi,si,v) => {
+  const s = ctImportPages[pi].students[si];
+  s.decision = v;
+  // 不重建下拉選單，以保留鍵盤焦點。
+  const cell = document.getElementById('ctImportStatus-'+pi+'-'+si);
+  cell.querySelector('.tag').outerHTML = ctImportStatus(s).tag;
+};
+
 window.ctRenderImportPreview = function() {
   const box = document.getElementById('ctImportPreview');
   if (!ctImportPages.length) { box.innerHTML = ''; document.getElementById('ctImportActions').style.display = 'none'; return; }
   document.getElementById('ctImportActions').style.display = 'flex';
-  const tOpts = sel => '<option value="">（不配對）</option>' + teachers.map(t => `<option value="${esc(t.userId)}"${t.userId===sel?' selected':''}>${esc(t.name)}</option>`).join('');
-  box.innerHTML = ctImportPages.map((p, pi) => `
+
+const tOpts = (p) => {
+  const selection = p.teacherId || (p.teacherName && !p.teacherConfirmed ? '' : 'none');
+  return '<option value="" disabled' + (selection ? '' : ' selected') + '>待確認：選擇老師</option>'
+    + '<option value="none"' + (selection === 'none' ? ' selected' : '') + '>不配對</option>'
+    + teachers.map(t => '<option value="'+esc(t.userId)+'"'+(t.userId===selection?' selected':'')+'>'+esc(t.name)+'</option>').join('');
+};
+  const incompleteHint = ctImportIncomplete ? '<p class="tag tag-yellow" role="status">有頁面未解析或已移除：這批只能「只新增」，不能覆蓋整班。</p>' : '';
+  box.innerHTML = incompleteHint + ctImportPages.map((p, pi) => `
     <div class="card" style="margin-bottom:12px">
       <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;margin-bottom:10px">
         <div><label class="field-label">班別</label><input class="form-input" value="${esc(p.className)}" oninput="ctImportSetClass(${pi},this.value)" placeholder="例：國小-全科班-一年級"></div>
         <div><label class="field-label">配對老師 ${p.teacherName?`<span style="color:var(--muted);font-weight:400">（點名表：${esc(p.teacherName)}${p.teacherId?'':'，未對應到帳號'}）</span>`:''}</label>
-          <select class="select-input" onchange="ctImportSetTeacher(${pi},this.value)">${tOpts(p.teacherId)}</select></div>
+          <select class="select-input ct-import-teacher" aria-label="配對老師" onchange="ctImportSetTeacher(${pi},this.value)">${tOpts(p)}</select></div>
         <button class="btn btn-ghost btn-sm" onclick="ctImportRemovePage(${pi})">移除</button>
       </div>
       <div style="font-size:11px;color:var(--muted);margin-bottom:6px">${p.dateRange?'期間 '+esc(p.dateRange)+'　':''}${p.students.length} 位學生</div>
       <table class="score-table"><thead><tr><th style="width:36px"></th><th style="text-align:left">姓名</th><th style="text-align:left">電話（可修改，用、分隔）</th><th style="text-align:left">狀態</th></tr></thead><tbody>
       ${p.students.map((s, si) => {
-        const ex = ctFindExisting(s.name, s.phones);
-        const status = ex.match ? '<span class="tag tag-green">合併既有</span>' : ex.sameName ? '<span class="tag tag-yellow">同名不同電話 → 新建</span>' : '<span class="tag tag-blue">新增</span>';
         return `<tr>
           <td style="text-align:center"><input type="checkbox" ${s.include?'checked':''} onchange="ctImportToggle(${pi},${si},this.checked)" style="accent-color:var(--teal);width:16px;height:16px"></td>
           <td><input class="form-input" style="padding:6px 8px;font-size:13px" value="${esc(s.name)}" oninput="ctImportSetName(${pi},${si},this.value)"></td>
           <td><input class="form-input" style="padding:6px 8px;font-size:13px" value="${esc(s.phones.join('、'))}" onchange="ctImportSetPhones(${pi},${si},this.value)"></td>
-          <td>${status}</td></tr>`;
+          <td id="ctImportStatus-${pi}-${si}">${ctImportStatusMarkup(s,pi,si)}</td></tr>`;
       }).join('')}
       </tbody></table>
     </div>`).join('');
@@ -1109,21 +1154,19 @@ window.ctRenderImportPreview = function() {
 // 學生的 classTeachers = { 班別: 老師id }，記錄「哪個班帶來哪位老師」的配對，
 // 讓「以新表為準」移除班別時知道該取消哪位老師（老師若還教該生其他班則保留）。
 function ctDropClass(s, className) {
-  const ct = { ...(s.classTeachers||{}) };
+  const ct = Object.assign(Object.create(null),s.classTeachers||{});
   const tid = ct[className];
   delete ct[className];
   const sourceClasses = (s.sourceClasses||[]).filter(c => c !== className);
   let teacherIds = s.teacherIds || [];
   if (tid && !Object.values(ct).includes(tid)) teacherIds = teacherIds.filter(x => x !== tid);
-  const patch = { sourceClasses, classTeachers:ct, teacherIds, updatedAt:Date.now() };
+  const patch = { sourceClasses, classTeachers:{...ct}, teacherIds, updatedAt:Date.now() };
   if (!sourceClasses.length) patch.active = false;
   return patch;
 }
 // ── 名冊快照（匯入前自動存，保留最近 CT_SNAPSHOT_KEEP 份）──
 const CT_SNAPSHOT_KEEP = 3;
-async function ctSaveSnapshot(label) {
-  const students = ctStudents.map(s => ({ ...s }));
-  await addDoc(collection(db,'ctSnapshots'), { label, createdAt:Date.now(), createdBy:currentUser.id, count:students.length, students });
+async function ctPruneSnapshots() {
   const snap = await getDocs(collection(db,'ctSnapshots'));
   const all = snap.docs.map(d => ({ _id:d.id, ...d.data() })).sort((a,b) => (b.createdAt||0)-(a.createdAt||0));
   for (const old of all.slice(CT_SNAPSHOT_KEEP)) await deleteDoc(doc(db,'ctSnapshots',old._id));
@@ -1140,102 +1183,212 @@ window.ctRenderSnapshots = async function() {
       </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">尚無快照（第一次匯入時會自動建立）</div>';
   } catch(e) { box.innerHTML = `<div style="font-size:12px;color:var(--red)">❌ ${esc(authErrMsg(e))}（規則可能尚未更新）</div>`; }
 };
-// 還原：快照裡的學生整筆寫回；快照之後才新增、且沒有電訪紀錄的學生會刪除
+// 還原與還原前快照一起提交；不刪學生文件、也不寫電訪紀錄。
 window.ctRestoreSnapshot = async function(id) {
-  const ds = await getDoc(doc(db,'ctSnapshots',id)); if (!ds.exists()) return;
-  const snapData = ds.data();
-  if (!confirm(`還原名冊到「${new Date(snapData.createdAt).toLocaleString('zh-TW')}」的狀態（${snapData.count} 位）？\n這之後匯入的新學生若沒有電訪紀錄會被刪除；電訪紀錄本身不受影響。`)) return;
-  showLoading('還原中...');
+  if (!currentUser?.isAdmin || ctImportInFlight) return;
+  const owner = currentUser;
+  ctImportInFlight = true;
+  let loading = false;
   try {
-    await ctSaveSnapshot('還原前');
-    const ids = new Set();
+    const ds = await getDocFromServer(doc(db,'ctSnapshots',id));
+    if (currentUser !== owner) return;
+    if (!ds.exists()) { showToast('這份名冊快照已不存在，請更新清單。','error'); return; }
+    const snapData = ds.data();
+    const target = new Map();
+    if (!Array.isArray(snapData.students) || snapData.count !== snapData.students.length)
+      throw new Error('這份名冊快照不完整，沒有還原。');
     for (const st of snapData.students) {
-      const { _id, ...data } = st; ids.add(_id);
-      await setDoc(doc(db,'ctStudents',_id), data);
+      if (!st || typeof st._id !== 'string' || !st._id || /[/]/.test(st._id) || target.has(st._id))
+        throw new Error('這份快照有無效或重複的學生編號，沒有還原。');
+      const {_id,...data} = st;
+      target.set(_id,data);
     }
-    let removed = 0;
-    for (const s of ctStudents.filter(x => !ids.has(x._id))) {
-      const n = (await getDocs(query(collection(db,'contacts'), where('studentId','==',s._id)))).size;
-      if (!n) { await deleteDoc(doc(db,'ctStudents',s._id)); removed++; }
+    if (!confirm('還原到「'+new Date(snapData.createdAt).toLocaleString('zh-TW')+'」的名冊（'+target.size+' 位）？\n'
+      +'快照之後新增且尚無電訪紀錄的學生會停用，不會刪除；已有電訪紀錄的學生會保留。還原前會備份目前的名冊。')) return;
+    showLoading('核對目前名冊…'); loading = true;
+    const roster = collection(db,'ctStudents');
+    const live = (await getDocsFromServer(roster)).docs.map(d=>({...d.data(),_id:d.id}));
+    const extras = live.filter(s=>!target.has(s._id) && s.active !== false);
+    if (target.size+extras.length > CT_IMPORT_MAX_STUDENTS)
+      throw new Error('這份還原涉及超過 '+CT_IMPORT_MAX_STUDENTS+' 位學生，為避免部分還原，本次沒有寫入。');
+    const inactive = [];
+    for (let i=0;i<extras.length;i+=12) {
+      const checks = await Promise.all(extras.slice(i,i+12).map(async s=>{
+        const logs = await getDocsFromServer(query(collection(db,'contacts'),where('studentId','==',s._id),limit(1)));
+        return logs.empty ? s._id : null;
+      }));
+      inactive.push(...checks.filter(Boolean));
     }
-    showToast(`↩ 已還原 ${snapData.count} 位${removed?`，刪除 ${removed} 位快照後新增的學生`:''}`);
-    await ctAdminLoad(); ctAdminSwitch('pairs');
-  } catch(e) { showToast('❌ '+authErrMsg(e),'error'); console.error(e); }
-  hideLoading();
-};
-
-window.ctRunImport = async function() {
-  const replace = document.getElementById('ctImportReplace').checked;
-  const pages = ctImportPages.map(p => ({ ...p, students:p.students.filter(s => s.include && s.name) })).filter(p => p.students.length);
-  if (!pages.length) { showToast('沒有勾選任何學生','error'); return; }
-  if (replace && pages.some(p => !p.className)) { showToast('「以新表為準」需要每張表都有班別','error'); return; }
-  if (replace && !confirm(`以新表為準：${pages.map(p => p.className).join('、')}\n不在表上的學生會被移除該班別與該班老師的配對，沒有任何班別的學生會停用。確定？`)) return;
-  showLoading('匯入名冊...');
-  let created = 0, merged = 0, dropped = 0;
-  try {
-    // 匯入前先存一份名冊快照，匯錯了可以一鍵還原
-    document.getElementById('loadingText').textContent = '儲存名冊快照...';
-    await ctSaveSnapshot(`匯入前（${replace?'以新表為準':'只新增'}：${pages.map(p => p.className||'未命名').join('、').slice(0,60)}）`);
-    document.getElementById('loadingText').textContent = '匯入名冊...';
-    // 以新表為準：先把整批匯入完成，再以「班別」為單位判斷誰不在表上（同一班可能分多頁／多張表）
-    const onSheet = {};   // { className: Set(studentId) }
-    const sheetTeacher = {};
-    for (const p of pages) {
-      const C = p.className, T = p.teacherId;
-      const onPage = onSheet[C] || (onSheet[C] = new Set());
-      if (C && T) sheetTeacher[C] = T;
-      for (const s of p.students) {
-        const ex = ctFindExisting(s.name, s.phones);
-        if (ex.match) {
-          const m = ex.match;
-          const ct = { ...(m.classTeachers||{}) };
-          let teacherIds = [...(m.teacherIds||[])];
-          if (C && T) {
-            const oldT = ct[C];
-            ct[C] = T;
-            // 以新表為準：這個班換老師 → 舊老師若沒教該生其他班就取消
-            if (replace && oldT && oldT !== T && !Object.values(ct).includes(oldT)) teacherIds = teacherIds.filter(x => x !== oldT);
-          }
-          if (T) teacherIds = [...new Set([...teacherIds, T])];
-          const patch = {
-            phones: [...new Set([...(m.phones||[]), ...s.phones])],
-            sourceClasses: [...new Set([...(m.sourceClasses||[]), ...(C?[C]:[])])],
-            teacherIds, contactPairStarts:ctPairStartPatch(m,teacherIds), classTeachers:ct, active:true, updatedAt:Date.now()
-          };
-          if (s.english && !m.english) patch.english = s.english;
-          await updateDoc(doc(db,'ctStudents',m._id), patch);
-          Object.assign(m, patch); merged++; onPage.add(m._id);
-        } else {
-          const data = { name:s.name, english:s.english||'', phones:s.phones, sourceClasses:C?[C]:[], teacherIds:T?[T]:[],
-                         classTeachers:(C&&T)?{[C]:T}:{}, contactPairStarts:ctPairStartPatch(null,T?[T]:[]), active:true, createdAt:Date.now(), updatedAt:Date.now() };
-          const ref = await addDoc(collection(db,'ctStudents'), data);
-          const ns = { _id:ref.id, ...data };
-          ctStudents.push(ns); created++; onPage.add(ns._id);
-        }
-      }
-    }
-    if (replace) {
-      for (const C of Object.keys(onSheet)) {
-        if (!C) continue;
-        const T = sheetTeacher[C];
-        // 原本在這個班、整批新表上都沒有的學生
-        for (const s of ctStudents.filter(x => (x.sourceClasses||[]).includes(C) && !onSheet[C].has(x._id))) {
-          // 舊資料沒有 classTeachers 時，以這張表的老師當作該班老師
-          if (!(s.classTeachers||{})[C] && T) s.classTeachers = { ...(s.classTeachers||{}), [C]:T };
-          const patch = ctDropClass(s, C);
-          await updateDoc(doc(db,'ctStudents',s._id), patch);
-          Object.assign(s, patch); dropped++;
-        }
-      }
-    }
-    showToast(`✅ 匯入完成：新增 ${created}、合併 ${merged}${replace?`、移除班別 ${dropped}`:''}`);
-    ctImportPages = [];
-    await ctAdminLoad();
+    if (currentUser !== owner) return;
+    const ts = Date.now();
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db,'ctSnapshots')),{label:'還原前',createdAt:ts,createdBy:owner.id,count:live.length,students:live});
+    for (const [id,data] of target) batch.set(doc(roster,id),data);
+    for (const id of inactive) batch.update(doc(roster,id),{active:false,updatedAt:ts});
+    await batch.commit();
+    if (currentUser !== owner) return;
+    const updated = new Map(live.map(s=>[s._id,s]));
+    for (const [id,data] of target) updated.set(id,{...data,_id:id});
+    for (const id of inactive) updated.set(id,{...updated.get(id),active:false,updatedAt:ts});
+    ctStudents = [...updated.values()];
+    ctImportPages.forEach(page=>page.students.forEach(s=>{ delete s.decision; }));
     ctAdminSwitch('pairs');
-  } catch(e) { showToast('❌ 匯入失敗：'+authErrMsg(e),'error'); console.error(e); }
-  hideLoading();
+    showToast('已還原 '+target.size+' 位'+(inactive.length?'，停用 '+inactive.length+' 位快照後新增的學生':''));
+    try { await ctPruneSnapshots(); } catch(e) { console.warn('電訪名冊：舊快照清理失敗',e.code); }
+  } catch(e) {
+    if (currentUser === owner) showToast('還原未確認完成：'+authErrMsg(e),'error');
+  } finally {
+    ctImportInFlight = false;
+    if (loading) hideLoading();
+  }
 };
 
+
+const CT_IMPORT_MAX_STUDENTS = 400;
+let ctImportInFlight = false;
+
+function ctImportFingerprint(roster) {
+  const stable = value => !value || typeof value !== 'object' ? value
+    : Array.isArray(value) ? value.map(stable)
+    : Object.fromEntries(Object.keys(value).sort().map(k => [k,stable(value[k])]));
+  return JSON.stringify(roster.slice().sort((a,b) => a._id.localeCompare(b._id)).map(stable));
+}
+function ctPlanImport(pages, roster, replace, allocate) {
+  const working = new Map(roster.map(s => [s._id,s]));
+  const changes = new Map(), onSheet = new Map(), sheetTeachers = new Map();
+  let created = 0, merged = 0, dropped = 0;
+  for (const p of pages) {
+    const C = p.className, T = p.teacherId;
+    if (!onSheet.has(C)) onSheet.set(C,new Set());
+    const onPage = onSheet.get(C);
+    if (replace && sheetTeachers.has(C) && sheetTeachers.get(C) !== T) {
+      throw new Error('同一班的多張名冊選了不同老師，請先統一。');
+    }
+    sheetTeachers.set(C,T);
+    for (const s of p.students) {
+      const decision = ctImportMatch(s,roster);
+      if (decision.pending) throw new Error('有同名學生尚未確認，請先在預覽選擇合併或新增。');
+      let m = decision.match && working.get(decision.match._id);
+      if (!m) {
+        // 同一批不同班重複列出同一學生：只有電話吻合才共用這筆。
+        const same = [...changes.keys()].filter(id => !changes.get(id).existing)
+          .map(id => working.get(id)).filter(st => st.name === s.name);
+        const verified = same.filter(st => ctSamePerson(st,s.phones));
+        if (verified.length > 1 || (!verified.length && same.some(st => !st.phones.length || !s.phones.length))) {
+          throw new Error('同批有無法區分的同名學生。請補電話，或先分開用「只新增」匯入，再確認要合併或新增。');
+        }
+        m = verified[0];
+      }
+      if (m) {
+        const ct = Object.assign(Object.create(null),m.classTeachers || {});
+        let teacherIds = [...(m.teacherIds || [])];
+        if (C && T) {
+          const oldT = ct[C];
+          ct[C] = T;
+          if (replace && oldT && oldT !== T && !Object.values(ct).includes(oldT)) teacherIds = teacherIds.filter(x => x !== oldT);
+        }
+        if (T) teacherIds = [...new Set([...teacherIds,T])];
+        const patch = {
+          phones:[...new Set([...(m.phones||[]),...s.phones])],
+          sourceClasses:[...new Set([...(m.sourceClasses||[]),...(C?[C]:[])])],
+          teacherIds, contactPairStarts:ctPairStartPatch(m,teacherIds), classTeachers:{...ct},
+          active:true, updatedAt:Date.now()
+        };
+        if (s.english && !m.english) patch.english = s.english;
+        const prior = changes.get(m._id);
+        changes.set(m._id,{ existing:prior?.existing ?? true, fields:{...prior?.fields,...patch} });
+        working.set(m._id,{...m,...patch});
+        if (!prior) merged++;
+        onPage.add(m._id);
+      } else {
+        const id = allocate();
+        const data = { name:s.name, english:s.english||'', phones:s.phones, sourceClasses:C?[C]:[],
+          teacherIds:T?[T]:[], classTeachers:(C&&T)?{[C]:T}:{},
+          contactPairStarts:ctPairStartPatch(null,T?[T]:[]), active:true, createdAt:Date.now(), updatedAt:Date.now() };
+        working.set(id,{_id:id,...data});
+        changes.set(id,{existing:false,fields:data});
+        created++; onPage.add(id);
+      }
+    }
+  }
+  if (replace) {
+    for (const [C, seen] of onSheet) {
+      for (const s of working.values()) {
+        if (!(s.sourceClasses || []).includes(C) || seen.has(s._id)) continue;
+        // 舊資料沒有班別→老師的證據時，保留現有老師配對，不猜測原老師。
+        const patch = ctDropClass(s,C);
+        if (!patch.sourceClasses.length && patch.teacherIds.length) delete patch.active;
+        const prior = changes.get(s._id);
+        changes.set(s._id,{existing:prior?.existing ?? true,fields:{...prior?.fields,...patch}});
+        working.set(s._id,{...s,...patch});
+        dropped++;
+      }
+    }
+  }
+  return {changes,created,merged,dropped};
+}
+window.ctRunImport = async function() {
+  if (ctImportInFlight || !currentUser?.isAdmin) return;
+  const replace = document.getElementById('ctImportReplace').checked;
+  if (replace && ctImportIncomplete) {
+    showToast('有頁面未解析或已移除，不能「以新表為準」。請取消勾選，或清空預覽後重新載入完整名冊。','error'); return;
+  }
+  const pages = ctImportPages.map(p => ({...p,students:p.students.filter(s => s.include && s.name)})).filter(p => p.students.length);
+  if (!pages.length) { showToast('沒有勾選任何學生','error'); return; }
+  if (replace && ctImportPages.some(p => !p.className || !p.students.length || p.students.some(s => !s.include || !s.name))) {
+    showToast('「以新表為準」只接受完整名冊：請填班別並勾選所有學生。若只匯入部分人，請取消此選項。','error'); return;
+  }
+  if (pages.some(p => p.teacherName && !p.teacherId && !p.teacherConfirmed)) {
+    showToast('有點名表老師尚未對應，請選擇老師或明確選「不配對」再匯入。','error'); return;
+  }
+  if (pages.some(p => p.students.some(s => ctImportMatch(s).pending))) {
+    showToast('有同名學生尚未確認，請先在預覽選擇合併或新增。','error'); return;
+  }
+  if (replace && !confirm('以新表為準：'+[...new Set(pages.map(p => p.className))].join('、')+
+    '\n不在表上的學生會被移除該班別與已知屬於該班的老師配對。請確認上傳的是完整名冊。確定？')) return;
+  const owner = currentUser;
+  ctImportInFlight = true;
+  showLoading('確認雲端名冊…');
+  try {
+    const live = (await getDocsFromServer(collection(db,'ctStudents'))).docs.map(d => ({_id:d.id,...d.data()}));
+    if (currentUser !== owner) return;
+    if (ctImportFingerprint(live) !== ctImportFingerprint(ctStudents)) {
+      ctStudents = live;
+      ctImportPages.forEach(p => p.students.forEach(s => { delete s.decision; }));
+      ctRenderImportPreview();
+      showToast('雲端名冊已變動。預覽已更新，請重新核對後再匯入。','error');
+      return;
+    }
+    const roster = collection(db,'ctStudents');
+    const plan = ctPlanImport(pages,live,replace,()=>doc(roster).id);
+    if (plan.changes.size > CT_IMPORT_MAX_STUDENTS) {
+      throw new Error('本次涉及超過 '+CT_IMPORT_MAX_STUDENTS+' 筆學生，為確保整批安全寫入，請按完整班級拆批匯入。');
+    }
+    const ts = Date.now(), snaps = collection(db,'ctSnapshots'), snapRef = doc(snaps);
+    const label = '匯入前（'+(replace?'以新表為準':'只新增')+'：'+pages.map(p=>p.className||'未命名').join('、').slice(0,60)+'）';
+    const batch = writeBatch(db);
+    batch.set(snapRef,{label,createdAt:ts,createdBy:owner.id,count:live.length,students:live});
+    for (const [id,{existing,fields}] of plan.changes) {
+      const ref = doc(db,'ctStudents',id);
+      if (existing) batch.update(ref,fields);
+      else batch.set(ref,fields);
+    }
+    document.getElementById('loadingText').textContent = '整批寫入名冊…';
+    await batch.commit();
+    if (currentUser !== owner) return;
+    showToast('匯入完成：新增 '+plan.created+'、合併 '+plan.merged+(replace?'、移除班別 '+plan.dropped:''));
+    const updated = new Map(live.map(s => [s._id,s]));
+    for (const [id,{fields}] of plan.changes) updated.set(id,{...updated.get(id),...fields,_id:id});
+    ctStudents = [...updated.values()].sort((a,b)=>(a.sourceClasses?.[0]||'').localeCompare(b.sourceClasses?.[0]||'') || a.name.localeCompare(b.name));
+    ctImportPages = []; ctImportIncomplete = false;
+    ctRenderImportPreview();
+    ctAdminSwitch('pairs');
+    // 匯入已完成；清理舊快照出錯時不可誤報匯入失敗。
+    try { await ctPruneSnapshots(); } catch(e) { console.warn('電訪名冊：舊快照清理失敗',e.code); }
+  } catch(e) {
+    if (currentUser === owner) showToast('匯入未確認完成：'+authErrMsg(e),'error');
+  } finally { ctImportInFlight = false; hideLoading(); }
+};
 
 // 登出時由 app.js 呼叫，清掉本模組狀態
 // ── 主管總覽「待辦清單」用 ──
@@ -1267,4 +1420,4 @@ window.ctTodoData = function() {
   })().finally(() => { ctTodoInflight = null; });
 };
 
-window.ctResetState = function() { ctStudents = []; ctContacts = []; ctLoadedFrom = null; ctOpenStudentId = null; ctImportPages = []; };
+window.ctResetState = function() { ctStudents = []; ctContacts = []; ctLoadedFrom = null; ctOpenStudentId = null; ctImportPages = []; ctImportIncomplete = false; };
