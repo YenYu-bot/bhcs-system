@@ -17,7 +17,7 @@ service cloud.firestore {
       allow get: if true;
       allow list: if false;
       allow write: if isAdmin();
-      // VocabMaster：老師可以替「自己班上的學生」建立或移除登入對應。只限學號（bhcs 加五位數字），
+      // VocabMaster：老師可以替「自己班上的學生」建立或移除登入對應。只限學號（bhcs 加五位數字，或沿用雲端學院的四位數字），
       // 而且只能新建、不能改寫既有的對應，所以碰不到老師、主管或別班學生的登入。
       allow create: if isVmStudentId(userId) && vmTeacherOwns(userId)
         && request.resource.data.keys().hasOnly(['authEmail','uid'])
@@ -766,7 +766,7 @@ service cloud.firestore {
     function vmMe()        { return get(/databases/$(db)/documents/vm_uids/$(request.auth.uid)).data.accountId; }
     function isVmUser()    { return isStaff() || isVmStudent(); }
     function vmAccount(id) { return get(/databases/$(db)/documents/vm_accounts/$(id)).data; }
-    function isVmStudentId(id) { return id.matches('^bhcs[0-9]{5}$'); }
+    function isVmStudentId(id) { return id.matches('^bhcs[0-9]{4,5}$'); }   // 五位數是 VocabMaster 自動編號；四位數是沿用百宏雲端學院的學號
     // 這位老師在 VocabMaster 負責的班（vm_accounts/{老師帳號}.assignedClasses，由主管設定）
     function vmMyClasses() { return get(/databases/$(db)/documents/vm_accounts/$(me())).data.get('assignedClasses', []); }
     // 這位老師管得到這個學生：學生至少在一個班，而且所在的班全部是這位老師負責的
