@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
 <link rel="stylesheet" href="css/admin-todo.css?v=202612150815">
 <link rel="stylesheet" href="css/learning-assignments.css?v=202612150815">
+<link rel="stylesheet" href="css/journal-workspace.css?v=20261215-workspace-shell">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -88,7 +89,7 @@
 </div>
 
 <!-- APP -->
-<div id="appPage" style="display:none;">
+<div id="appPage" class="journal-shell" style="display:none;">
   <div class="header">
     <div><div class="brand-sub">百宏文教機構</div><div class="brand">📚 教室日誌系統</div></div>
     <div style="display:flex;align-items:center;gap:8px;">
@@ -101,7 +102,7 @@
   </div>
 
   <div class="main">
-    <nav class="tabs teacher-quick-nav" id="teacherQuickNav" aria-label="教師功能" data-more-open="false">
+    <nav class="tabs teacher-quick-nav workspace-nav" id="teacherQuickNav" aria-label="教師功能" data-more-open="false">
       <button class="tab active teacher-nav-primary" onclick="switchTab('journal',this)">📝 填寫日誌</button>
       <button class="tab teacher-nav-primary" id="teacherStudentDashboardTab" onclick="switchTab('student-dashboard',this)">📌 學生待辦</button>
       <button class="tab teacher-nav-secondary" id="teacherQuizTab" onclick="switchTab('quiz',this)">📝 每週小考</button>
@@ -109,7 +110,7 @@
       <button class="tab teacher-nav-secondary" id="teacherHistoryTab" onclick="switchTab('history',this)">📋 歷史記錄</button>
       <button class="tab teacher-nav-secondary" onclick="switchTab('report',this)">📊 報表</button>
       <button class="tab teacher-nav-secondary" id="teacherAssignmentsTab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
-      <button class="tab teacher-nav-primary" onclick="switchTab('contacts',this)">📞 電訪表</button>
+      <button class="tab teacher-nav-primary" id="teacherContactsTab" onclick="switchTab('contacts',this)">📞 電訪表</button>
       <button type="button" class="btn btn-ghost" id="teacherMoreToggle" aria-expanded="false">更多</button>
     </nav>
 
@@ -119,21 +120,17 @@
       </div>
       <button type="button" id="teacherAssignmentNoticeOpen" class="btn btn-teal btn-sm">查看交辦</button>
     </aside>
-    <aside class="card" id="teacherLeaveShortcut" aria-label="員工請假入口" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px">
-      <div>
-        <strong>有事需要請假？</strong>
-        <div style="color:var(--muted);font-size:13px">申請請假或查看進度，請用原本的教室日誌帳號登入。</div>
-      </div>
+    <aside id="teacherLeaveShortcut" class="card" aria-label="員工請假入口" style="display:flex">
       <a id="staffLeaveEntry" class="btn btn-teal btn-sm" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;min-height:44px;display:inline-flex;align-items:center">員工請假（另開分頁）</a>
     </aside>
 
 
-    <div id="tab-student-dashboard" style="display:none"><div id="teacherStudentDashboard"></div></div>
+    <div id="tab-student-dashboard" class="workspace-panel" style="display:none"><div id="teacherStudentDashboard"></div></div>
 
-    <div id="tab-quiz" style="display:none"><div id="teacherWeeklyQuiz"></div></div>
+    <div id="tab-quiz" class="workspace-panel" style="display:none"><div id="teacherWeeklyQuiz"></div></div>
 
     <!-- CONTACTS (teacher) -->
-    <div id="tab-contacts" style="display:none;">
+    <div id="tab-contacts" class="workspace-panel" style="display:none;">
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div class="card-title" style="margin-bottom:0">📞 家長電訪</div>
@@ -169,7 +166,7 @@
     </div>
 
     <!-- TASKS (teacher) -->
-    <div id="tab-tasks" style="display:none;">
+    <div id="tab-tasks" class="workspace-panel" style="display:none;">
       <div id="teacherLearningAssignments"></div>
       <div style="background:rgba(86,204,178,.07);border:1px solid rgba(86,204,178,.2);border-radius:var(--radius);padding:14px;margin-bottom:14px;">
         <div style="font-size:13px;color:var(--muted);line-height:1.6">
@@ -180,10 +177,20 @@
     </div>
 
     <!-- JOURNAL -->
-    <div id="tab-journal">
+    <div id="tab-journal" class="workspace-panel teacher-journal-workspace">
+      <section class="workspace-today" aria-labelledby="workspace-today-title">
+        <p class="workspace-eyebrow">教師工作台</p>
+        <h2 id="workspace-today-title">今日待辦</h2>
+        <section id="teacherTodayClasses" aria-label="今日班級" hidden></section>
+        <!-- Use the existing tabs so these shortcuts never start extra reads at login. -->
+        <div class="workspace-task-grid" aria-label="待辦捷徑">
+          <button type="button" class="workspace-task" onclick="document.getElementById('teacherStudentDashboardTab').click()"><strong>學生待辦</strong><span>查看需追蹤事項</span></button>
+          <button type="button" class="workspace-task" onclick="document.getElementById('teacherAssignmentsTab').click()"><strong>主管交辦</strong><span>查看與回報工作</span></button>
+          <button type="button" class="workspace-task" onclick="document.getElementById('teacherContactsTab').click()"><strong>電訪表</strong><span>查看進度與補登</span></button>
+        </div>
+      </section>
       <div id="teacherEnvironment" class="ec-home"></div>
       <div class="card">
-        <section id="teacherTodayClasses" aria-label="今日班級" hidden></section>
         <div class="card-title">選擇班級</div>
         <select class="select-input" id="journalClassSelect" onchange="onClassSelect()" aria-describedby="journalRosterNote">
           <option value="">-- 請選擇班級 --</option>
@@ -282,7 +289,7 @@
     </div>
 
     <!-- CLASSES -->
-    <div id="tab-classes" style="display:none;">
+    <div id="tab-classes" class="workspace-panel" style="display:none;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div style="font-size:15px;font-weight:700;">我的班級</div>
         <button class="btn btn-teal btn-sm" onclick="openClassModal()">＋ 新增班級</button>
@@ -293,14 +300,14 @@
     </div>
 
     <!-- HISTORY -->
-    <div id="tab-history" style="display:none;">
+    <div id="tab-history" class="workspace-panel" style="display:none;">
       <div id="historyReadStatus" role="status" hidden></div>
       <div id="historyClosures"></div>
       <div id="historyList"></div>
     </div>
 
     <!-- REPORT -->
-    <div id="tab-report" style="display:none;">
+    <div id="tab-report" class="workspace-panel" style="display:none;">
       <div id="reportReadStatus" role="status" hidden></div>
       <div id="teacherReportControls" hidden>
 
@@ -500,15 +507,15 @@
 </div>
 
 <!-- ADMIN APP PAGE -->
-<div id="adminPage" style="display:none;">
-  <section id="payrollRosterTransfer" hidden style="margin:14px auto;padding:12px;max-width:1000px;">
+<div id="adminPage" class="journal-shell" style="display:none;">
+  <section id="payrollRosterTransfer" class="workspace-panel" hidden style="margin:14px auto;padding:12px;max-width:1000px;">
     <p>薪資系統請求讀取老師名冊。只傳姓名與教室日誌帳號，不傳密碼、日誌或出勤。</p>
     <button type="button" class="btn btn-purple btn-sm" id="sendPayrollRoster">傳送名冊到薪資系統</button>
     <p id="payrollRosterResult" role="status"></p>
   </section>
-  <div class="header" style="background:linear-gradient(135deg,#1a0a2e,#2d1b4e);border-bottom:1px solid rgba(168,85,247,.2);">
+  <div class="header">
     <div>
-      <div class="brand-sub" style="color:var(--purple);">百宏文教機構</div>
+      <div class="brand-sub">百宏文教機構</div>
       <div class="brand">👑 主管總覽系統</div>
     </div>
     <div style="display:flex;align-items:center;gap:8px;">
@@ -519,8 +526,8 @@
       <button class="btn btn-ghost btn-sm" onclick="logout()">登出</button>
     </div>
   </div>
-  <div class="main" style="max-width:1000px;">
-    <nav class="admin-nav" aria-label="主管功能">
+  <div class="main">
+    <nav class="admin-nav workspace-nav" aria-label="主管功能">
       <div class="admin-nav-group" role="group" aria-labelledby="admin-group-daily">
         <div class="admin-nav-heading">
           <span id="admin-group-daily">每天要看</span>
@@ -564,11 +571,11 @@
       <button type="button" id="loadFullJournalHistory" class="btn btn-ghost btn-sm" onclick="loadFullJournalHistory()">載入完整歷史（含舊日誌）</button>
     </aside>
 
-    <div id="admin-tab-quiz" style="display:none"><div id="adminWeeklyQuiz"></div></div>
+    <div id="admin-tab-quiz" class="workspace-panel" style="display:none"><div id="adminWeeklyQuiz"></div></div>
 
-    <div id="admin-tab-duty" style="display:none"><div id="adminClassroomDuty"></div></div>
+    <div id="admin-tab-duty" class="workspace-panel" style="display:none"><div id="adminClassroomDuty"></div></div>
 
-    <div id="admin-tab-homework" style="display:none">
+    <div id="admin-tab-homework" class="workspace-panel" style="display:none">
       <div class="card">
         <div class="card-title">📒 未繳交作業</div>
         <label class="field-label" for="adminHomeworkClass">班級篩選（選填）</label>
@@ -582,7 +589,7 @@
     </div>
 
     <!-- CONTACTS (admin) -->
-    <div id="admin-tab-contacts" style="display:none;">
+    <div id="admin-tab-contacts" class="workspace-panel" style="display:none;">
       <div id="ctSubTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px">
         <button class="btn btn-purple btn-sm" data-sec="missing" onclick="ctAdminSwitch('missing')">🔎 未填回報</button>
         <button class="btn btn-ghost btn-sm" data-sec="pairs" onclick="ctAdminSwitch('pairs')">🔗 配對</button>
@@ -696,7 +703,7 @@
     </div>
 
     <!-- OVERVIEW -->
-    <div id="admin-tab-overview">
+    <div id="admin-tab-overview" class="workspace-panel">
       <div id="adminTodo"></div>
       <details class="ec-home ec-admin-home" id="adminEnvironmentPanel">
         <summary>教師環境整潔</summary><div id="adminEnvironment"></div>
@@ -708,7 +715,7 @@
     </div>
 
     <!-- ALL ENTRIES -->
-    <div id="admin-tab-entries" style="display:none;">
+    <div id="admin-tab-entries" class="workspace-panel" style="display:none;">
       <div class="filter-bar">
         <select class="filter-select" id="filterClass" onchange="adminRenderEntries()"><option value="">所有班級</option></select>
         <select class="filter-select" id="filterTeacher" onchange="adminRenderEntries()"><option value="">所有老師</option></select>
@@ -718,12 +725,12 @@
     </div>
 
     <!-- STATS -->
-    <div id="admin-tab-stats" style="display:none;">
+    <div id="admin-tab-stats" class="workspace-panel" style="display:none;">
       <div id="statsList"></div>
     </div>
 
     <!-- STUDENT SEARCH -->
-    <div id="admin-tab-student" style="display:none;">
+    <div id="admin-tab-student" class="workspace-panel" style="display:none;">
       <div style="background:rgba(192,132,252,.07);border:1px solid rgba(192,132,252,.2);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
         <div style="font-size:14px;font-weight:700;color:var(--purple);margin-bottom:10px;">👤 跨老師學生查詢</div>
         <div style="font-size:13px;color:var(--muted);margin-bottom:12px;">可查詢任何學生在所有老師、所有班級的完整記錄</div>
@@ -754,7 +761,7 @@
     </div>
 
     <!-- ALERTS -->
-    <div id="admin-tab-alerts" style="display:none;">
+    <div id="admin-tab-alerts" class="workspace-panel" style="display:none;">
 
       <!-- Filter bar -->
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
@@ -810,7 +817,7 @@
     </div>
 
     <!-- SCHEDULE -->
-    <div id="admin-tab-schedule" style="display:none;">
+    <div id="admin-tab-schedule" class="workspace-panel" style="display:none;">
 
       <!-- Today's status banner -->
       <div id="scheduleStatusBanner2" style="margin-bottom:18px;"></div>
@@ -856,7 +863,7 @@
 
 
     <!-- TASK DISPATCH (admin) -->
-    <div id="admin-tab-tasks" style="display:none;">
+    <div id="admin-tab-tasks" class="workspace-panel" style="display:none;">
 
       <div class="card">
         <label class="field-label" for="adminAssignmentType">交辦類型</label>
@@ -906,7 +913,7 @@
       </div>
     </div>
     <!-- PROMOTE -->
-    <div id="admin-tab-promote" style="display:none;">
+    <div id="admin-tab-promote" class="workspace-panel" style="display:none;">
 
       <div style="background:rgba(86,204,178,.07);border:1px solid rgba(86,204,178,.2);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
         <div style="font-size:13px;color:var(--muted);line-height:1.6">
@@ -983,7 +990,7 @@
     </div>
 
     <!-- CLASS REPORT -->
-    <div id="admin-tab-classreport" style="display:none;">
+    <div id="admin-tab-classreport" class="workspace-panel" style="display:none;">
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:14px;">
         <div style="font-size:15px;font-weight:700;margin-bottom:14px;">🏫 班級報表</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
@@ -1012,7 +1019,7 @@
     </div>
 
     <!-- ACCOUNTS -->
-    <div id="admin-tab-accounts" style="display:none;">
+    <div id="admin-tab-accounts" class="workspace-panel" style="display:none;">
       <div class="add-form">
         <div class="add-form-title">➕ 新增老師帳號</div>
         <div class="form-grid">
