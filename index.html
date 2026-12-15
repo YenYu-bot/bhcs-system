@@ -52,26 +52,38 @@
   </div>
   <div style="max-width:420px;margin:80px auto;background:var(--surface);border-radius:20px;padding:32px;border:1px solid var(--border);">
     <div style="font-size:22px;font-weight:900;margin-bottom:4px;">登入系統</div>
-    <div style="color:var(--muted);font-size:13px;margin-bottom:24px;">老師與主管共用此登入頁面</div>
-    <label class="field-label">帳號</label>
-    <input class="field-input" id="loginUser" placeholder="輸入帳號（或主管 Email）" style="margin-bottom:14px">
-    <label class="field-label">密碼</label>
-    <input class="field-input" type="password" id="loginPass" placeholder="••••••" style="margin-bottom:20px" onkeydown="if(event.key==='Enter')login()">
+    <p style="color:var(--muted);font-size:14px;margin:0 0 18px;">老師請使用主管發給你的帳號，首次登入不必另外註冊。</p>
+    <label class="field-label" for="loginUser">帳號（或備援主管 Email）</label>
+    <input class="field-input" id="loginUser" autocomplete="username" autocapitalize="none" placeholder="例如 bhcst0001" style="margin-bottom:14px">
+    <label class="field-label" for="loginPass">密碼</label>
+    <input class="field-input" type="password" id="loginPass" autocomplete="current-password" placeholder="••••••" style="margin-bottom:20px" onkeydown="if(event.key==='Enter')login()">
     <button class="btn btn-teal" style="width:100%;padding:12px;font-size:15px;" onclick="login()">登入</button>
-    <div id="loginError" style="color:var(--red);font-size:13px;margin-top:10px;text-align:center;display:none;">帳號或密碼錯誤</div>
-    <div style="text-align:center;margin-top:18px;display:flex;justify-content:center;gap:6px;flex-wrap:wrap">
-      <button class="btn btn-ghost btn-sm" style="font-size:11px" onclick="forgotPassword()">忘記密碼？</button>
-      <button class="btn btn-ghost btn-sm" style="font-size:11px" onclick="toggleAdminSetup(true)">首次使用？建立主管帳號</button>
+    <div id="loginError" role="alert" style="color:var(--red);font-size:13px;margin-top:10px;text-align:center;display:none;">帳號或密碼錯誤</div>
+    <div style="margin-top:18px">
+      <button type="button" class="btn btn-ghost btn-sm" id="loginResetToggle" aria-expanded="false" aria-controls="loginResetBox" onclick="forgotPassword()">忘記密碼？</button>
+      <div id="loginResetBox" hidden>
+        <p id="loginResetHelp" role="status" style="font-size:14px;color:var(--muted);line-height:1.5"></p>
+        <details style="margin:8px 0">
+          <summary>我是備援主管，要寄重設信</summary>
+          <form id="loginResetForm" onsubmit="event.preventDefault(); sendSupervisorReset()">
+            <label for="loginResetEmail" class="field-label">備援主管 Email</label>
+            <input id="loginResetEmail" class="field-input" type="email" autocomplete="email" required>
+            <button type="submit" id="loginResetSend" class="btn btn-ghost btn-sm" style="margin-top:8px">寄送重設信</button>
+            <p id="loginResetResult" role="status" style="font-size:14px;color:var(--muted);line-height:1.5"></p>
+          </form>
+        </details>
+      </div>
     </div>
-    <div id="adminSetupBox" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
-      <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.6">只有在這個 Firebase 專案還沒有主管帳號時才會成功；帳號名稱固定為 <b>admin</b>。</div>
+    <details id="adminSetupBox" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--muted);">
+      <summary>系統初次設定（僅限主管）</summary>
+      <div style="font-size:14px;color:var(--muted);margin:10px 0;line-height:1.6">只有尚未建立主管帳號的系統才需要這一步。老師請使用主管核發的帳號，不要在這裡建立帳號。</div>
       <input class="field-input" type="password" id="setupPass" placeholder="主管密碼（至少 6 碼）" style="margin-bottom:10px">
       <input class="field-input" type="password" id="setupPass2" placeholder="再輸入一次" style="margin-bottom:12px">
       <div style="display:flex;gap:8px">
         <button class="btn btn-ghost" style="flex:1" onclick="toggleAdminSetup(false)">取消</button>
         <button class="btn btn-purple" style="flex:1" onclick="setupAdmin()">建立主管帳號</button>
       </div>
-    </div>
+    </details>
   </div>
 </div>
 
@@ -358,8 +370,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-journal-stat-status"></script>
-<script type="module" src="js/contacts.js?v=20261215-journal-stat-status"></script>
+<script type="module" src="js/app.js?v=20261215-login-filing-guide2"></script>
+<script type="module" src="js/contacts.js?v=20261215-login-filing-guide2"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -1053,6 +1065,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-journal-stat-status"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-login-filing-guide2"></script>
 </body>
 </html>
