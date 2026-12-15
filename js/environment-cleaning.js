@@ -62,6 +62,10 @@ function card(title,text){
 function status(parent){const p=node('p','', 'ec-status');p.setAttribute('role','status');p.setAttribute('aria-live','polite');parent.append(p);return p;}
 function say(p,text,bad=false){p.textContent=text;p.dataset.error=String(bad);}
 function workDay(db,date,id){return doc(db,'environmentDays',date,'teachers',id);}
+function reminder(db,day,id){return doc(db,'environmentCleaningReminders',day,'teachers',id);}
+const needsReminder=state=>state==='due'||state==='overdue';
+const millis=v=>typeof v==='number'?v:(v?.toMillis?.()??0);
+const cooldown=15*60*1000;
 function assigned(db,id){return doc(db,'environmentAssignments',id);}
 function readAreas(x){
   if(!Array.isArray(x)||x.length>MAX_AREAS||x.some(v=>typeof v!=='string'||!v.trim()||v.length>60)||unique(x).length!==x.length)throw Error('分工資料格式不正確，請聯絡主管。');
@@ -127,6 +131,11 @@ export function renderTeacherEnvironment(root,o){
       const weekend='週六、週日不計入清掃期限，今天不催掃。若已打掃，仍可登記。';
       say(feedback,state==='overdue'?urgent:state==='weekend'?weekend:state==='tomorrow'
         ?'尚未到期，下次提醒：'+afterWorkdays(day,1)+'。':'今天需要清掃。請選擇是否已完成所有負責區域。');
+      if(needsReminder(state)){
+        const notice=await getDocFromServer(reminder(db,day,id)).catch(()=>null);
+        if(!fresh()||day!==schoolDate())return;
+        if(notice?.exists())content.append(node('p','主管提醒：請在今天完成打掃，完成後按「已經完成清掃」。','tag tag-yellow'));
+      }
       const save=btn('已經完成清掃','teal'), later=btn('還沒完成'), refresh=btn('重新讀取');
       const actions=node('div',undefined,'ec-toolbar');
       refresh.onclick=load;
@@ -183,7 +192,7 @@ export function renderAdminEnvironment(root,o){
   const msg=status(report),rows=node('div',undefined,'ec-summary');report.append(rows);
   const editBox=node('details',undefined,'ec-admin-settings');editBox.append(node('summary','設定清潔分工'),settings);
   root.append(report,editBox);
-  let roster=new Map(), accountStarts=new Map(), assignRev=0, reportRev=0;
+  let roster=new Map(), profiles=new Map(), accountStarts=new Map(), assignRev=0, reportRev=0;
   function fieldBusy(b){teacher.disabled=editor.disabled=save.disabled=b;}
   function displayAssignments(areas){editor.value=areas.join('\n');}
   const select=async()=>{
@@ -245,6 +254,41 @@ export function renderAdminEnvironment(root,o){
         if(x.changed)article.append(node('p','分工已調整；此卡保留登記當時的分工。','ec-help'));
         const list=node('ul');
         for(const area of x.a)list.append(node('li',area+'：'+(x.c.includes(area)?'已完成':x.registered?'未勾選':'未登記')));
+        if(today&&needsReminder(x.state)&&profiles.has(key)){
+          const send=btn('提醒打掃','teal'), info=status(article);
+          article.append(send);
+          send.onclick=async()=>{
+            const valid=()=>alive()&&rev===reportRev&&date.value===day&&schoolDate()===day;
+            if(!valid()||send.disabled)return;
+            send.disabled=true;say(info,'正在確認清掃狀態…');
+            try{
+              const result=await runTransaction(db,async tx=>{
+                const ref=reminder(db,day,key);
+                const [old, config, teacher, ...docs]=await Promise.all([
+                  tx.get(ref),tx.get(assigned(db,key)),tx.get(doc(db,'teachers',profiles.get(key))),
+                  ...[day,...historyDays].map(d=>tx.get(workDay(db,d,key)))
+                ]);
+                if(!valid())throw Error('STALE');
+                if(!teacher.exists()||teacher.data().userId!==key)return 'skip';
+                const areas=config.exists()?readAreas(config.data().areas):[];
+                const records=docs.map((d,i)=>{
+                  if(!d.exists())return null;
+                  if(d.data().teacherId!==key||d.data().date!==[day,...historyDays][i])throw Error('STALE');
+                  return recordData(d.data());
+                });
+                if(!needsReminder(cleanState(areas,day,records[0],historyDays.map((d,i)=>[d,records[i+1]]),teacher.data().createdAt)))return 'skip';
+                if(old.exists()&&Date.now()-millis(old.data().at)<cooldown)return 'recent';
+                tx.set(ref,{at:serverTimestamp()});
+                return 'sent';
+              });
+              if(!valid())return;
+              say(info,result==='sent'?'已設定站內提醒。':result==='recent'?'15 分鐘內已提醒過。':'狀態已更新，不發提醒。');
+              if(result==='sent'||result==='recent')setTimeout(()=>{if(valid())send.disabled=false;},cooldown);
+            }catch(e){
+              if(valid()){say(info,friendly(e,'無法確認提醒結果，請重新讀取後再試。'),true);send.disabled=false;}
+            }
+          };
+        }
         article.append(list);rows.append(article);total+=x.a.length;complete+=x.c.length;
       }
       say(msg,today?(weekday(day)?'今日完成 '+done+' 位、未到期 '+tomorrow+' 位、待打掃或待確認 '+due+' 位、逾期 '+overdue+' 位。'
@@ -271,6 +315,7 @@ export function renderAdminEnvironment(root,o){
     say(saveNote,'讀取教室日誌教師名冊…');
     try{
       const teachers=await getDocsFromServer(collection(db,'teachers'));if(!alive())return;
+      profiles=new Map(teachers.docs.map(d=>[d.data().userId,d.id]));
       const activeTeachers=teachers.docs.map(x=>x.data()).filter(x=>needsCleaning(x.userId));
       roster=new Map(activeTeachers.map(x=>[x.userId,x.name||x.userId]));
       accountStarts=new Map(activeTeachers.map(x=>[x.userId,x.createdAt]));

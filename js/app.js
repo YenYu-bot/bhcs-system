@@ -16,7 +16,7 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=202612150815';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261215-homework-reminder-r1';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202612150815';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261215-duty-filing-reminders-r1';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=202612150815';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261215-homework-reminder-r1';
@@ -315,7 +315,7 @@ async function enterApp(user) {
     if (t.mustChangePassword) { showForcePasswordModal(); }
     const owner=currentUser;
     teacherRosterPending=loadClasses();
-    teacherRosterPending.then(()=>{if(currentUser===owner){void loadTeacherToday();void checkHomeworkNotice(owner);}});
+    teacherRosterPending.then(()=>{if(currentUser===owner){void loadTeacherToday().then(()=>checkFilingNotice(owner));void checkHomeworkNotice(owner);}});
   } catch(e) {
     hideLoading();
     console.error(e);
@@ -353,6 +353,8 @@ window.logout = async function() {
   adminJournalHistory = null; adminFilingCheck++;
   resetAssignmentNotice();
   resetHomeworkNotice();
+  resetFilingNotice();
+  filingRound.clear();
   document.getElementById('teacherTaskList').replaceChildren();
   closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
   if (window.ctResetState) window.ctResetState();
@@ -611,6 +613,7 @@ async function loadTeacherToday(force=false) {
 async function journalChanged(classId,date) {
   resetTeacherHistory();
   const data=teacherTodaySchedule;
+  if(filingNoticeItems.some(row=>row.classId===classId&&row.day===date))void checkFilingNotice(currentUser);
   if(!data||data.day!==journalTaipeiDate()||data.state==='loading')return loadTeacherToday(true);
   if(!journalDayKeys(data.day).includes(date)||!data.byClass.has(classId))return;
   const ongoing=readScheduledJournal(data,classId);
@@ -1584,6 +1587,7 @@ window.teacherRefresh = async function() {
     if(full)teacherTodaySchedule=null;
     else await loadTeacherToday(true);
     if(currentUser!==user)return;
+    void checkFilingNotice(user);
     if(document.getElementById('tab-tasks').style.display==='none')void refreshAssignmentNotice(user);
     renderEnvironmentHome(false);
     const prior=document.querySelector('#appPage .tab.active');
@@ -3233,6 +3237,195 @@ function groupByTeacher(classList) {
     .sort((a,b) => b.classes.length - a.classes.length);
 }
 
+const filingCooldown=15*60*1000;
+const filingLifetime=7*86400000;
+let filingNoticeTicket=0, filingNoticeItems=[];
+const filingRound=new Map();
+function filingTargetRef(id,day,classId){
+  return doc(db,'journalFilingReminders',id,'items',day+'_'+classId);
+}
+function resetFilingNotice(){
+  filingNoticeTicket++;filingNoticeItems=[];
+  const root=document.getElementById('teacherFilingNotice');root.hidden=true;root.replaceChildren();
+}
+function setFilingNotice(user,items,failed){
+  const root=document.getElementById('teacherFilingNotice');
+  filingNoticeItems=items;
+  root.replaceChildren();
+  root.hidden=!items.length&&!failed;
+  if(root.hidden)return;
+  const content=document.createElement('div'), title=document.createElement('strong');
+  title.setAttribute('role','status');
+  title.textContent=items.length?'主管提醒：'+items.length+' 筆日誌待補填。':'日誌提醒暫時無法核對。';
+  content.append(title);root.append(content);
+  if(failed&&items.length){const note=document.createElement('p');note.textContent='部分提醒暫時無法核對。';content.append(note);}
+  for(const row of items){
+    const button=document.createElement('button');
+    button.type='button';button.className='btn btn-ghost btn-sm';
+    button.textContent=row.day+' '+row.name+'｜去填寫';
+    button.onclick=()=>{
+      if(currentUser!==user||!myClasses.some(c=>c._id===row.classId&&c.teacherId===user.id&&!c.archived)||!journalCanDiscard())return;
+      const nav=document.querySelector('#teacherQuickNav button[onclick*="\'journal\'"]');
+      if(!nav)return;
+      window.switchTab('journal',nav);
+      const select=document.getElementById('journalClassSelect');select.value=row.classId;
+      if(select.value!==row.classId){showToast('班級已不在你的名單，請重新整理確認。','error');return;}
+      onClassSelect(true,row.day);
+    };
+    content.append(button);
+  }
+}
+async function checkFilingNotice(user){
+  if(!user||user.isAdmin||currentUser!==user)return;
+  const ticket=++filingNoticeTicket;
+  const live=()=>currentUser===user&&ticket===filingNoticeTicket;
+  if(rosterLoadState!=='ready'||!myClasses.some(c=>c.teacherId===user.id&&!c.archived)){if(live())setFilingNotice(user,[],false);return;}
+  try{
+    const collectionRef=collection(db,'journalFilingReminders',user.id,'items');
+    const snap=await getDocsFromServer(query(collectionRef,orderBy('at','desc'),limit(12)));
+    if(!confirmedServer(snap))throw Error('unconfirmed');
+    const rows=snap.docs.flatMap(d=>{
+      const v=d.data(), cls=myClasses.find(c=>c._id===v.classId&&c.teacherId===user.id&&!c.archived);
+      if(!cls||!validJournalISO(v.day)||v.day>journalTaipeiDate()||Date.now()-homeworkStamp(v.at)>=filingLifetime)return [];
+      return [{...v,name:cls.name||'未命名班級'}];
+    });
+    if(!live())return;
+    if(!rows.length){setFilingNotice(user,[],false);return;}
+    let blocks;
+    if(teacherClosureConfidence?.user===user&&teacherClosureConfidence.ok&&cacheFresh('closures'))blocks=closures;
+    else {
+      const closed=await getDocsFromServer(collection(db,'closures'));
+      if(!confirmedServer(closed))throw Error('unconfirmed');
+      blocks=closed.docs.map(d=>d.data());
+    }
+    const pending=[];let failed=false;
+    await forDashboardReads(rows,live,async row=>{
+      if(filingClosure(blocks,row.classId,row.day))return;
+      try {
+        const todayData=teacherTodaySchedule;
+        const loaded=todayData?.user===user&&todayData.day===row.day&&cacheFresh('teacherToday')
+          ? todayData.byClass.get(row.classId)?.rows : null;
+        let records=loaded;
+        if(!records){
+          const q=query(collection(db,'entries'),where('classId','==',row.classId),where('date','in',journalDayKeys(row.day)));
+          const found=await getDocsFromServer(q);
+          if(!confirmedServer(found))throw Error('unconfirmed');
+          records=journalRecords(found);
+        }
+        const status=journalFilingStatus(records,row.day);
+        if(!status.filed.has(row.classId)&&!status.legacy.has(row.classId))pending.push(row);
+      }catch { failed=true; }
+    });
+    if(live())setFilingNotice(user,pending.sort((a,b)=>b.day.localeCompare(a.day)||a.name.localeCompare(b.name,'zh-Hant')),failed);
+  }catch{if(live())setFilingNotice(user,[],true);}
+}
+function confirmedServer(snap){return !snap.metadata?.fromCache&&!snap.metadata?.hasPendingWrites;}
+function filingClosure(list,classId,day){
+  return list.some(c=>c.status!=='rejected'&&c.date&&c.date<=day&&day<=(c.dateEnd||c.date)
+    &&(c.scope==='all'||(c.classIds||[]).includes(classId)));
+}
+async function currentFilingEvidence(day){
+  const read=Promise.all([
+    getDocsFromServer(collection(db,'scheduleSets')),
+    getDocFromServer(doc(db,'scheduleConfig','current')),
+    getDocsFromServer(collection(db,'closures')),
+    getDocsFromServer(query(collection(db,'entries'),where('date','in',journalDayKeys(day)),limit(501)))
+  ]);
+  const [sets,cfg,closuresSnap,entriesSnap]=await read;
+  if(![sets,cfg,closuresSnap,entriesSnap].every(confirmedServer)||entriesSnap.docs.length>500)throw Error('unconfirmed');
+  const rows=sets.docs.map(d=>({_id:d.id,...d.data()}));
+  if(!rows.length){
+    const old=await getDocsFromServer(collection(db,'schedule'));
+    if(!confirmedServer(old))throw Error('unconfirmed');
+    if(old.docs.length)rows.push({_id:'legacy',days:Object.fromEntries(old.docs.map(d=>[d.id,d.data().days||[]]))});
+  }
+  rows.sort((a,b)=>(a.startDate||'').localeCompare(b.startDate||'')||(a.createdAt||0)-(b.createdAt||0));
+  const config=cfg.exists()?cfg.data():{};
+  if(config.mode==='manual'&&config.activeSetId&&!rows.some(s=>s._id===config.activeSetId))throw Error('unconfirmed');
+  const schedule=resolveScheduleSet(day,rows,config);
+  return {schedule,closures:closuresSnap.docs.map(d=>d.data()),status:journalFilingStatus(journalRecords(entriesSnap),day)};
+}
+async function sendFilingReminder(user,day,id,classes,alive){
+  const result={sent:[],skipped:0,failed:0};
+  const data=await currentFilingEvidence(day);
+  const active=()=>user===currentUser&&alive()&&day<=journalTaipeiDate();
+  for(const listed of classes){
+    const classId=listed._id, weekday=journalWeekday(day);
+    if(!active())break;
+    if(data.status.filed.has(classId)||data.status.legacy.has(classId)||filingClosure(data.closures,classId,day)){
+      result.skipped++;continue;
+    }
+    try{
+      const sent=await runTransaction(db,async tx=>{
+        const ref=filingTargetRef(id,day,classId);
+        const [snapshot, prior, canonical]=await Promise.all([
+          tx.get(doc(db,'classes',classId)),tx.get(ref),
+          tx.get(doc(db,'entries',dailyJournalId(classId,day)))
+        ]);
+        const cls=snapshot.exists()?snapshot.data():null;
+        const old=prior.exists()?homeworkStamp(prior.data().at):0;
+        if(!active()||!cls||cls.archived||cls.teacherId!==id||canonical.exists()||old&&Date.now()-old<filingCooldown)return false;
+        if(!((data.schedule?.classDays?.[classId]||(data.schedule?.classDays?[]:data.schedule?.days?.[id]))||[]).includes(weekday))return false;
+        tx.set(ref,{classId,day,at:serverTimestamp()});
+        return true;
+      });
+      if(sent)result.sent.push(classId);else result.skipped++;
+    }catch{result.failed++;}
+  }
+  return result;
+}
+function appendFilingReminderControls(root,day,missing,valid=()=>true){
+  const user=currentUser;
+  if(!root||!user?.isAdmin||!validJournalISO(day)||day>journalTaipeiDate()||!missing.length)return;
+  const groups=new Map();
+  for(const cls of missing){
+    const id=cls.teacherId, teacher=teachers.find(t=>t.userId===id);
+    if(!teacher)continue;
+    if(!groups.has(id))groups.set(id,{name:teacher.name,classes:[]});
+    groups.get(id).classes.push(cls);
+  }
+  if(!groups.size)return;
+  const controls=document.createElement('section');controls.className='at-group filing-reminder-controls';
+  const label=document.createElement('h4');label.textContent='提醒負責老師';controls.append(label);
+  const note=document.createElement('p');note.className='at-note';note.setAttribute('role','status');
+  note.textContent='只送站內提醒，不會發 LINE。';controls.append(note);
+  let busy=false,selected='';
+  const active=()=>user===currentUser&&controls.isConnected&&valid();
+  function draw(){
+    controls.querySelectorAll('.at-actions').forEach(row=>row.remove());
+    for(const [id,g] of groups){
+      const row=document.createElement('div');row.className='at-actions';
+      const open=document.createElement('button'), pending=g.classes.filter(c=>Date.now()-(filingRound.get(day+'|'+c._id)||0)>=filingCooldown);
+      open.type='button';open.className='btn btn-teal btn-sm';
+      open.textContent=g.name+'｜'+(pending.length?'提醒 '+pending.length+' 班':'已提醒');
+      open.disabled=busy||!pending.length;
+      open.onclick=()=>{if(active()){selected=id;draw();}};row.append(open);
+      if(selected===id&&pending.length){
+        const yes=document.createElement('button'), no=document.createElement('button');
+        for(const b of [yes,no]){b.type='button';b.className='btn btn-ghost btn-sm';b.disabled=busy;}
+        yes.textContent='確認提醒 '+g.name;no.textContent='取消';
+        no.onclick=()=>{selected='';draw();};
+        yes.onclick=async()=>{
+          if(busy||!active())return;
+          busy=true;note.textContent='正在重新核對 '+day+'…';draw();
+          try{
+            const res=await sendFilingReminder(user,day,id,pending,active);
+            if(!active())return;
+            for(const cid of res.sent)filingRound.set(day+'|'+cid,Date.now());
+            note.textContent=(res.sent.length?'已提醒 '+g.name+'（'+res.sent.length+' 班）。':'沒有新增提醒。')
+              +(res.skipped?' '+res.skipped+' 班已填、停課、剛提醒或不符合目前課表。':'')
+              +(res.failed?' '+res.failed+' 班無法確認，請重新查詢後再試。':'');
+          }catch{if(active())note.textContent='無法核對課表、停課或日誌，沒有送出提醒。';}
+          finally{busy=false;selected='';if(active())draw();}
+        };
+        row.append(yes,no);
+      }
+      controls.append(row);
+    }
+  }
+  root.append(controls);draw();
+}
+
 function renderScheduleStatusBanner() {
   // 兩個位置共用同一份內容：總覽頁 + 周課表頁
   const banners = ['scheduleStatusBanner','scheduleStatusBanner2']
@@ -3294,6 +3487,7 @@ function renderScheduleStatusBanner() {
       </div>` : ''}
       ${closedToday.length ? `<div style="margin-top:8px"><span style="font-size:12px;color:var(--muted)">停課：</span>${closedToday.map(x=>`<span style="display:inline-block;background:rgba(255,255,255,.08);color:var(--muted);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700;margin:2px">${esc(x.c.name)}<span style="opacity:.7;font-weight:400">（${esc(x.cl.reason||'停課')}${x.cl.status==='pending'?' · 待確認':''}）</span></span>`).join('')}</div>` : ''}
     </div>`;
+  for(const root of banners)appendFilingReminderControls(root,todayIso,missing,()=>journalTaipeiDate()===todayIso);
 }
 
 function filingReminderDue(day, now=new Date()) {
@@ -3362,6 +3556,7 @@ window.checkMissingLogs = async function() {
       <div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:8px;">🚫 停課（${closedOnDay.length} 個班級）</div>
       <div>${closedOnDay.map(x=>`<span style="display:inline-block;background:rgba(255,255,255,.07);color:var(--muted);border-radius:20px;padding:4px 12px;font-size:13px;margin:3px">${esc(x.c.name)}<span style="opacity:.7">（${esc(x.cl.reason||'停課')}${x.cl.status==='pending'?' · 待確認':''}）</span></span>`).join('')}</div>
     </div>` : ''}`;
+  appendFilingReminderControls(el,dateVal,missing,()=>adminFilingCheck===check&&document.getElementById('checkDate').value===dateVal);
 };
 
 // ── ADMIN EDIT ENTRY ──
