@@ -61,14 +61,30 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   eq(Object.keys(s1.teachers).length, 1, 'one teacher doc after reset');
   ok(s1.logins.bhcst0010.authEmail.startsWith('bhcst0010-r'), 'new auth email');
 
-  // 忘記密碼
+  // 忘記密碼：空白和老師帳號均明確指出找主管，不寄信
   await t.logout();
-  t.setPrompts(['boss@gmail.com']);
-  await page.click('text=忘記密碼？'); await page.waitForTimeout(300);
+  ok(!(await visible('#setupPass')), 'supervisor setup collapsed');
+  await page.click('text=忘記密碼？');
+  includes(await page.locator('#loginResetHelp').textContent(), '老師請聯絡主管');
+  await page.fill('#loginUser','bhcst0010');
+  await page.click('text=忘記密碼？');
+  includes(await page.locator('#loginResetHelp').textContent(), '老師帳號不會收到重設信');
+  eq(await page.evaluate(() => (window.__resetSent || []).length), 0, 'no mail for blank or teacher');
+  await page.fill('#loginUser','admin');
+  await page.click('text=忘記密碼？');
+  includes(await page.locator('#loginResetHelp').textContent(), 'admin 無法收重設信');
+  await page.fill('#loginUser','boss@gmail.com');
+  await page.click('text=忘記密碼？');
+  await page.getByText('我是備援主管，要寄重設信').click();
+  eq(await page.locator('#loginResetEmail').inputValue(), 'boss@gmail.com', 'prefills actual Email');
+  await page.locator('#loginResetEmail').fill('bhcst0010@BHCS.LOCAL');
+  await page.getByRole('button',{name:'寄送重設信'}).click();
+  includes(await page.locator('#loginResetResult').textContent(), '真實 Email');
+  eq(await page.evaluate(() => (window.__resetSent || []).length), 0, 'no mail for synthetic domain');
+  await page.locator('#loginResetEmail').fill('boss@gmail.com');
+  await page.getByRole('button',{name:'寄送重設信'}).click();
+  await page.locator('#loginResetResult').getByText(/若這個 Email 已綁定/).waitFor();
   eq(await page.evaluate(() => window.__resetSent), ['boss@gmail.com'], 'reset mail sent');
-  t.setPrompts(['bhcst0010']);
-  await page.click('text=忘記密碼？'); await page.waitForTimeout(300);
-  includes(await toast(), '請聯絡主管');
 
   // 刪除老師 → 配對清掉
   await t.login('admin', 'admin123');

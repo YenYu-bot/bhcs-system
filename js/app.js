@@ -420,20 +420,47 @@ window.submitForcePassword = async function() {
   hideLoading();
 };
 // 忘記密碼：只有真實 Email（備援主管帳號）收得到重設信；老師帳號是合成信箱，由主管重設
-window.forgotPassword = async function() {
-  const v = prompt('請輸入你的登入 Email（僅主管備援帳號適用；老師請聯絡主管重設密碼）：');
-  if (!v) return;
-  const email = v.trim();
-  if (!email.includes('@') || email.endsWith(AUTH_DOMAIN_SUFFIX)) { showToast('老師帳號無法自行重設，請聯絡主管','error'); return; }
-  showLoading('寄送中...');
-  try { await sendPasswordResetEmail(auth, email); showToast('📧 若此 Email 有主管帳號，重設信已寄出'); }
-  catch(e) { showToast('❌ '+authErrMsg(e),'error'); }
-  hideLoading();
+window.forgotPassword = function() {
+  const account = document.getElementById('loginUser').value.trim();
+  const panel = document.getElementById('loginResetBox');
+  const emailInput = document.getElementById('loginResetEmail');
+  panel.hidden = false;
+  document.getElementById('loginResetToggle').setAttribute('aria-expanded', 'true');
+  document.getElementById('loginResetHelp').textContent = !account
+    ? '忘了登入帳號或密碼？老師請聯絡主管。只有綁定真實 Email 的備援主管帳號可以收重設信。'
+    : account.toLowerCase() === ADMIN_USER
+      ? '主要主管帳號 admin 無法收重設信。請改用已綁定的備援主管帳號。'
+      : isSupervisorResetEmail(account)
+        ? '如果你使用的是備援主管帳號，請展開下方選項寄送重設信。'
+        : '老師帳號不會收到重設信，請聯絡主管重設密碼。';
+  emailInput.value = isSupervisorResetEmail(account) ? account : '';
+  document.getElementById('loginResetResult').textContent = '';
+};
+function isSupervisorResetEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !email.toLowerCase().endsWith(AUTH_DOMAIN_SUFFIX);
+}
+window.sendSupervisorReset = async function() {
+  const button = document.getElementById('loginResetSend');
+  if (button.disabled) return;
+  const notice = document.getElementById('loginResetResult');
+  const email = document.getElementById('loginResetEmail').value.trim();
+  if (!isSupervisorResetEmail(email)) {
+    notice.textContent = '請輸入備援主管帳號的真實 Email。老師請聯絡主管。';
+    return;
+  }
+  const sent = '若這個 Email 已綁定備援主管帳號，請到信箱查看重設信（含垃圾郵件）。';
+  button.disabled = true;
+  notice.textContent = '正在處理，請稍候…';
+  try { await sendPasswordResetEmail(auth, email); notice.textContent = sent; }
+  catch (e) {
+    notice.textContent = e.code === 'auth/user-not-found'
+      ? sent : '暫時無法寄出重設信，請稍後再試。';
+  } finally { button.disabled = false; }
 };
 
 // 首次使用：建立主管帳號（admin@bhcs.local）。帳號已存在時 Firebase 會拒絕，之後無法再被搶註冊。
 window.toggleAdminSetup = function(show) {
-  document.getElementById('adminSetupBox').style.display = show ? 'block' : 'none';
+  document.getElementById('adminSetupBox').open = show;
 };
 window.setupAdmin = async function() {
   const p1 = document.getElementById('setupPass').value;
@@ -2974,12 +3001,15 @@ function renderScheduleStatusBanner() {
   const missing = scheduledToday.filter(c => !classesFiledToday.has(c._id) && !filing.legacy.has(c._id));
   const uncertain = scheduledToday.length - filed.length - missing.length;
 
-  const accent = missing.length ? 'var(--red)' : uncertain ? 'var(--yellow)' : 'var(--teal)';
+  // 課表只存星期，不能據此判定各班已下課。以既有 22:00 日誌通報時間做紅色提醒。
+  const late = filingReminderDue(todayIso);
+  const waitingColor = late ? 'var(--red)' : 'var(--muted)';
+  const accent = missing.length ? waitingColor : uncertain ? 'var(--yellow)' : 'var(--teal)';
   banner.innerHTML = `
     <div style="background:var(--surface);border:1px solid var(--border);border-left:3px solid ${accent};border-radius:12px;padding:14px 16px;">
       <div style="font-size:14px;font-weight:700;color:${accent};margin-bottom:10px;">
         ${missing.length
-          ? `今天 ${todayStr}（週${todayWD}）還有 ${missing.length} 班未填，共 ${allScheduled.length} 班有課`
+          ? `今天 ${todayStr}（週${todayWD}）還有 ${missing.length} 班${late?'尚未填寫':'待填'}，共 ${allScheduled.length} 班有課${late?'':'（晚上 10 點後提醒未填）'}`
           : uncertain ? `今天 ${uncertain} 班的舊日誌年份待確認`
           : `✅ 今天（週${todayWD} ${todayStr}）應填的 ${filed.length} 個班級都已填寫${closedToday.length?`，另有 ${closedToday.length} 班停課`:''}`}
       </div>
@@ -2987,8 +3017,8 @@ function renderScheduleStatusBanner() {
       ${missing.length ? `<div style="margin-bottom:6px">
         ${groupByTeacher(missing).map(g => `
           <div style="display:flex;align-items:baseline;gap:8px;padding:5px 0;flex-wrap:wrap">
-            <span style="font-size:13px;font-weight:700;color:var(--red);min-width:76px">${esc(g.teacher)}</span>
-            <span style="font-size:12px;color:var(--red);opacity:.75">${g.classes.length} 班</span>
+            <span style="font-size:13px;font-weight:700;color:${waitingColor};min-width:76px">${esc(g.teacher)}</span>
+            <span style="font-size:12px;color:${waitingColor};opacity:.75">${g.classes.length} 班</span>
             <span style="font-size:12px;color:var(--muted);flex:1;min-width:180px">${g.classes.map(c=>esc(c.name)).join('、')}</span>
           </div>`).join('')}
       </div>` : ''}
@@ -2997,6 +3027,15 @@ function renderScheduleStatusBanner() {
       </div>` : ''}
       ${closedToday.length ? `<div style="margin-top:8px"><span style="font-size:12px;color:var(--muted)">停課：</span>${closedToday.map(x=>`<span style="display:inline-block;background:rgba(255,255,255,.08);color:var(--muted);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700;margin:2px">${esc(x.c.name)}<span style="opacity:.7;font-weight:400">（${esc(x.cl.reason||'停課')}${x.cl.status==='pending'?' · 待確認':''}）</span></span>`).join('')}</div>` : ''}
     </div>`;
+}
+
+function filingReminderDue(day, now=new Date()) {
+  const today = journalTaipeiDate(now.getTime());
+  if (day !== today) return day < today;
+  const hour = Number(new Intl.DateTimeFormat('en-GB',{
+    timeZone:'Asia/Taipei', hour:'2-digit', hourCycle:'h23'
+  }).format(now));
+  return hour >= 22;
 }
 
 window.checkMissingLogs = async function() {
@@ -3028,6 +3067,9 @@ window.checkMissingLogs = async function() {
 
   const filed   = scheduledOnDay.filter(c =>  classesFiledOnDay.has(c._id));
   const missing = scheduledOnDay.filter(c => !classesFiledOnDay.has(c._id) && !filing.legacy.has(c._id));
+  const late=filingReminderDue(dateVal);
+  const waitingColor=late?'var(--red)':'var(--muted)';
+  const waitingBg=late?'rgba(255,107,107,.08)':'rgba(255,255,255,.04)';
   const chip = (c, bg, fg, withTeacher) => `<span style="display:inline-block;background:${bg};color:${fg};border-radius:20px;padding:4px 12px;font-size:13px;font-weight:700;margin:3px">${esc(c.name)}${withTeacher?`<span style="opacity:.7;font-weight:400">（${esc(nameOfT2(c.teacherId))}）</span>`:''}</span>`;
 
   const el = document.getElementById('missingLogsResult');
@@ -3039,9 +3081,9 @@ window.checkMissingLogs = async function() {
     <div style="font-size:13px;color:var(--muted);margin-bottom:12px">${dateVal}（週${weekday}）排課 ${scheduledOnDay.length} 個班級　<span style="opacity:.7">課表：${esc(setForDay?.name||'未設定')}</span></div>
     ${legacyFilingNotice(scheduledOnDay, filing)}
     ${missing.length ? `
-    <div style="background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.2);border-radius:10px;padding:14px;margin-bottom:10px;">
-      <div style="font-size:13px;font-weight:700;color:var(--red);margin-bottom:8px;">❌ 尚未填寫（${missing.length} 個班級）</div>
-      <div>${missing.map(c=>chip(c,'rgba(255,107,107,.2)','var(--red)',true)).join('')}</div>
+    <div style="background:${waitingBg};border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;">
+      <div style="font-size:13px;font-weight:700;color:${waitingColor};margin-bottom:8px;">${late?'尚未填寫':'待填'}（${missing.length} 個班級）</div>
+      <div>${missing.map(c=>chip(c,waitingBg,waitingColor,true)).join('')}</div>
     </div>` : ''}
     ${filed.length ? `
     <div style="background:rgba(86,204,178,.08);border:1px solid rgba(86,204,178,.2);border-radius:10px;padding:14px;">
