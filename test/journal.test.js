@@ -19,7 +19,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await page.selectOption('#journalClassSelect', cid); await page.waitForTimeout(200);
   ok(await visible('#journalForm'), 'journal form shown');
   await page.fill('#fDate', '2026-10-31');
-  await page.locator('#attendanceGrid .att-chip').nth(1).click();   // 乙 → 遲到
+  await page.locator('#attendanceGrid .att-chip').nth(1).getByRole('combobox').selectOption('late');   // 乙 → 遲到
   await page.fill('#fProgress', 'WB p46');
   await page.locator('#teacherClassroomDuty').getByRole('checkbox',{name:'甲',exact:true}).check();
   await page.click('text=☁️ 儲存至雲端'); await page.waitForTimeout(400);
