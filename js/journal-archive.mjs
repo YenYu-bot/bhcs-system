@@ -1,6 +1,6 @@
 // 資料封存面板。由 app 傳入既有服務與畫面回呼，避免循環匯入。
 export function setupJournalArchive({
-  db, collection, getDocs, getDocsFromServer, doc, setDoc, updateDoc, deleteDoc, query, where, limit, runTransaction, getCurrentUser,
+  db, collection, getDocs, getDocsFromServer, getDocFromServer, doc, setDoc, updateDoc, deleteDoc, query, where, limit, runTransaction, getCurrentUser,
   todayISO, esc, journalAction, showToast, showLoading, hideLoading, adminLoadAll, renderTeachers
 }) {
   // ══════════════════════════════════════════════════════════════
@@ -18,8 +18,8 @@ export function setupJournalArchive({
   // ══════════════════════════════════════════════════════════════
   // 📦 資料封存（封存並清空 / 檢視 / 還原 / 下載）
   // ══════════════════════════════════════════════════════════════
-  // 封存不會刪掉資料，而是先複製到 archives / archiveChunks，
-  // 再把原始 collection 清空。之後隨時可以檢視、下載或整批還原。
+  // 支援只封存或封存並清空；備份和清空在同一個有限額的交易內完成。
+  // 還原前核對索引與每個段落，再整批寫回。
   //
   //   archives/{batchId}       封存批次的索引（名稱、時間、各項筆數）
   //   archiveChunks/{docId}    實際內容，JSON 字串分段存放
@@ -269,39 +269,86 @@ export function setupJournalArchive({
     hideLoading();
   };
 
-  const restoreArchive = async function(batchId) {
-    const a = archives.find(x => x._id === batchId);
-    if (!a) return;
-    const cols = Object.keys(a.counts||{}).filter(c => a.counts[c] > 0);
-    const answer = prompt(
-      `還原封存「${a.name}」\n\n` +
-      `將寫回：${cols.join('、')}\n共 ${a.totalDocs} 筆\n\n` +
-      `⚠️ 相同編號的現有資料會被覆蓋。\n` +
-      `確定的話，請輸入「還原」兩個字：`);
-    if (answer !== '還原') { showToast('已取消'); return; }
-
-    showLoading('還原中...');
-    try {
-      const data = await readArchive(batchId);
-      let done = 0;
-      for (const [col, items] of Object.entries(data)) {
-        for (let i = 0; i < items.length; i += 40) {
-          await Promise.all(items.slice(i, i+40).map(item => {
-            const { _id, ...fields } = item;
-            return setDoc(doc(db, col, _id), fields);
-          }));
-          done += Math.min(40, items.length - i);
-          document.getElementById('loadingText').textContent = `還原中 ${done}/${a.totalDocs}...`;
-        }
+  const archiveAllowedCollections = new Set(Object.values(RESET_TARGETS).flatMap(v=>v.cols));
+  const integrityError = reason => new Error('封存資料不完整：'+reason+'。沒有還原任何資料。');
+  function validateRestore(batchId,meta,chunks) {
+    const whole = n=>Number.isSafeInteger(n)&&n>=0;
+    if (!meta || !meta.counts || Object.getPrototypeOf(meta.counts)!==Object.prototype || !whole(meta.totalDocs) || !whole(meta.chunkCount))
+      throw integrityError('封存索引缺少有效的筆數或段數');
+    const counts=Object.entries(meta.counts);
+    if (counts.some(([col,n])=>!archiveAllowedCollections.has(col)||!whole(n)) || counts.reduce((sum,[,n])=>sum+n,0)!==meta.totalDocs)
+      throw integrityError('索引的資料類別或總筆數不符');
+    if (!meta.totalDocs) throw new Error('這份封存沒有可還原的資料。');
+    if (meta.totalDocs>CLEAR_LIMIT) throw new Error('這份封存超過 '+CLEAR_LIMIT+' 筆，不能一次安全還原。沒有寫入資料。');
+    if (chunks.length!==meta.chunkCount || chunks.length>meta.totalDocs)
+      throw integrityError('封存段數和索引不一致');
+    const received=new Map(), sequence=new Set(), seen=new Set(), rows=[];
+    let bytes=0;
+    for(const snap of chunks){
+      const c=snap.data();
+      if(!c||c.batchId!==batchId||!whole(c.seq)||c.seq>=meta.chunkCount||sequence.has(c.seq)||!Object.hasOwn(meta.counts,c.col)||
+         !archiveAllowedCollections.has(c.col)||!whole(c.count)||!c.count||typeof c.data!=='string')
+        throw integrityError('段落的順序、資料類別或筆數不符');
+      sequence.add(c.seq);
+      bytes+=byteSize(c.data);
+      if(bytes>CLEAR_BYTES)throw new Error('封存容量超過安全還原上限。沒有寫入資料。');
+      let items;
+      try {items=JSON.parse(c.data);} catch(e){throw integrityError('有段落無法解析');}
+      if(!Array.isArray(items)||items.length!==c.count)throw integrityError('段落筆數和索引不一致');
+      if (rows.length+items.length>meta.totalDocs)throw integrityError('實際資料比索引多');
+      received.set(c.col,(received.get(c.col)||0)+items.length);
+      for (const item of items) {
+        if(!item||Object.getPrototypeOf(item)!==Object.prototype||typeof item._id!=='string'||!item._id||item._id==='.'||item._id==='..'||item._id.includes('/'))
+          throw integrityError('有資料的編號無效');
+        const {_id,...fields}=item, id=c.col+'/'+_id;
+        if(seen.has(id))throw integrityError('有重複資料編號');
+        seen.add(id); rows.push({ref:doc(db,c.col,_id),fields});
       }
-      await updateDoc(doc(db,'archives',batchId), { cleared:false, restoredAt:Date.now() });
-      showToast(`♻️ 已還原 ${done} 筆`);
-      await adminLoadAll();
-      renderTeachers();
-      await renderResetPanel();
-    } catch(e) { showToast('❌ 還原失敗：'+e.message,'error'); console.error(e); }
-    hideLoading();
+    }
+    if(rows.length!==meta.totalDocs||counts.some(([col,n])=>(received.get(col)||0)!==n))throw integrityError('資料類別或總筆數和索引不一致');
+    return rows;
+  }
+
+  const restoreArchive = async function(batchId) {
+    const owner=getCurrentUser();
+    if(!owner?.isAdmin||archiveBusy)return;
+    archiveBusy=true;
+    showLoading('核對封存完整性…');
+    try {
+      const ref=doc(db,'archives',batchId);
+      const header=await getDocFromServer(ref);
+      if(!header.exists())throw integrityError('找不到封存索引');
+      const meta=header.data();
+      if(Number.isSafeInteger(meta.totalDocs)&&meta.totalDocs>CLEAR_LIMIT)
+        throw new Error('這份封存超過 '+CLEAR_LIMIT+' 筆，不能一次安全還原。沒有寫入資料。');
+      const chunks=(await getDocsFromServer(query(collection(db,'archiveChunks'),where('batchId','==',batchId),limit(CLEAR_LIMIT+1)))).docs;
+      const rows=validateRestore(batchId,meta,chunks);
+      if(getCurrentUser()!==owner) return;
+      const cols=Object.entries(meta.counts).filter(([,n])=>n>0).map(([col])=>col);
+      const answer=prompt('還原封存「'+(meta.name||batchId)+'」\n\n已核對完整，共 '+rows.length+' 筆（'+cols.join('、')+
+        '）。相同編號的現有資料會被覆蓋。確認請輸入「還原」：');
+      if(answer!=='還原'){showToast('已取消');return;}
+      const fingerprint=doc=>JSON.stringify(safeValue(doc.data()));
+      const oldHeader=fingerprint(header), oldChunks=chunks.map(fingerprint);
+      await runTransaction(db,async tx=>{
+        const found=await Promise.all([tx.get(ref),...chunks.map(c=>tx.get(doc(db,'archiveChunks',c.id)))]);
+        if(getCurrentUser()!==owner)throw new Error('登入已變更，沒有還原資料。');
+        if(!found[0].exists()||fingerprint(found[0])!==oldHeader||
+            found.slice(1).some((c,i)=>!c.exists()||fingerprint(c)!==oldChunks[i]))
+          throw integrityError('核對後封存內容有變動');
+        for(const row of rows) tx.set(row.ref,row.fields);
+        tx.update(ref,{cleared:false,restoredAt:Date.now()});
+      });
+      if(getCurrentUser()!==owner)return;
+      showToast('♻️ 已還原 '+rows.length+' 筆');
+      try {await adminLoadAll();renderTeachers();await renderResetPanel();}
+      catch(e){console.warn('還原已完成，畫面更新失敗',e.code);}
+    }catch(e){
+      if(getCurrentUser()===owner)showToast('❌ 還原失敗：'+e.message,'error');
+      console.warn('封存還原未完成',e.code||'restore-aborted');
+    }finally{archiveBusy=false;hideLoading();}
   };
+
 
   const deleteArchive = async function(batchId) {
     const a = archives.find(x => x._id === batchId);
