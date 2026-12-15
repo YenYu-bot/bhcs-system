@@ -1,4 +1,4 @@
-import { planOf, sameFollowupTime, validFollowupPlan } from './followup-plan.mjs?v=20261212-parent-photo';
+import { planOf, sameFollowupTime, validFollowupPlan } from './followup-plan.mjs?v=202612150815';
 
 export function renderFollowupPlanEditor({row,kind,minDay,save,alive,isBusy=()=>false}){
   const before=planOf(row);

@@ -1,6 +1,6 @@
 // Separate from the older photo tasks: a student's evaluation is private to the assignee and supervisors.
 import {addDoc,collection,doc,getDocsFromServer,query,runTransaction,serverTimestamp,where} from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261211-assignment';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
 const C='learningAssignments';
 const activeMounts=new WeakMap();
 const statuses={assigned:'待回報',submitted:'待主管確認',returned:'需補充',reviewed:'已確認'};
