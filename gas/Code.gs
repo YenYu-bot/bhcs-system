@@ -197,12 +197,14 @@ function alertEmail_() {
   return PropertiesService.getScriptProperties().getProperty('ALERT_EMAIL') || Session.getEffectiveUser().getEmail();
 }
 function notifyFailure_(subject, body) {
-  var sentLine = false;
+  var sentLine = false, sentEmail = false;
   try { linePush_('❌ ' + subject + '\n' + String(body).slice(0, 800)); sentLine = true; } catch (e) { Logger.log('LINE 通知失敗：' + e.message); }
   try {
     MailApp.sendEmail({ to: alertEmail_(), subject: '[百宏教室日誌通知] ' + subject,
       body: body + '\n\n（LINE 通知' + (sentLine ? '已送出' : '也失敗') + '）\n腳本：' + ScriptApp.getScriptId() });
+    sentEmail = true;
   } catch (e) { Logger.log('Email 通知失敗：' + e.message); }
+  return sentLine || sentEmail;
 }
 function markSuccess_(iso) { PropertiesService.getScriptProperties().setProperty('LAST_SUCCESS', iso); }
 
@@ -219,15 +221,40 @@ function dailyCheck() {
   }
 }
 
-/** 每晚 23:30：當天的 dailyCheck 沒成功就提醒（觸發器沒裝、授權過期、連 catch 都沒跑到的情況） */
+/** 每晚檢查每日回報及每月電訪。只提醒，不自行重送名單或安裝觸發器。 */
 function healthCheck() {
-  var iso  = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
-  var last = PropertiesService.getScriptProperties().getProperty('LAST_SUCCESS') || '（從未）';
-  if (last === iso) return;
-  var hasTrigger = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyCheck'; });
-  notifyFailure_('今天 ' + iso + ' 的每日檢查沒有成功',
-    '最後一次成功：' + last + '\n每日 22:00 觸發器：' + (hasTrigger ? '已安裝' : '❗ 未安裝，請在 Apps Script 執行 installTrigger') +
-    '\n請到 Apps Script 的「執行記錄」查看原因。');
+  var iso = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  var props = PropertiesService.getScriptProperties();
+  var last = props.getProperty('LAST_SUCCESS');
+  var handlers = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+  var dailyInstalled = handlers.indexOf('dailyCheck') !== -1;
+  var monthlyInstalled = handlers.indexOf('monthlyContactReport') !== -1;
+  if (last !== iso || !dailyInstalled) {
+    notifyFailure_(last !== iso ? '今天 ' + iso + ' 的每日檢查沒有成功' : '每日檢查觸發器未安裝',
+      '最後一次成功：' + (last || '（從未）') + '\n每日 22:00 觸發器：' + (dailyInstalled ? '已安裝' : '未安裝') +
+      '\n請到 Apps Script 的「執行記錄」查看原因。');
+  }
+
+  var monthlyLast = props.getProperty('LAST_MONTHLY_SUCCESS');
+  // 避免上線當天補報已過去的 9 日。9 日晚間確認當日是否完成。
+  var dueToday = Number(iso.slice(8,10)) === CT_MONTHLY_REPORT_DAY;
+  var issue = !monthlyInstalled ? 'trigger' : dueToday && monthlyLast !== iso ? 'delivery' : '';
+  var alertKey = iso.slice(0,7) + ':' + issue;
+  if (!issue) {
+    props.deleteProperty('LAST_MONTHLY_HEALTH_ALERT');
+  } else if (props.getProperty('LAST_MONTHLY_HEALTH_ALERT') !== alertKey) {
+    var subject = issue === 'trigger' ? '每月電訪回報觸發器未安裝' : '今天 ' + iso + ' 的每月電訪未完成名單沒有成功';
+    if (notifyFailure_(subject,
+      '最後一次成功：' + (monthlyLast || '（尚無新版本紀錄）') + '\n每月 9 日 10:00 觸發器：' +
+      (monthlyInstalled ? '已安裝' : '未安裝') + '\n請到 Apps Script 檢查觸發器及執行記錄；若曾部分送達，先確認再補送。')) {
+      props.setProperty('LAST_MONTHLY_HEALTH_ALERT', alertKey);
+    }
+  }
+}
+
+function requiredReportList_(collection, label) {
+  try { return fsList_(collection); }
+  catch (e) { throw new Error(label + '讀取失敗：' + (e.message || e)); }
 }
 
 function dailyCheckCore_() {
@@ -240,16 +267,12 @@ function dailyCheckCore_() {
   var nameOf = {};
   teachers.forEach(function (t) { nameOf[t.userId] = t.name; });
 
-  var classes = [];
-  try {
-    classes = fsList_('classes').filter(function (c) { return !c.archived; });
-  } catch (e) { Logger.log('讀取 classes 失敗：' + e.message); }
+  var classes = requiredReportList_('classes', '班級').filter(function (c) { return !c.archived; });
 
   var resolved = resolveScheduleSet_(iso, classes);
   var schedMap = resolved.classDays;
 
-  var closures = [];
-  try { closures = fsList_('closures'); } catch (e) { Logger.log('讀取 closures 失敗：' + e.message); }
+  var closures = requiredReportList_('closures', '停課資料');
   function closureFor(classId) {
     for (var i = 0; i < closures.length; i++) {
       var c = closures[i];
@@ -279,6 +302,7 @@ function dailyCheckCore_() {
   try {
     todayEntries = fsEntriesByDate_(iso);
     lines.push(studentAbsenceSummary_(iso, todayEntries), '');
+    if (scheduled.length && todayEntries.length >= 500) throw new Error('日誌查詢達筆數上限，不能判定哪些班級尚未填寫。');
   } catch (e) {
     // 有排課時保留原本的失敗告警，不把查詢錯誤誤報成日誌未填。
     if (scheduled.length) throw e;
@@ -338,7 +362,7 @@ function dailyCheckCore_() {
     if (ct) { lines.push(''); lines.push(ct); }
   } catch (e) {
     Logger.log('電訪檢查略過：' + e.message);
-    lines.push(''); lines.push('📞 電訪檢查失敗：' + e.message.slice(0, 120));
+    lines.push(''); lines.push('📞 電訪檢查：無法讀取，請到電訪表核對。');
   }
 
   // 3. 停課
@@ -362,6 +386,7 @@ function dailyCheckCore_() {
     if (overdue) { lines.push(''); lines.push(overdue); }
   } catch (e) {
     Logger.log('任務檢查略過：' + e.message);
+    lines.push(''); lines.push('📸 抽查任務逾期：無法讀取，請到主管頁核對。');
   }
 
   var msg = lines.join('\n');
@@ -640,7 +665,10 @@ function contactSummary_(iso, weekday, nameOf) {
       });
       if (flagged.length > 10) out.push('　…另有 ' + (flagged.length - 10) + ' 筆，請到網站「紀錄」頁查看');
     }
-  } catch (e) { Logger.log('旗標查詢略過：' + e.message); }
+  } catch (e) {
+    Logger.log('旗標查詢略過：' + e.message);
+    out.push('🚩 需主管關注：無法讀取，請到電訪表核對。');
+  }
   return out.join('\n');
 }
 
@@ -661,24 +689,19 @@ function effectiveClassDays_(set, classes) {
 }
 
 function resolveScheduleSet_(iso, classes) {
-  var sets = [];
-  try { sets = fsList_('scheduleSets'); } catch (e) { Logger.log('讀取 scheduleSets 失敗：' + e.message); }
-
-  if (sets.length) {
-    var cfg = null;
-    try {
-      var cfgs = fsList_('scheduleConfig');
-      for (var i = 0; i < cfgs.length; i++) { if (cfgs[i]._id === 'current') cfg = cfgs[i]; }
-    } catch (e) { /* 沒有設定就走自動 */ }
-
-    if (cfg && cfg.mode === 'manual' && cfg.activeSetId) {
-      for (var j = 0; j < sets.length; j++) {
-        if (sets[j]._id === cfg.activeSetId) {
-          return { name: sets[j].name + '（手動指定）', classDays: effectiveClassDays_(sets[j], classes) };
-        }
+  var sets = requiredReportList_('scheduleSets', '課表清單');
+  var configs = requiredReportList_('scheduleConfig', '課表設定');
+  var cfg = configs.filter(function (item) { return item._id === 'current'; })[0];
+  if (cfg && cfg.mode === 'manual') {
+    for (var j = 0; j < sets.length; j++) {
+      if (sets[j]._id === cfg.activeSetId) {
+        return { name: sets[j].name + '（手動指定）', classDays: effectiveClassDays_(sets[j], classes) };
       }
     }
+    throw new Error('手動指定的課表不存在，無法確認今日排課。');
+  }
 
+  if (sets.length) {
     var dated = sets.filter(function (x) {
       if (!x.startDate && !x.endDate) return false;
       return (!x.startDate || x.startDate <= iso) && (!x.endDate || iso <= x.endDate);
@@ -695,9 +718,7 @@ function resolveScheduleSet_(iso, classes) {
   }
 
   var legacy = {};
-  try {
-    fsList_('schedule').forEach(function (d) { legacy[d._id] = d.days || []; });
-  } catch (e) { Logger.log('讀取 schedule 失敗：' + e.message); }
+  requiredReportList_('schedule', '舊版課表').forEach(function (d) { legacy[d._id] = d.days || []; });
   return { name: '常態課表', classDays: effectiveClassDays_({ days: legacy }, classes) };
 }
 
@@ -753,8 +774,10 @@ function monthlyContactReport() {
   var iso = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
   try {
     var msgs = contactMissingReport_(iso);
-    msgs.forEach(function (m) { Logger.log(m); });
+    // 已獲核准的原名單只送 LINE；執行記錄不複寫姓名。
     linePushMany_(msgs);
+    PropertiesService.getScriptProperties().setProperty('LAST_MONTHLY_SUCCESS', iso);
+    Logger.log(iso + ' 每月電訪未完成名單已送出（' + msgs.length + ' 則）');
   } catch (e) {
     Logger.log('monthlyContactReport 失敗：' + e.stack);
     notifyFailure_('每月電訪未完成名單失敗 ' + iso, '錯誤：' + e.message + '\n\n' + (e.stack || ''));
@@ -888,10 +911,11 @@ function testFirestore() {
   Logger.log('✅ 電訪名冊 ' + s.length + ' 位學生');
 }
 
-/** 預覽每月 9 日的電訪未完成名單（只寫執行記錄，不推 LINE） */
+/** 驗證每月名單可以產生：只記錄則數，不寫入姓名、不推 LINE。 */
 function testMonthlyContactPreview() {
-  contactMissingReport_(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'))
-    .forEach(function (m) { Logger.log(m); });
+  var iso = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  var msgs = contactMissingReport_(iso);
+  Logger.log(iso + ' 每月電訪預覽（' + msgs.length + ' 則，未送出）');
 }
 /** 立刻推一次每月電訪未完成名單（會推 LINE） */
 function testMonthlyContactReport() { monthlyContactReport(); }
