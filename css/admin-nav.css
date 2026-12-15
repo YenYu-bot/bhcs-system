@@ -1,0 +1,78 @@
+/* Supervisor only: all three groups stay visible; only the header is sticky. */
+.admin-nav {
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.admin-nav-group {
+  display: grid;
+  grid-template-columns: 122px minmax(0,1fr);
+  gap: 6px;
+  padding: 5px 8px;
+}
+.admin-nav-group + .admin-nav-group { border-top: 1px solid var(--border); }
+.admin-nav-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+  padding-left: 6px;
+}
+.admin-nav-group:has([aria-current]) .admin-nav-heading { color: var(--teal); }
+.admin-nav-links {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0,1fr);
+  gap: 4px;
+}
+.admin-nav .tab {
+  min-height: 44px;
+  padding: 5px 2px;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 14px;
+  white-space: normal;
+  text-wrap: balance;
+  scroll-margin-top: 120px;
+}
+.admin-nav .tab.active {
+  color: var(--teal);
+  background: rgba(86,204,178,.12);
+  border-color: var(--teal);
+}
+.admin-nav #ctFlagBadge {
+  min-height: 44px;
+  font: inherit;
+  font-size: 13px;
+  border: none;
+  border-radius: 8px;
+  padding: 2px 5px;
+  color: #ffacac;
+  background: rgba(255,107,107,.12);
+  cursor: pointer;
+}
+.admin-nav #ctFlagBadge::before { content: '待處理電訪 '; }
+.admin-nav #ctFlagBadge:focus-visible { outline: 2px solid var(--teal); }
+@media(max-width:800px) {
+  #adminPage > .header { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  #adminPage > .header > :last-child { flex-wrap: wrap; }
+  #adminPage > .main { padding: 10px; }
+  .admin-nav-group { grid-template-columns: minmax(0,1fr); gap: 3px; padding: 5px 4px; }
+  .admin-nav-heading { font-size: 13px; }
+  .admin-nav .tab { font-size: 13px; padding: 3px 0; background-color: var(--surface2); }
+  .admin-nav .tab.active { background-color: rgba(86,204,178,.12); }
+  .admin-nav-links { gap: 2px; }
+  .admin-nav .tab > span { display: none; }
+}
+@media(max-width:520px) {
+  #adminPage > .header .admin-badge, #adminPage > .header .brand-sub { display: none; }
+  #adminPage > .header .brand { font-size: 16px; }
+  #adminPage > .header > :last-child { width: 100%; justify-content: space-between; }
+  #adminPage > .header .btn { padding: 7px 8px; }
+}
