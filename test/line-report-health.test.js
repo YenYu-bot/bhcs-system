@@ -35,7 +35,8 @@ function setup(day='2026-12-09'){
   ctx.environmentSummary_=()=> '測試環境區塊';
   ctx.notifyFailure_=(subject,body)=>{notices.push({subject,body});return true;};
   ctx.linePush_=(msg)=>pushes.push(msg);
-  ctx.linePushMany_=(msgs)=>pushes.push(...msgs);
+  state.target='U'+'a'.repeat(32);
+  ctx.prop_=key=>{assert.equal(key,'LINE_TARGET');return state.target;};
   return {state,ctx};
 }
 
@@ -90,8 +91,8 @@ for(const [collection,text] of [
   assert.equal(state.notices.length,1);
   assert.match(state.notices[0].subject,/每月電訪未完成名單沒有成功/);
   assert.equal(state.pushes.length,0,'healthCheck 不會補送正式名單');
-  const intended=Array.from(ctx.contactMissingReport_(state.day));
-  ctx.testMonthlyContactPreview();
+  const intended=Array.from(ctx.monthlyContactBuild_(state.day).messages);
+  ctx.testMonthlyContactSetup();
   assert.equal(state.pushes.length,0);
   assert.equal(state.values.has('LAST_MONTHLY_SUCCESS'),false);
   ctx.monthlyContactReport();
@@ -110,8 +111,19 @@ for(const [collection,text] of [
 {
   const {ctx,state}=setup();
   state.values.set('LAST_SUCCESS',state.day);
-  ctx.linePushMany_=()=>{throw Error('synthetic partial send');};
+  state.rows.ctStudents=Array.from({length:180},(_,i)=>({
+    _id:'s'+i,name:'合成學生'+i+'甲'.repeat(50),teacherIds:['t','t'],sourceClasses:['合成班']
+  }));
+  const report=ctx.monthlyContactBuild_(state.day);
+  assert.equal(report.total,180);
+  assert.ok(report.messages.length>1);
+  assert.ok(report.messages.every(m=>m.length<=4400 && m.includes('合成老師')));
+  ctx.linePush_=msg=>{
+    if(state.pushes.length) throw Error('synthetic partial send');
+    state.pushes.push(msg);
+  };
   assert.throws(()=>ctx.monthlyContactReport(),/synthetic partial send/);
+  assert.equal(state.pushes.length,1);
   assert.equal(state.values.has('LAST_MONTHLY_SUCCESS'),false);
   ctx.notifyFailure_=()=>false;
   ctx.healthCheck();
@@ -122,5 +134,51 @@ for(const [collection,text] of [
   state.values.set('LAST_SUCCESS',state.day);
   ctx.healthCheck();
   assert.equal(state.notices.length,0,'不追報新版上線前已過期的月報');
+}
+for(const day of ['2026-12-08','2026-12-10']){
+  const {ctx,state}=setup(day);
+  ctx.fsList_=()=>assert.fail('非 9 日不應讀取名冊');
+  assert.throws(()=>ctx.monthlyContactReport(),/每月 9 日/);
+  assert.equal(state.pushes.length,0);
+  assert.equal(state.values.has('LAST_MONTHLY_SUCCESS'),false);
+}
+for(const target of ['', 'C'+'b'.repeat(32), 'R'+'d'.repeat(32), 'U123', 'U'+'z'.repeat(32)]){
+  const {ctx,state}=setup();
+  state.target=target;
+  ctx.fsList_=()=>assert.fail('非一對一不應讀取名冊');
+  assert.throws(()=>ctx.monthlyContactReport(),/一對一/);
+  assert.equal(state.pushes.length,0);
+  assert.equal(state.values.has('LAST_MONTHLY_SUCCESS'),false);
+}
+{
+  const {ctx,state}=setup('2027-01-09');
+  state.rows.ctStudents.push({_id:'off',name:'已停用學生',teacherIds:['t'],active:false});
+  state.rows.ctStudents[0].classTeachers={'指定班':'t'};
+  ctx.fsContactsBetween_=(from,to)=>{
+    assert.equal(from,'2026-12-11');
+    assert.equal(to,'2027-01-09');
+    return [];
+  };
+  ctx.monthlyContactReport();
+  assert.equal(state.pushes.length,1);
+  assert.match(state.pushes[0],/2026-12-11～2027-01-10/);
+  assert.match(state.pushes[0],/【指定班】合成學生/);
+  assert.doesNotMatch(state.pushes[0],/已停用學生/);
+}
+{
+  const {ctx}=setup();
+  const deleted=[],created=[];
+  ctx.ScriptApp.deleteTrigger=t=>deleted.push(t.getHandlerFunction());
+  ctx.ScriptApp.newTrigger=name=>{
+    const builder={
+      timeBased:()=>builder,atHour:()=>builder,nearMinute:()=>builder,everyDays:()=>builder,
+      inTimezone:tz=>{assert.equal(tz,'Asia/Taipei');return builder;},
+      create:()=>created.push(name)
+    };
+    return builder;
+  };
+  ctx.installTrigger();
+  assert.deepEqual(deleted,['dailyCheck','healthCheck']);
+  assert.deepEqual(created,['dailyCheck','healthCheck']);
 }
 console.log('line-report-health.test OK');
