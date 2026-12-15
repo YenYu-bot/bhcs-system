@@ -1,5 +1,5 @@
 import { stageClassPromotion } from './class-promotion.mjs?v=202612150815';
-import {setupJournalArchive} from './journal-archive.mjs?v=202612150815';
+import {setupJournalArchive} from './journal-archive.mjs?v=20261215-homework-reminder-r1';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
@@ -14,12 +14,12 @@ import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} 
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=202612150815';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202612150815';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261215-homework-reminder-r1';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202612150815';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=202612150815';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202612150815';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261215-homework-reminder-r1';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -315,7 +315,7 @@ async function enterApp(user) {
     if (t.mustChangePassword) { showForcePasswordModal(); }
     const owner=currentUser;
     teacherRosterPending=loadClasses();
-    teacherRosterPending.then(()=>{if(currentUser===owner)void loadTeacherToday();});
+    teacherRosterPending.then(()=>{if(currentUser===owner){void loadTeacherToday();void checkHomeworkNotice(owner);}});
   } catch(e) {
     hideLoading();
     console.error(e);
@@ -352,6 +352,7 @@ window.logout = async function() {
   setTeacherMore(false);renderTeacherToday();
   adminJournalHistory = null; adminFilingCheck++;
   resetAssignmentNotice();
+  resetHomeworkNotice();
   document.getElementById('teacherTaskList').replaceChildren();
   closures = []; editingJournal = null; _lastSelectedClassId = null; invalidateCache();
   if (window.ctResetState) window.ctResetState();
@@ -682,6 +683,86 @@ async function writeQuiz(classId,header,rows,revision,user,alive=()=>true,proof=
     if(proof)tx.set(tutoringProofRef(classId,header.week,proof.position,revision+1),{image:proof.image});
   });
 }
+const homeworkNoticeCooldown=15*60*1000;
+const homeworkNoticeLifetime=7*86400000;
+let homeworkNoticeTicket=0;
+function homeworkStamp(value){
+  const n=typeof value==='number'?value:value?.toMillis?.();
+  return Number.isFinite(n)&&n>0?n:0;
+}
+function pendingHomeworkQuery(id){
+  return query(collection(db,'homeworkFollowups'),where('classId','==',id),where('status','==','pending'));
+}
+function resetHomeworkNotice(){
+  homeworkNoticeTicket++;
+  document.getElementById('teacherHomeworkNotice').hidden=true;
+  document.getElementById('teacherHomeworkNoticeText').textContent='';
+}
+function showHomeworkNotice(count,failures){
+  const root=document.getElementById('teacherHomeworkNotice');
+  root.hidden=!count&&!failures;
+  document.getElementById('teacherHomeworkNoticeText').textContent=count
+    ? '主管提醒：還有 '+count+' 筆缺繳作業待處理。'+(failures?' 部分班級暫時無法核對。':'')
+    : failures?'主管的作業提醒暫時無法核對。':'';
+}
+function isRemindedHomework(cls,row,user){
+  const at=homeworkStamp(cls.homeworkReminder?.at);
+  const created=homeworkStamp(row.createdAt);
+  return cls.teacherId===user.id&&cls.homeworkReminder?.teacherId===user.id&&at>0
+    &&Date.now()-at<homeworkNoticeLifetime&&row.classId===cls._id&&row.status==='pending'&&(!created||created<=at);
+}
+async function checkHomeworkNotice(user){
+  resetHomeworkNotice();
+  const ticket=homeworkNoticeTicket;
+  const active=()=>currentUser===user&&ticket===homeworkNoticeTicket;
+  if(!active()||user.isAdmin||rosterLoadState!=='ready')return;
+  const classes=myClasses.filter(c=>!c.archived&&c.teacherId===user.id&&c.homeworkReminder?.teacherId===user.id&&Date.now()-homeworkStamp(c.homeworkReminder.at)<homeworkNoticeLifetime);
+  let count=0,failures=0;
+  await forDashboardReads(classes,active,async cls=>{
+    try {
+      const snap=await getDocsFromServer(pendingHomeworkQuery(cls._id));
+      if(snap.metadata?.fromCache||snap.metadata?.hasPendingWrites)throw Error('unconfirmed');
+      count+=snap.docs.filter(d=>isRemindedHomework(cls,d.data(),user)).length;
+    } catch {failures++;}
+  });
+  if(active())showHomeworkNotice(count,failures);
+}
+document.getElementById('teacherHomeworkNoticeOpen').onclick=()=>document.getElementById('teacherStudentDashboardTab').click();
+async function remindHomeworkTeacher(user,teacherId,ids,active){
+  const result={sent:0,skipped:0,failed:0,sentIds:[]};
+  for(const classId of new Set(ids)){
+    if(currentUser!==user||!active())break;
+    try{
+      const source=await getDocsFromServer(pendingHomeworkQuery(classId));
+      if(source.metadata?.fromCache||source.metadata?.hasPendingWrites)throw Error('unconfirmed');
+      if(source.empty){result.skipped++;continue;}
+      const sent=await runTransaction(db,async tx=>{
+        const ref=doc(db,'classes',classId);
+        const snap=await tx.get(ref), cls=snap.exists()?snap.data():null;
+        if(currentUser!==user||!active()||!cls||cls.archived||cls.teacherId!==teacherId)return false;
+        if(cls.homeworkReminder?.teacherId===teacherId&&Date.now()-homeworkStamp(cls.homeworkReminder.at)<homeworkNoticeCooldown)return false;
+        for(const d of source.docs){
+          const fresh=await tx.get(doc(db,'homeworkFollowups',d.id));
+          if(fresh.exists()&&fresh.data().status==='pending'&&fresh.data().classId===classId){
+            if(currentUser!==user||!active())return false;
+            tx.update(ref,{homeworkReminder:{teacherId,at:serverTimestamp()}});
+            return true;
+          }
+        }
+        return false;
+      });
+      if(sent){
+        result.sent++;result.sentIds.push(classId);
+        if(currentUser===user){
+          const cls=allClasses.find(c=>c._id===classId&&c.teacherId===teacherId);
+          if(cls)cls.homeworkReminder={teacherId,at:Date.now()};
+        }
+      }else result.skipped++;
+    }catch{result.failed++;}
+  }
+  return result;
+}
+
 async function visibleDashboardClasses(user,today) {
   const c=collection(db,'classes');
   const snapshots=await Promise.all([
@@ -703,7 +784,7 @@ async function forDashboardReads(values,alive,run) {
 }
 async function loadStudentTasks(user,today,alive) {
   const classes=await visibleDashboardClasses(user,today);
-  const items=[], weeks=[];let failures=0,makeupStart=null,makeupStatus='inactive';
+  const items=[], weeks=[];let failures=0,homeworkFailures=0,makeupStart=null,makeupStatus='inactive';
   if(classes.length&&alive()){
     try{
       makeupStart=await getMakeupLaunchDate(db);
@@ -712,14 +793,13 @@ async function loadStudentTasks(user,today,alive) {
   }
   await forDashboardReads(classes,alive,async cls=>{
     try{
-      const q=query(collection(db,'homeworkFollowups'),where('classId','==',cls._id),where('status','==','pending'));
-      for(const d of (await getDocsFromServer(q)).docs){
+      for(const d of (await getDocsFromServer(pendingHomeworkQuery(cls._id))).docs){
         const row=d.data();
         if(row.classId!==cls._id||row.status!=='pending')continue;
         items.push({key:'hw:'+d.id,id:d.id,classId:cls._id,className:cls.name||'未命名班級',student:row.student,
-          type:'homework',date:row.date,detail:row.action==='test'?'留班寫考卷':'留班罰寫',...planOf(row)});
+          type:'homework',date:row.date,reminded:isRemindedHomework(cls,row,user),detail:row.action==='test'?'留班寫考卷':'留班罰寫',...planOf(row)});
       }
-    }catch{failures++;}
+    }catch{failures++;homeworkFailures++;}
     if(!alive())return;
     if(makeupStart){
       try{items.push(...await loadMakeupTasks(db,cls,alive,makeupStart));}
@@ -745,6 +825,7 @@ async function loadStudentTasks(user,today,alive) {
       }
     }catch{failures++;}
   });
+  if(alive()&&!homeworkFailures){homeworkNoticeTicket++;showHomeworkNotice(items.filter(item=>item.reminded).length,0);}
   return {items,failures,classCount:classes.length,makeupStatus};
 }
 function dashboardStale(){
@@ -1496,6 +1577,7 @@ window.teacherRefresh = async function() {
     teacherRosterPending=loadClasses();
     await teacherRosterPending;
     if(currentUser!==user)return;
+    void checkHomeworkNotice(user);
     const full=['history','report'].find(name=>document.getElementById('tab-'+name).style.display==='block');
     // A visible full-history view refreshes only that dataset. The journal tab
     // must re-check today's schedule and classes next time it is opened.
@@ -2297,7 +2379,9 @@ function showAdminTodo() {
           .filter(x => x.status === 'pending' && typeof x.classId === 'string' && typeof x.student === 'string' && validJournalISO(x.date))
           .map(x => {
             const cls = allClasses.find(c => c._id === x.classId);
-            return { id:x.id, classId:x.classId, student:x.student, date:x.date,
+            const teacher = cls && !cls.archived ? teachers.find(t=>t.userId===cls.teacherId) : null;
+            return { id:x.id, classId:x.classId, student:x.student, date:x.date, reminderTeacherId:teacher?.userId||'',
+              remindedAt:cls?.homeworkReminder?.teacherId===teacher?.userId?homeworkStamp(cls?.homeworkReminder?.at):0,
               className: cls ? (cls.name || x.classId) + (cls.archived ? '（已封存）' : '') : '未能辨識的班級',
               teacher: cls ? nameOfT(cls.teacherId) : '', detail: x.action === 'test' ? '留班寫考卷' : '留班罰寫' };
           });
@@ -2315,6 +2399,7 @@ function showAdminTodo() {
       }
     },
     actions: {
+      remindHomework: (id, classes, alive) => remindHomeworkTeacher(user,id,classes,alive),
       reviewClosure: (id, status) => window.reviewClosure(id, status),
       resolveFlag: async id => {
         await updateDoc(doc(db,'contacts',id), { flagResolvedAt:Date.now(), flagResolvedBy:user.id });

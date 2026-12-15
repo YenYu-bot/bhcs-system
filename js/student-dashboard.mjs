@@ -108,6 +108,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     const li=el('li','','sd-task');
     const main=el('div','','sd-info');
     main.append(el('strong',task.student),el('span',task.className,'sd-class'));
+    if(task.reminded)main.append(el('span','主管提醒','tag tag-yellow'));
     li.append(main,el('p',(task.type==='homework'?'登記日期 ':task.type==='makeup'?'原缺課日 ':'小考日期 ')+task.date+(task.detail?' · '+task.detail:''),'sd-note'));
     if(task.type==='makeup'){
       li.append(el('p',task.actionDate?'補課日期｜'+task.actionDate:'待登記補課日期','sd-due'),makeupControls(task));

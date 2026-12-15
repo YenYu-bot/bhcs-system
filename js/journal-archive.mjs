@@ -302,6 +302,7 @@ export function setupJournalArchive({
           throw integrityError('有資料的編號無效');
         const {_id,...fields}=item, id=c.col+'/'+_id;
         if(seen.has(id))throw integrityError('有重複資料編號');
+        if(c.col==='classes')delete fields.homeworkReminder; // 還原班級，不重發舊催繳提醒。
         seen.add(id); rows.push({ref:doc(db,c.col,_id),fields});
       }
     }

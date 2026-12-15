@@ -120,12 +120,23 @@ service cloud.firestore {
 
     match /classes/{id} {
       allow read: if isStaff();
-      allow create: if (isAdmin() && validClassExemptions(request.resource.data)) || (isTeacher() && request.resource.data.teacherId == me()
+      allow create: if (isAdmin() && validClassExemptions(request.resource.data) && !request.resource.data.keys().hasAny(['homeworkReminder'])) || (isTeacher() && request.resource.data.teacherId == me()
         && request.resource.data.get('archived', false) == false
-        && !request.resource.data.keys().hasAny(['archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt']));
-      allow update: if (isAdmin() && validClassExemptions(request.resource.data)) || (isTeacher()
+        && !request.resource.data.keys().hasAny(['archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt', 'homeworkReminder']));
+      function validHomeworkReminderEdit() {
+        let next = request.resource.data.get('homeworkReminder', null);
+        let old = resource.data.get('homeworkReminder', {});
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['homeworkReminder'])
+          || !request.resource.data.keys().hasAny(['homeworkReminder']) // 還原班級資料時不還原過期提醒
+          || (next is map && next.keys().hasOnly(['teacherId','at'])
+            && next.teacherId == resource.data.teacherId && next.teacherId == request.resource.data.teacherId
+            && resource.data.get('archived',false) == false && request.resource.data.get('archived',false) == false
+            && next.at == request.time
+            && (old.get('teacherId','') != next.teacherId || old.at + duration.value(15,'m') <= request.time));
+      }
+      allow update: if (isAdmin() && validClassExemptions(request.resource.data) && validHomeworkReminderEdit()) || (isTeacher()
         && resource.data.get('archived', false) == false
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt', 'homeworkReminder'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['name', 'subject']) ||
             (classroomDutyExemption(resource.data) == classroomDutyExemption(request.resource.data)
              && weeklyQuizExemption(resource.data) == weeklyQuizExemption(request.resource.data)))
