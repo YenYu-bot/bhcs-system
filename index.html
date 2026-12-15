@@ -348,8 +348,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-class-archive"></script>
-<script type="module" src="js/contacts.js?v=20261215-class-archive"></script>
+<script type="module" src="js/app.js?v=20261215-admin-journal-window"></script>
+<script type="module" src="js/contacts.js?v=20261215-admin-journal-window"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -510,6 +510,11 @@
       <button class="tab" onclick="adminSwitchTab('quiz',this)">📝 每週小考</button>
       <button class="tab" onclick="adminSwitchTab('homework',this)">📒 未繳交作業</button>
     </div>
+
+    <aside id="adminJournalScope" class="card" hidden style="padding:12px">
+      <span id="adminJournalScopeText" role="status"></span>
+      <button type="button" id="loadFullJournalHistory" class="btn btn-ghost btn-sm" onclick="loadFullJournalHistory()">載入完整歷史（含舊日誌）</button>
+    </aside>
 
     <div id="admin-tab-quiz" style="display:none"><div id="adminWeeklyQuiz"></div></div>
 
@@ -1016,6 +1021,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-class-archive"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-admin-journal-window"></script>
 </body>
 </html>
