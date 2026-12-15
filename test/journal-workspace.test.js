@@ -39,6 +39,12 @@ const {launch}=require('./helpers');
         await teacherNav.getByRole('button',{name:/填寫日誌/}).click();
         await entry.waitFor();
       }
+      const todayLeave=today.getByRole('link',{name:/請假：送假單/});
+      assert.ok(await todayLeave.isVisible(),'leave tile visible on the first screen without opening more');
+      assert.equal(await todayLeave.getAttribute('href'),'https://bhcs-leave.web.app/');
+      assert.equal(await todayLeave.getAttribute('target'),'_blank');
+      const tileTop=(await todayLeave.boundingBox()).y;
+      assert.ok(tileTop<844,'leave tile above the fold');
       if(width===390)await h.revealTeacherMore();
       const leave=page.getByRole('link',{name:'員工請假（另開分頁）'});
       assert.ok(await leave.isVisible());
