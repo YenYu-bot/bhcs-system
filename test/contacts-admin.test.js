@@ -11,15 +11,16 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await page.fill('#ctImportTextArea', '吳冠誼 0986396505 0989992551\n卓泰合 0921555913\n卓泰均 0921555913\n洪語喬 0978152732');
   await page.click('text=解析文字'); await page.waitForTimeout(200);
   eq(await page.locator('#ctImportPreview tbody tr').count(), 4, 'preview rows');
-  await page.locator('#ctImportPreview select').selectOption('bhcst0010');
+  await page.locator('#ctImportPreview .ct-import-teacher').selectOption('bhcst0010');
   await page.click('text=✅ 匯入勾選的學生'); await page.waitForTimeout(400);
   includes(await toast(), '新增 4、合併 0');
   await page.click('#ctSubTabs >> text=📥 匯入名冊'); await page.waitForTimeout(200);
   await page.fill('#ctImportTextClass', '國小-英文班');
   await page.fill('#ctImportTextArea', '吳冠誼 0986396505\n吳冠誼 0911111111\n陳冠穎 0982933101');
   await page.click('text=解析文字'); await page.waitForTimeout(200);
-  eq(await page.locator('#ctImportPreview tbody .tag').allTextContents(), ['合併既有', '同名不同電話 → 新建', '新增'], 'merge statuses');
-  await page.locator('#ctImportPreview select').selectOption('bhcst0001');
+  eq(await page.locator('#ctImportPreview tbody .tag').allTextContents(), ['合併既有', '待確認：同名學生', '新增'], 'merge statuses');
+  await page.locator('#ctImportPreview .ct-import-teacher').selectOption('bhcst0001');
+  await page.locator('#ctImportPreview .ct-import-decision').selectOption('new');
   await page.click('text=✅ 匯入勾選的學生'); await page.waitForTimeout(400);
   includes(await toast(), '新增 2、合併 1');
   let S = await t.store();
@@ -87,7 +88,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await page.fill('#ctImportTextClass', '國小-全科班-一年級');
   await page.fill('#ctImportTextArea', '吳冠誼 0986396505\n新同學 0955555555');
   await page.click('text=解析文字'); await page.waitForTimeout(200);
-  await page.locator('#ctImportPreview select').selectOption('bhcst0010');
+  await page.locator('#ctImportPreview .ct-import-teacher').selectOption('bhcst0010');
   await page.check('#ctImportReplace');
   await page.click('text=✅ 匯入勾選的學生'); await page.waitForTimeout(500);
   includes(await toast(), '移除班別 3');
