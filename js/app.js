@@ -1,7 +1,7 @@
-import { stageClassPromotion } from './class-promotion.mjs?v=20261215-promote-atomic';
-import {setupJournalArchive} from './journal-archive.mjs?v=20261215-archive-restore-safe';
-import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=20261212-parent-photo';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261212-parent-photo';
+import { stageClassPromotion } from './class-promotion.mjs?v=202612150815';
+import {setupJournalArchive} from './journal-archive.mjs?v=202612150815';
+import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 靜態按鈕保留既有介面；動態事件的文字與 ID 以資料傳入，不拼接事件程式碼。
@@ -9,17 +9,17 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFromServer, getDoc, getDocFromServer, doc, updateDoc, deleteDoc, setDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
-import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261215-class-exemptions2';
-import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=20261215-class-exemptions2';
-import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261215-class-exemptions2';
-import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261215-class-exemptions2';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261212-parent-photo';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261212-followup-parent-photo';
-import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=20261212-makeup-date';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261205-clean-workdays';
-import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261211-assignment';
-import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261211-assignment';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261208-admin-todo';
+import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=202612150815';
+import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
+import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
+import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=202612150815';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202612150815';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202612150815';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=202612150815';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202612150815';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -119,6 +119,32 @@ function normAtt(v) {
   if (v === true  || v === 'present') return 'present';
   if (v === false || v === 'absent')  return 'absent';
   return ATT_STATES.includes(v) ? v : 'present';
+}
+
+// Keep report counts compatible with boolean records, without treating leave,
+// late, blank, or partial homework as absence or missing homework.
+function journalStatusTotals(records) {
+  const counts={absent:0, sick:0, leave:0, late:0, missing:0, partial:0};
+  for (const e of records) {
+    const marks=e.attendance||{};
+    for (const raw of Object.values(marks)) {
+      const state=normAtt(raw);
+      if (state!=='present') counts[state]++;
+    }
+    for (const [student,raw] of Object.entries(e.homework||{})) {
+      if (!journalParticipationApplies(marks,student)) continue;
+      const state=hwVal(raw);
+      if(state!=='good')counts[state]++;
+    }
+  }
+  return counts;
+}
+
+function journalClassReportKey(e) {
+  if (e.classId) return 'id:'+e.classId;
+  if (!e.className) return '';
+  // Without a class ID we cannot prove an old record belongs to a current class.
+  return 'legacy:'+JSON.stringify([e.className,e.teacherId || e.teacherName || '']);
 }
 
 // Get all exam scores for a student from an entry (handles both old e.scores and new e.exams)
@@ -396,20 +422,47 @@ window.submitForcePassword = async function() {
   hideLoading();
 };
 // 忘記密碼：只有真實 Email（備援主管帳號）收得到重設信；老師帳號是合成信箱，由主管重設
-window.forgotPassword = async function() {
-  const v = prompt('請輸入你的登入 Email（僅主管備援帳號適用；老師請聯絡主管重設密碼）：');
-  if (!v) return;
-  const email = v.trim();
-  if (!email.includes('@') || email.endsWith(AUTH_DOMAIN_SUFFIX)) { showToast('老師帳號無法自行重設，請聯絡主管','error'); return; }
-  showLoading('寄送中...');
-  try { await sendPasswordResetEmail(auth, email); showToast('📧 若此 Email 有主管帳號，重設信已寄出'); }
-  catch(e) { showToast('❌ '+authErrMsg(e),'error'); }
-  hideLoading();
+window.forgotPassword = function() {
+  const account = document.getElementById('loginUser').value.trim();
+  const panel = document.getElementById('loginResetBox');
+  const emailInput = document.getElementById('loginResetEmail');
+  panel.hidden = false;
+  document.getElementById('loginResetToggle').setAttribute('aria-expanded', 'true');
+  document.getElementById('loginResetHelp').textContent = !account
+    ? '忘了登入帳號或密碼？老師請聯絡主管。只有綁定真實 Email 的備援主管帳號可以收重設信。'
+    : account.toLowerCase() === ADMIN_USER
+      ? '主要主管帳號 admin 無法收重設信。請改用已綁定的備援主管帳號。'
+      : isSupervisorResetEmail(account)
+        ? '如果你使用的是備援主管帳號，請展開下方選項寄送重設信。'
+        : '老師帳號不會收到重設信，請聯絡主管重設密碼。';
+  emailInput.value = isSupervisorResetEmail(account) ? account : '';
+  document.getElementById('loginResetResult').textContent = '';
+};
+function isSupervisorResetEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !email.toLowerCase().endsWith(AUTH_DOMAIN_SUFFIX);
+}
+window.sendSupervisorReset = async function() {
+  const button = document.getElementById('loginResetSend');
+  if (button.disabled) return;
+  const notice = document.getElementById('loginResetResult');
+  const email = document.getElementById('loginResetEmail').value.trim();
+  if (!isSupervisorResetEmail(email)) {
+    notice.textContent = '請輸入備援主管帳號的真實 Email。老師請聯絡主管。';
+    return;
+  }
+  const sent = '若這個 Email 已綁定備援主管帳號，請到信箱查看重設信（含垃圾郵件）。';
+  button.disabled = true;
+  notice.textContent = '正在處理，請稍候…';
+  try { await sendPasswordResetEmail(auth, email); notice.textContent = sent; }
+  catch (e) {
+    notice.textContent = e.code === 'auth/user-not-found'
+      ? sent : '暫時無法寄出重設信，請稍後再試。';
+  } finally { button.disabled = false; }
 };
 
 // 首次使用：建立主管帳號（admin@bhcs.local）。帳號已存在時 Firebase 會拒絕，之後無法再被搶註冊。
 window.toggleAdminSetup = function(show) {
-  document.getElementById('adminSetupBox').style.display = show ? 'block' : 'none';
+  document.getElementById('adminSetupBox').open = show;
 };
 window.setupAdmin = async function() {
   const p1 = document.getElementById('setupPass').value;
@@ -1677,6 +1730,51 @@ window.delEntry = async function(i) {
 };
 
 // ── REPORT ──
+
+// ── REPORT PRINT SNAPSHOTS ──
+// 班級/學生（老師端與主管端）共用列印區，列印內容必須綁定該模式最後一次成功產生的快照，
+// 不能讀共用 printArea 的現值（會印到另一模式）。條件變更/無資料/失敗/載入中一律失效。
+const reportPrintState = {}; // outputId -> {seq, key, printHtml}
+function reportParamsKey(outputId) {
+  const v = id => document.getElementById(id)?.value ?? '';
+  const c = id => document.getElementById(id)?.checked ? '1' : '0';
+  if (outputId === 'reportOutput')
+    return ['class', v('reportStart'), v('reportEnd'),
+      [...document.querySelectorAll('#reportClassList input:checked')].map(x=>x.value).sort().join(','),
+      c('rptAttendance'), c('rptHomework'), c('rptScores')].join('|');
+  if (outputId === 'studentReportOutput')
+    return ['student', v('studentSearchInput').trim(), v('studentReportStart'), v('studentReportEnd')].join('|');
+  if (outputId === 'adminStudentOutput')
+    return ['adminStudent', v('adminStudentInput').trim(), v('adminStudentStart'), v('adminStudentEnd')].join('|');
+  if (outputId === 'classReportOutput')
+    return ['adminClass', v('classReportSelect'), v('classReportStart'), v('classReportEnd')].join('|');
+  return outputId;
+}
+function beginReport(outputId) {
+  const seq = (reportPrintState[outputId]?.seq || 0) + 1;
+  reportPrintState[outputId] = {seq, key:null, printHtml:null};
+  return seq;
+}
+function commitReport(outputId, seq, printHtml) {
+  const st = reportPrintState[outputId];
+  if (!st || st.seq !== seq) return false; // 晚回來的舊查詢不得覆蓋新預覽
+  st.key = reportParamsKey(outputId);
+  st.printHtml = printHtml;
+  return true;
+}
+window.invalidateReport = function(outputId) { beginReport(outputId); };
+function printReportSnapshot(outputId, areaId) {
+  const st = reportPrintState[outputId];
+  if (!st?.printHtml || st.key !== reportParamsKey(outputId)) {
+    showToast('請先依目前條件重新產生報表再列印','error'); return;
+  }
+  const pa = document.getElementById(areaId);
+  pa.innerHTML = st.printHtml;
+  pa.style.display = 'block';
+  window.print();
+  setTimeout(()=>pa.style.display='none',1000);
+}
+
 window.switchReportMode = function(mode) {
   const isClass = mode==='class';
   document.getElementById('reportModeClass').style.display   = isClass ? 'block':'none';
@@ -1696,6 +1794,7 @@ function renderReportClassList() {
     </label>`).join('');
 }
 window.toggleClassCheck = function(id) {
+  invalidateReport('reportOutput');
   const el = document.getElementById('cc_'+id);
   const cb = el.querySelector('input');
   el.classList.toggle('checked', cb.checked);
@@ -1712,6 +1811,7 @@ function renderStudentQuickPick() {
 }
 window.selectStudent = function(name) { document.getElementById('studentSearchInput').value=name; generateStudentReport(); };
 window.onStudentInputChange = function() {
+  invalidateReport('studentReportOutput');
   const q = document.getElementById('studentSearchInput').value.trim();
   document.querySelectorAll('#studentQuickPick button').forEach(b => { b.style.display=(!q||b.textContent.includes(q))?'':'none'; });
 };
@@ -1774,6 +1874,7 @@ function legacyFilingNotice(classes, status) {
 }
 
 window.generateReport = function() {
+  const seq = beginReport('reportOutput');
   const startStr = document.getElementById('reportStart').value;
   const endStr   = document.getElementById('reportEnd').value;
   if (startStr && endStr && startStr > endStr) { showToast('起日不能晚於迄日','error'); return; }
@@ -1824,7 +1925,7 @@ window.generateReport = function() {
     html += `</div><hr style="border-color:var(--border);margin:20px 0">`;
   });
 
-  document.getElementById('printArea').innerHTML = `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff;">${html}</div>`;
+  if (!commitReport('reportOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff;">${html}</div>`)) return;
   outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast('✅ 報表已產生');
@@ -1896,6 +1997,7 @@ function buildScoreTable(scoreEntries, students) {
 }
 
 window.generateStudentReport = function() {
+  const seq = beginReport('studentReportOutput');
   const name = document.getElementById('studentSearchInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
   const startDate = document.getElementById('studentReportStart').value;
@@ -1966,18 +2068,14 @@ window.generateStudentReport = function() {
     html+=`</tbody></table></div></div>`;
   });
 
-  document.getElementById('printArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
+  if (!commitReport('studentReportOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`)) return;
   outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   outEl.classList.add('show');
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆記錄`);
 };
 
 window.printReport = function(outputId='reportOutput') {
-  const el = document.getElementById(outputId);
-  if (!el||!el.classList.contains('show')) { showToast('請先產生報表','error'); return; }
-  document.getElementById('printArea').style.display='block';
-  window.print();
-  setTimeout(()=>document.getElementById('printArea').style.display='none',1000);
+  printReportSnapshot(outputId, 'printArea');
 };
 
 // ── ADMIN ──
@@ -2232,16 +2330,16 @@ function showAdminTodo() {
 }
 
 function adminRenderOverview() {
-  const totalAbsent  = allEntries.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>!v).length,0);
-  const totalHwMiss  = allEntries.reduce((a,e)=>a+Object.entries(e.homework||{}).filter(([s,v])=>journalParticipationApplies(e.attendance,s) && v===false).length,0);
+  const {absent, leave, sick, missing} = journalStatusTotals(allEntries);
   document.getElementById('summaryGrid').innerHTML=`
     <div class="summary-card"><div class="summary-num" style="color:var(--teal)">${allEntries.length}</div><div class="summary-lbl">日誌總數</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${teachers.length}</div><div class="summary-lbl">老師</div></div>
     <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${allClasses.filter(c=>!c.archived).length}</div><div class="summary-lbl">班級</div></div>
-    <div class="summary-card"><div class="summary-num" style="color:var(--red)">${totalAbsent}</div><div class="summary-lbl">累計缺席</div></div>
-    <div class="summary-card"><div class="summary-num" style="color:var(--yellow)">${totalHwMiss}</div><div class="summary-lbl">累計未繳</div></div>`;
+    <div class="summary-card"><div class="summary-num" style="color:var(--red)">${absent}</div><div class="summary-lbl">缺席（曠課）</div></div>
+    <div class="summary-card"><div class="summary-num" style="color:var(--yellow)">${missing}</div><div class="summary-lbl">未繳作業</div></div>
+    <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${leave+sick}</div><div class="summary-lbl">請假（事假／病假）</div></div>`;
   if(adminJournalState().result!=='ready') {
-    for(const card of [0,3,4])document.querySelectorAll('#summaryGrid .summary-num')[card].textContent='—';
+    for(const card of [0,3,4,5])document.querySelectorAll('#summaryGrid .summary-num')[card].textContent='—';
   }
   document.getElementById('recentList').innerHTML = adminJournalState().result!=='ready' ? '<p>日誌尚未確認，請重試。</p>' : allEntries.slice(0,8).map((e,i)=>adminEntryCard(e,'r'+i)).join('') || '<div class="empty"><div class="empty-icon">📭</div><div>尚無日誌</div></div>';
   // Show today's schedule status in overview
@@ -2260,23 +2358,34 @@ function adminPopulateFilters() {
 async function populateClassReportSelect() {
   const sel = document.getElementById('classReportSelect');
   if (!sel) return;
-  // Merge from allEntries + allClasses (already loaded in renderPromoteTab)
-  // Also try to load from Firestore if allClasses is empty
-  let classList = allClasses.filter(c=>!c.archived);
+  const user=currentUser;
+  const previous=sel.value;
+  let classList=allClasses;
   if (!classList.length) {
     try {
-      const snap = await getDocs(collection(db,'classes'));
-      classList = snap.docs.map(d=>({_id:d.id,...d.data()})).filter(c=>!c.archived);
+      const snap=await getDocs(collection(db,'classes'));
+      classList=snap.docs.map(d=>({_id:d.id,...d.data()}));
     } catch(e) { console.error(e); }
   }
-  // Also add classes from entries that might not be in allClasses
-  const entryClasses = [...new Set(allEntries.map(e=>e.className).filter(Boolean))];
-  const classNames = new Set([
-    ...classList.map(c=>c.name),
-    ...entryClasses
-  ]);
-  sel.innerHTML = '<option value="">-- 請選擇班級 --</option>' +
-    [...classNames].sort().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if (user!==currentUser) return;
+  const teacherName=id=>teachers.find(t=>t.userId===id)?.name || '';
+  const options=new Map();
+  for (const c of classList) {
+    options.set('id:'+c._id,{name:c.name||c._id,teacher:teacherName(c.teacherId),archived:!!c.archived});
+  }
+  for (const e of allEntries) {
+    const key=journalClassReportKey(e);
+    if(key && !options.has(key))
+      options.set(key,{name:e.className||e.classId,teacher:teacherName(e.teacherId)||e.teacherName||'',legacy:!e.classId});
+  }
+  const rows=[...options].map(([key,x])=>({key,...x, label:x.name+
+    (x.teacher?'（'+x.teacher+'）':'')+(x.archived?'（已封存）':'')+(x.legacy?'（舊紀錄未標班級）':'')}));
+  const counts=new Map();
+  for(const x of rows)counts.set(x.label,(counts.get(x.label)||0)+1);
+  rows.sort((a,b)=>a.label.localeCompare(b.label,'zh-Hant') || a.key.localeCompare(b.key));
+  sel.innerHTML='<option value="">-- 請選擇班級 --</option>'+rows.map(x=>
+    `<option value="${esc(x.key)}" data-name="${esc(x.name)}">${esc(x.label+(counts.get(x.label)>1?' · '+x.key.slice(3):''))}</option>`).join('');
+  if(options.has(previous))sel.value=previous;
 }
 
 window.adminRenderEntries = function() {
@@ -2295,16 +2404,19 @@ window.adminRenderEntries = function() {
 
 function adminEntryCard(e, prefix) {
   const sts    = e.students||[];
-  const absent = sts.filter(s=>normAtt(e.attendance?.[s])!=='present');
-  const hwMiss = sts.filter(s=>journalHomework(e,s)!==null && journalHomework(e,s)!=='good');
+  const status = journalStatusTotals([e]);
   const entryExams = e.exams?.length ? e.exams : (Object.keys(e.scores||{}).some(k=>e.scores[k]!==''&&e.scores[k]!=null) ? [{id:0,range:'',mode:'score',maxScore:e.maxScore||100,scores:e.scores||{}}] : []);
   const hasSc  = entryExams.some(ex=>sts.some(s=>ex.scores?.[s]!==''&&ex.scores?.[s]!=null));
   return `<div class="entry-card">
     <div class="entry-header" ${journalAction('click','adminToggle',prefix)}>
       <div><span class="entry-date">${esc(journalDateLabel(e))}</span><span class="entry-teacher">${esc(e.teacherName||'')}</span><span style="font-size:12px;color:var(--purple);margin-left:6px">${esc(e.className||'')}</span></div>
       <div class="entry-badges">
-        ${absent.length?`<span class="ebadge ebadge-red">缺${absent.length}</span>`:''}
-        ${hwMiss.length?`<span class="ebadge ebadge-yellow">作業${hwMiss.length}人</span>`:''}
+        ${status.absent?`<span class="ebadge ebadge-red">曠課 ${status.absent}</span>`:''}
+        ${status.late?`<span class="ebadge ebadge-orange">遲到 ${status.late}</span>`:''}
+        ${status.leave?`<span class="ebadge">事假 ${status.leave}</span>`:''}
+        ${status.sick?`<span class="ebadge">病假 ${status.sick}</span>`:''}
+        ${status.missing?`<span class="ebadge ebadge-yellow">未繳 ${status.missing}</span>`:''}
+        ${status.partial?`<span class="ebadge ebadge-yellow">作業部分未完成 ${status.partial}</span>`:''}
         <span class="chevron" id="chev-${esc(prefix)}">▼</span>
       </div>
     </div>
@@ -2331,21 +2443,29 @@ function adminRenderStats() {
   if(adminJournalState().result!=='ready') {
     document.getElementById('statsList')?.replaceChildren(document.createTextNode('日誌尚未確認，請重試。'));return;
   }
-  const names = [...new Set(allEntries.map(e=>e.teacherName))].sort();
-  if (!names.length) { document.getElementById('statsList').innerHTML='<div class="empty"><div class="empty-icon">📈</div><div>尚無資料</div></div>'; return; }
-  document.getElementById('statsList').innerHTML = names.map(t=>{
-    const te = allEntries.filter(e=>e.teacherName===t);
-    const totalAbsent = te.reduce((a,e)=>a+Object.values(e.attendance||{}).filter(v=>normAtt(v)!=='present').length,0);
-    const totalHwMiss = te.reduce((a,e)=>a+Object.entries(e.homework||{}).filter(([s,v])=>journalParticipationApplies(e.attendance,s) && v===false).length,0);
+  const groups=new Map();
+  const teacherNames=new Map(teachers.map(t=>[t.userId,t.name]));
+  for(const e of allEntries) {
+    const key=e.teacherId?'id:'+e.teacherId:'legacy:'+(e.teacherName||'');
+    if(!groups.has(key))groups.set(key,{id:e.teacherId||'',name:teacherNames.get(e.teacherId)||e.teacherName||'未記錄老師',entries:[]});
+    groups.get(key).entries.push(e);
+  }
+  if (!groups.size) { document.getElementById('statsList').innerHTML='<div class="empty"><div class="empty-icon">📈</div><div>尚無資料</div></div>'; return; }
+  const labelCounts=new Map();
+  for(const {name} of groups.values())labelCounts.set(name,(labelCounts.get(name)||0)+1);
+  document.getElementById('statsList').innerHTML = [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant')).map(({id,name,entries:te})=>{
+    const t=labelCounts.get(name)>1?name+'（'+(id||'舊紀錄未標帳號')+'）':name;
+    const {absent,leave,sick,missing}=journalStatusTotals(te);
     return `<div class="teacher-stat">
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <span style="font-size:16px;font-weight:900">${t}</span>
-        <span style="font-size:12px;color:var(--muted)">最後填寫：${te[0]?.date||'-'}</span>
+        <span style="font-size:16px;font-weight:900">${esc(t)}</span>
+        <span style="font-size:12px;color:var(--muted)">最後填寫：${esc(te[0]?.date||'-')}</span>
       </div>
       <div class="mini-stats">
         <div class="mini-stat"><div class="mini-stat-num" style="color:var(--purple)">${te.length}</div><div class="mini-stat-lbl">📋 日誌數</div></div>
-        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--red)">${totalAbsent}</div><div class="mini-stat-lbl">❌ 缺席次</div></div>
-        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--yellow)">${totalHwMiss}</div><div class="mini-stat-lbl">⚠️ 未繳次</div></div>
+        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--red)">${absent}</div><div class="mini-stat-lbl">缺席（曠課）</div></div>
+        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--yellow)">${missing}</div><div class="mini-stat-lbl">未繳作業</div></div>
+        <div class="mini-stat"><div class="mini-stat-num" style="color:var(--purple)">${leave+sick}</div><div class="mini-stat-lbl">請假（事假／病假）</div></div>
       </div>
     </div>`;
   }).join('');
@@ -2363,11 +2483,13 @@ function renderAdminStudentPick() {
 }
 window.pickAdminStudent = function(name) { document.getElementById('adminStudentInput').value=name; adminStudentSearch(); };
 window.adminFilterStudentPick = function() {
+  invalidateReport('adminStudentOutput');
   const q = document.getElementById('adminStudentInput').value.trim();
   document.querySelectorAll('#adminStudentPick button').forEach(b=>{ b.style.display=(!q||b.textContent.includes(q))?'':'none'; });
 };
 
 window.adminStudentSearch = async function() {
+  const seq = beginReport('adminStudentOutput');
   const name = document.getElementById('adminStudentInput').value.trim();
   if (!name) { showToast('請輸入學生姓名','error'); return; }
   const startDate = document.getElementById('adminStudentStart').value;
@@ -2376,6 +2498,7 @@ window.adminStudentSearch = async function() {
 
   const records=await adminJournalForReport(startDate,endDate);
   if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(reportPrintState['adminStudentOutput']?.seq!==seq) return;
   if(document.getElementById('adminStudentInput').value.trim()!==name || document.getElementById('adminStudentStart').value!==startDate || document.getElementById('adminStudentEnd').value!==endDate)return;
   const studentEntries = records.filter(e=>{
     if (!(e.students||[]).includes(name)) return false;
@@ -2441,15 +2564,13 @@ window.adminStudentSearch = async function() {
     html+=`</tbody></table></div></div>`;
   });
 
-  document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`;
+  if (!commitReport('adminStudentOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 學生個人報表</h2><h3>${esc(name)}</h3><div style="font-size:12px;margin-bottom:16px">產生時間：${new Date().toLocaleString('zh-TW')}</div>${html}</div>`)) return;
   outEl.innerHTML=(startDate || endDate ? legacyJournalHint : '') + html;
   showToast(`✅ 找到 ${name} 的 ${studentEntries.length} 筆跨班記錄`);
 };
 
 window.adminPrintStudentReport = function() {
-  const pa=document.getElementById('adminPrintArea');
-  if(!pa.innerHTML){showToast('請先產生報表','error');return;}
-  pa.style.display='block'; window.print(); setTimeout(()=>pa.style.display='none',1000);
+  printReportSnapshot('adminStudentOutput', 'adminPrintArea');
 };
 
 // ── ALERT SEARCH ──
@@ -3062,12 +3183,15 @@ function renderScheduleStatusBanner() {
   const missing = scheduledToday.filter(c => !classesFiledToday.has(c._id) && !filing.legacy.has(c._id));
   const uncertain = scheduledToday.length - filed.length - missing.length;
 
-  const accent = missing.length ? 'var(--red)' : uncertain ? 'var(--yellow)' : 'var(--teal)';
+  // 課表只存星期，不能據此判定各班已下課。以既有 22:00 日誌通報時間做紅色提醒。
+  const late = filingReminderDue(todayIso);
+  const waitingColor = late ? 'var(--red)' : 'var(--muted)';
+  const accent = missing.length ? waitingColor : uncertain ? 'var(--yellow)' : 'var(--teal)';
   banner.innerHTML = `
     <div style="background:var(--surface);border:1px solid var(--border);border-left:3px solid ${accent};border-radius:12px;padding:14px 16px;">
       <div style="font-size:14px;font-weight:700;color:${accent};margin-bottom:10px;">
         ${missing.length
-          ? `今天 ${todayStr}（週${todayWD}）還有 ${missing.length} 班未填，共 ${allScheduled.length} 班有課`
+          ? `今天 ${todayStr}（週${todayWD}）還有 ${missing.length} 班${late?'尚未填寫':'待填'}，共 ${allScheduled.length} 班有課${late?'':'（晚上 10 點後提醒未填）'}`
           : uncertain ? `今天 ${uncertain} 班的舊日誌年份待確認`
           : `✅ 今天（週${todayWD} ${todayStr}）應填的 ${filed.length} 個班級都已填寫${closedToday.length?`，另有 ${closedToday.length} 班停課`:''}`}
       </div>
@@ -3075,8 +3199,8 @@ function renderScheduleStatusBanner() {
       ${missing.length ? `<div style="margin-bottom:6px">
         ${groupByTeacher(missing).map(g => `
           <div style="display:flex;align-items:baseline;gap:8px;padding:5px 0;flex-wrap:wrap">
-            <span style="font-size:13px;font-weight:700;color:var(--red);min-width:76px">${esc(g.teacher)}</span>
-            <span style="font-size:12px;color:var(--red);opacity:.75">${g.classes.length} 班</span>
+            <span style="font-size:13px;font-weight:700;color:${waitingColor};min-width:76px">${esc(g.teacher)}</span>
+            <span style="font-size:12px;color:${waitingColor};opacity:.75">${g.classes.length} 班</span>
             <span style="font-size:12px;color:var(--muted);flex:1;min-width:180px">${g.classes.map(c=>esc(c.name)).join('、')}</span>
           </div>`).join('')}
       </div>` : ''}
@@ -3085,6 +3209,15 @@ function renderScheduleStatusBanner() {
       </div>` : ''}
       ${closedToday.length ? `<div style="margin-top:8px"><span style="font-size:12px;color:var(--muted)">停課：</span>${closedToday.map(x=>`<span style="display:inline-block;background:rgba(255,255,255,.08);color:var(--muted);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700;margin:2px">${esc(x.c.name)}<span style="opacity:.7;font-weight:400">（${esc(x.cl.reason||'停課')}${x.cl.status==='pending'?' · 待確認':''}）</span></span>`).join('')}</div>` : ''}
     </div>`;
+}
+
+function filingReminderDue(day, now=new Date()) {
+  const today = journalTaipeiDate(now.getTime());
+  if (day !== today) return day < today;
+  const hour = Number(new Intl.DateTimeFormat('en-GB',{
+    timeZone:'Asia/Taipei', hour:'2-digit', hourCycle:'h23'
+  }).format(now));
+  return hour >= 22;
 }
 
 window.checkMissingLogs = async function() {
@@ -3116,6 +3249,9 @@ window.checkMissingLogs = async function() {
 
   const filed   = scheduledOnDay.filter(c =>  classesFiledOnDay.has(c._id));
   const missing = scheduledOnDay.filter(c => !classesFiledOnDay.has(c._id) && !filing.legacy.has(c._id));
+  const late=filingReminderDue(dateVal);
+  const waitingColor=late?'var(--red)':'var(--muted)';
+  const waitingBg=late?'rgba(255,107,107,.08)':'rgba(255,255,255,.04)';
   const chip = (c, bg, fg, withTeacher) => `<span style="display:inline-block;background:${bg};color:${fg};border-radius:20px;padding:4px 12px;font-size:13px;font-weight:700;margin:3px">${esc(c.name)}${withTeacher?`<span style="opacity:.7;font-weight:400">（${esc(nameOfT2(c.teacherId))}）</span>`:''}</span>`;
 
   const el = document.getElementById('missingLogsResult');
@@ -3127,9 +3263,9 @@ window.checkMissingLogs = async function() {
     <div style="font-size:13px;color:var(--muted);margin-bottom:12px">${dateVal}（週${weekday}）排課 ${scheduledOnDay.length} 個班級　<span style="opacity:.7">課表：${esc(setForDay?.name||'未設定')}</span></div>
     ${legacyFilingNotice(scheduledOnDay, filing)}
     ${missing.length ? `
-    <div style="background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.2);border-radius:10px;padding:14px;margin-bottom:10px;">
-      <div style="font-size:13px;font-weight:700;color:var(--red);margin-bottom:8px;">❌ 尚未填寫（${missing.length} 個班級）</div>
-      <div>${missing.map(c=>chip(c,'rgba(255,107,107,.2)','var(--red)',true)).join('')}</div>
+    <div style="background:${waitingBg};border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;">
+      <div style="font-size:13px;font-weight:700;color:${waitingColor};margin-bottom:8px;">${late?'尚未填寫':'待填'}（${missing.length} 個班級）</div>
+      <div>${missing.map(c=>chip(c,waitingBg,waitingColor,true)).join('')}</div>
     </div>` : ''}
     ${filed.length ? `
     <div style="background:rgba(86,204,178,.08);border:1px solid rgba(86,204,178,.2);border-radius:10px;padding:14px;">
@@ -3332,7 +3468,10 @@ window.saveAdminEdit = async function() {
 
 // ── ADMIN CLASS REPORT ──
 window.generateClassReport = async function() {
-  const classId = document.getElementById('classReportSelect').value;
+  const seq = beginReport('classReportOutput');
+  const classSelect=document.getElementById('classReportSelect');
+  const classId=classSelect.value;
+  const selectedName=classSelect.selectedOptions[0]?.dataset.name;
   const startStr = document.getElementById('classReportStart').value;
   const endStr   = document.getElementById('classReportEnd').value;
   if (!classId) { showToast('請選擇班級','error'); return; }
@@ -3343,9 +3482,10 @@ window.generateClassReport = async function() {
 
   const records=await adminJournalForReport(startDate,endDate);
   if(!records){showToast('日誌讀取失敗，未產生報表。請重試。','error');return;}
+  if(reportPrintState['classReportOutput']?.seq!==seq) return;
   if(document.getElementById('classReportSelect').value!==classId || document.getElementById('classReportStart').value!==startDate || document.getElementById('classReportEnd').value!==endDate)return;
   const classEntries = records.filter(e=>{
-    if (e.className !== classId) return false;
+    if (journalClassReportKey(e) !== classId) return false;
     return journalInRange(e, startDate, endDate);
   }).sort(compareJournalDates);
 
@@ -3366,8 +3506,14 @@ window.generateClassReport = async function() {
 
   const dates   = normalizedEntries.map(e=>journalDateLabel(e));
   const allStus = [...new Set(normalizedEntries.flatMap(e=>e.students||[]))];
-  const className = normalizedEntries[0].className||classId;
-  const teacherName = normalizedEntries[0].teacherName||'';
+  const className=selectedName||normalizedEntries[0].className||'班級';
+  const teacherLabels=new Map();
+  for(const e of normalizedEntries) {
+    const key=e.teacherId || e.teacherName;
+    if(key && !teacherLabels.has(key))
+      teacherLabels.set(key,teachers.find(t=>t.userId===e.teacherId)?.name || e.teacherName || '未記錄老師');
+  }
+  const teacherName=[...teacherLabels.values()].join('、');
 
   let html = `<div style="font-size:16px;font-weight:900;color:var(--purple);margin-bottom:4px">🏫 ${esc(className)}</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:16px">授課老師：${esc(teacherName)}　共 ${normalizedEntries.length} 筆記錄　${startStr||''}${startStr&&endStr?' ～ ':''}${endStr||''}</div>`;
@@ -3385,7 +3531,7 @@ window.generateClassReport = async function() {
   }
   html += buildRatingTable(normalizedEntries, dates, allStus);
 
-  document.getElementById('adminPrintArea').innerHTML=`<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 班級報表</h2>${html}</div>`;
+  if (!commitReport('classReportOutput', seq, `<div style="font-family:'Noto Sans TC',sans-serif;padding:20px;color:#000;background:#fff"><h2>百宏文教機構 · 班級報表</h2>${html}</div>`)) return;
   outEl.innerHTML = (startDate || endDate ? legacyJournalHint : '') + html;
   showToast('✅ 班級報表已產生');
 };
@@ -3429,9 +3575,7 @@ function adminBuildScoreTable(scoreEntries, students, examIdx, label) {
 }
 
 window.adminPrintClassReport = function() {
-  const pa=document.getElementById('adminPrintArea');
-  if(!pa.innerHTML){showToast('請先產生報表','error');return;}
-  pa.style.display='block'; window.print(); setTimeout(()=>pa.style.display='none',1000);
+  printReportSnapshot('classReportOutput', 'adminPrintArea');
 };
 
 // ── PROMOTE / TRANSFER ──

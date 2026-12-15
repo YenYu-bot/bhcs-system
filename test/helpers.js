@@ -54,9 +54,9 @@ async function launch(opts = {}) {
   const visible = sel => page.locator(sel).isVisible();
   const passForce = async () => { if (await visible('#forcePassModal')) { await page.click('text=稍後再說'); await page.waitForTimeout(200); } };
   const setupAdmin = async (pw = 'admin123') => {
-    await page.click('text=首次使用？建立主管帳號');
+    await page.locator('#adminSetupBox summary').click();
     await page.fill('#setupPass', pw); await page.fill('#setupPass2', pw);
-    await page.click('text=建立主管帳號 >> nth=1'); await page.waitForTimeout(300);
+    await page.locator('#adminSetupBox button').getByText('建立主管帳號', { exact: true }).click(); await page.waitForTimeout(300);
   };
   const addTeacher = async (name, userId, pw = 'teach123') => {
     await page.click('text=⚙️ 帳號管理');

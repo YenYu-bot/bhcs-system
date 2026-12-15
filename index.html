@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>百宏文教 · 教室日誌與電訪表</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=20261215-teacher-nav">
-<link rel="stylesheet" href="css/admin-nav.css?v=20261215-admin-nav">
-<link rel="stylesheet" href="css/weekly-quiz.css?v=20261205-quiz-tutoring">
-<link rel="stylesheet" href="css/classroom-duty.css?v=20261205-duty-overview">
-<link rel="stylesheet" href="css/environment-cleaning.css?v=20261205-clean-workdays">
-<link rel="stylesheet" href="css/student-dashboard.css?v=20261212-makeup-date">
-<link rel="stylesheet" href="css/homework-followup.css?v=20261208-homework-inline">
-<link rel="stylesheet" href="css/admin-todo.css?v=20261208-admin-homework">
-<link rel="stylesheet" href="css/learning-assignments.css?v=20261211-assignment">
+<link rel="stylesheet" href="css/app.css?v=202612150815">
+<link rel="stylesheet" href="css/admin-nav.css?v=202612150815">
+<link rel="stylesheet" href="css/weekly-quiz.css?v=202612150815">
+<link rel="stylesheet" href="css/classroom-duty.css?v=202612150815">
+<link rel="stylesheet" href="css/environment-cleaning.css?v=202612150815">
+<link rel="stylesheet" href="css/student-dashboard.css?v=202612150815">
+<link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
+<link rel="stylesheet" href="css/admin-todo.css?v=202612150815">
+<link rel="stylesheet" href="css/learning-assignments.css?v=202612150815">
 </head>
 <body>
 <div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
@@ -52,26 +52,38 @@
   </div>
   <div style="max-width:420px;margin:80px auto;background:var(--surface);border-radius:20px;padding:32px;border:1px solid var(--border);">
     <div style="font-size:22px;font-weight:900;margin-bottom:4px;">登入系統</div>
-    <div style="color:var(--muted);font-size:13px;margin-bottom:24px;">老師與主管共用此登入頁面</div>
-    <label class="field-label">帳號</label>
-    <input class="field-input" id="loginUser" placeholder="輸入帳號（或主管 Email）" style="margin-bottom:14px">
-    <label class="field-label">密碼</label>
-    <input class="field-input" type="password" id="loginPass" placeholder="••••••" style="margin-bottom:20px" onkeydown="if(event.key==='Enter')login()">
+    <p style="color:var(--muted);font-size:14px;margin:0 0 18px;">老師請使用主管發給你的帳號，首次登入不必另外註冊。</p>
+    <label class="field-label" for="loginUser">帳號（或備援主管 Email）</label>
+    <input class="field-input" id="loginUser" autocomplete="username" autocapitalize="none" placeholder="例如 bhcst0001" style="margin-bottom:14px">
+    <label class="field-label" for="loginPass">密碼</label>
+    <input class="field-input" type="password" id="loginPass" autocomplete="current-password" placeholder="••••••" style="margin-bottom:20px" onkeydown="if(event.key==='Enter')login()">
     <button class="btn btn-teal" style="width:100%;padding:12px;font-size:15px;" onclick="login()">登入</button>
-    <div id="loginError" style="color:var(--red);font-size:13px;margin-top:10px;text-align:center;display:none;">帳號或密碼錯誤</div>
-    <div style="text-align:center;margin-top:18px;display:flex;justify-content:center;gap:6px;flex-wrap:wrap">
-      <button class="btn btn-ghost btn-sm" style="font-size:11px" onclick="forgotPassword()">忘記密碼？</button>
-      <button class="btn btn-ghost btn-sm" style="font-size:11px" onclick="toggleAdminSetup(true)">首次使用？建立主管帳號</button>
+    <div id="loginError" role="alert" style="color:var(--red);font-size:13px;margin-top:10px;text-align:center;display:none;">帳號或密碼錯誤</div>
+    <div style="margin-top:18px">
+      <button type="button" class="btn btn-ghost btn-sm" id="loginResetToggle" aria-expanded="false" aria-controls="loginResetBox" onclick="forgotPassword()">忘記密碼？</button>
+      <div id="loginResetBox" hidden>
+        <p id="loginResetHelp" role="status" style="font-size:14px;color:var(--muted);line-height:1.5"></p>
+        <details style="margin:8px 0">
+          <summary>我是備援主管，要寄重設信</summary>
+          <form id="loginResetForm" onsubmit="event.preventDefault(); sendSupervisorReset()">
+            <label for="loginResetEmail" class="field-label">備援主管 Email</label>
+            <input id="loginResetEmail" class="field-input" type="email" autocomplete="email" required>
+            <button type="submit" id="loginResetSend" class="btn btn-ghost btn-sm" style="margin-top:8px">寄送重設信</button>
+            <p id="loginResetResult" role="status" style="font-size:14px;color:var(--muted);line-height:1.5"></p>
+          </form>
+        </details>
+      </div>
     </div>
-    <div id="adminSetupBox" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
-      <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.6">只有在這個 Firebase 專案還沒有主管帳號時才會成功；帳號名稱固定為 <b>admin</b>。</div>
+    <details id="adminSetupBox" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--muted);">
+      <summary>系統初次設定（僅限主管）</summary>
+      <div style="font-size:14px;color:var(--muted);margin:10px 0;line-height:1.6">只有尚未建立主管帳號的系統才需要這一步。老師請使用主管核發的帳號，不要在這裡建立帳號。</div>
       <input class="field-input" type="password" id="setupPass" placeholder="主管密碼（至少 6 碼）" style="margin-bottom:10px">
       <input class="field-input" type="password" id="setupPass2" placeholder="再輸入一次" style="margin-bottom:12px">
       <div style="display:flex;gap:8px">
         <button class="btn btn-ghost" style="flex:1" onclick="toggleAdminSetup(false)">取消</button>
         <button class="btn btn-purple" style="flex:1" onclick="setupAdmin()">建立主管帳號</button>
       </div>
-    </div>
+    </details>
   </div>
 </div>
 
@@ -289,9 +301,9 @@
 
     <!-- REPORT -->
     <div id="tab-report" style="display:none;">
-
       <div id="reportReadStatus" role="status" hidden></div>
       <div id="teacherReportControls" hidden>
+
       <!-- Mode switcher -->
       <div style="display:flex;gap:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:4px;margin-bottom:18px;">
         <button id="modeClassBtn" onclick="switchReportMode('class')" style="flex:1;padding:9px;border:none;border-radius:9px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--teal),#2ecc71);color:#0d1117;transition:all .2s;">🏫 按班級查詢</button>
@@ -303,8 +315,8 @@
         <div class="report-section">
           <div class="report-section-title">📅 日期範圍</div>
           <div class="field-row">
-            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="reportStart"></div>
-            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="reportEnd"></div>
+            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="reportStart" onchange="invalidateReport('reportOutput')"></div>
+            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="reportEnd" onchange="invalidateReport('reportOutput')"></div>
           </div>
         </div>
         <div class="report-section">
@@ -314,9 +326,9 @@
         <div class="report-section">
           <div class="report-section-title">📄 報表內容</div>
           <div style="display:flex;gap:14px;flex-wrap:wrap;">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptAttendance" checked style="accent-color:var(--teal);width:16px;height:16px;"> 出勤記錄</label>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptHomework" checked style="accent-color:var(--teal);width:16px;height:16px;"> 作業繳交</label>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptScores" checked style="accent-color:var(--teal);width:16px;height:16px;"> 考試成績</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptAttendance" checked onchange="invalidateReport('reportOutput')" style="accent-color:var(--teal);width:16px;height:16px;"> 出勤記錄</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptHomework" checked onchange="invalidateReport('reportOutput')" style="accent-color:var(--teal);width:16px;height:16px;"> 作業繳交</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptScores" checked onchange="invalidateReport('reportOutput')" style="accent-color:var(--teal);width:16px;height:16px;"> 考試成績</label>
           </div>
         </div>
         <div style="display:flex;gap:10px;margin-bottom:20px;">
@@ -345,8 +357,8 @@
         <div class="report-section">
           <div class="report-section-title">📅 日期範圍（選填）</div>
           <div class="field-row">
-            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="studentReportStart"></div>
-            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="studentReportEnd"></div>
+            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="studentReportStart" onchange="invalidateReport('studentReportOutput')"></div>
+            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="studentReportEnd" onchange="invalidateReport('studentReportOutput')"></div>
           </div>
         </div>
 
@@ -362,8 +374,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261215-teacher-day"></script>
-<script type="module" src="js/contacts.js?v=20261215-teacher-day"></script>
+<script type="module" src="js/app.js?v=20261215-teacher-day-r2"></script>
+<script type="module" src="js/contacts.js?v=20261215-teacher-day-r2"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -726,11 +738,11 @@
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:1px;text-transform:uppercase;">開始日期（選填）</div>
-            <input type="date" id="adminStudentStart" style="width:100%;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;">
+            <input type="date" id="adminStudentStart" onchange="invalidateReport('adminStudentOutput')" style="width:100%;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;">
           </div>
           <div>
             <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:1px;text-transform:uppercase;">結束日期（選填）</div>
-            <input type="date" id="adminStudentEnd" style="width:100%;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;">
+            <input type="date" id="adminStudentEnd" onchange="invalidateReport('adminStudentOutput')" style="width:100%;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;">
           </div>
         </div>
       </div>
@@ -977,18 +989,18 @@
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
           <div>
             <label class="field-label">選擇班級</label>
-            <select class="select-input" id="classReportSelect">
+            <select class="select-input" id="classReportSelect" onchange="invalidateReport('classReportOutput')">
               <option value="">-- 請選擇班級 --</option>
             </select>
           </div>
           <div></div>
           <div>
             <label class="field-label">開始日期（選填）</label>
-            <input type="date" class="field-input" id="classReportStart" style="margin-bottom:0">
+            <input type="date" class="field-input" id="classReportStart" onchange="invalidateReport('classReportOutput')" style="margin-bottom:0">
           </div>
           <div>
             <label class="field-label">結束日期（選填）</label>
-            <input type="date" class="field-input" id="classReportEnd" style="margin-bottom:0">
+            <input type="date" class="field-input" id="classReportEnd" onchange="invalidateReport('classReportOutput')" style="margin-bottom:0">
           </div>
         </div>
         <div style="display:flex;gap:10px;">
@@ -1057,6 +1069,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261215-teacher-day"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261215-teacher-day-r2"></script>
 </body>
 </html>
