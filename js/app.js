@@ -9,7 +9,7 @@ import { serverTimestamp, getFirestore, collection, addDoc, getDocs, getDocsFrom
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updatePassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=20261215-class-exemptions2';
-import {classroomDutyExemption} from './class-exemptions.mjs?v=20261215-class-exemptions2';
+import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=20261215-class-exemptions2';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=20261215-class-exemptions2';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=20261215-class-exemptions2';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261212-parent-photo';
@@ -4723,14 +4723,28 @@ window.openAdminClassModal = function(classId) {
       ${cls ? `<fieldset style="margin:0 0 14px;padding:10px;border:1px solid var(--border);border-radius:8px">
         <legend>班級免排</legend>
         <label style="display:block;margin-bottom:6px"><input type="checkbox" id="admClassDutyExempt" ${classroomDutyExemption(cls)?'checked':''}> 免排教室值日生</label>
-        <label style="display:block"><input type="checkbox" id="admClassQuizExempt" ${quizExemption(cls)?'checked':''}> 免排每週小考</label>
-        <p style="font-size:12px;color:var(--muted);margin:8px 0 0">國文、社會科仍自動免排小考。免排不會刪掉原紀錄；已安排的小考練習、輔導可在「學生待辦」照常結案。</p>
+        <label style="display:block"><input type="checkbox" id="admClassQuizExempt" ${classWeeklyQuizExemption(cls)?'checked':''}> 免排每週小考（手動設定）</label>
+        <p id="admClassQuizStatus" role="status" style="font-size:14px;margin:8px 0 0"></p>
+        <p style="font-size:12px;color:var(--muted);margin:8px 0 0">手動勾選後，即使更改班名仍免排。免排不會刪掉原紀錄；已安排的小考練習、輔導可在「學生待辦」照常結案。</p>
       </fieldset>` : ''}
       <button class="btn btn-teal" style="width:100%;padding:12px" onclick="saveAdminClass()">
         ${cls ? '💾 儲存變更' : '✅ 建立班級'}
       </button>
       ${cls ? '<div style="font-size:12px;color:var(--muted);margin-top:10px">更換主要負責老師不會搬動已填的日誌，歷史紀錄仍保留原本填寫者。</div>' : ''}
     </div>`;
+  if (cls) {
+    const nameInput = panel.querySelector('#admClassName');
+    const quizInput = panel.querySelector('#admClassQuizExempt');
+    const refreshQuizStatus = () => {
+      const subjectExempt = quizSubjectExemption({...cls, name:nameInput.value.trim()});
+      panel.querySelector('#admClassQuizStatus').textContent = subjectExempt
+        ? '國文／社會科自動免排小考，不必另外勾選。'
+        : quizInput.checked ? '本班已手動免排小考。' : '本班每週至少安排一次小考。';
+    };
+    nameInput.addEventListener('input', refreshQuizStatus);
+    quizInput.addEventListener('change', refreshQuizStatus);
+    refreshQuizStatus();
+  }
   panel.scrollIntoView({behavior:'smooth', block:'center'});
 };
 
