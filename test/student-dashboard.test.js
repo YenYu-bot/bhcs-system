@@ -17,7 +17,7 @@ const {launch}=require('./helpers');
         homework2:{classId:'main',student:'已補交己',date:'2026-11-20',action:'copy',status:'closed'},
         homework3:{classId:'other',student:'不相干學生',date:'2026-12-03',action:'copy',status:'pending'},
         homework4:{classId:'expired',student:'到期學生',date:'2026-12-03',action:'copy',status:'pending'},
-        homework5:{classId:'co',student:'共同授課學生',date:'2026-12-03',action:'test',status:'pending'}
+        homework5:{classId:'co',student:'共同授課學生',date:'2026-12-03',action:'test',status:'pending',actionDate:'2026-12-09',actionTime:'14:00',parentConfirmed:true}
       };
       const seed=(cls,day,week,title,rows,revision=1)=>{
         const roster=rows.map(x=>x.student), updatedBy='dashboard_a',updatedAt=100;
@@ -57,21 +57,30 @@ const {launch}=require('./helpers');
     const quiz=(await t.store())['classes/main/weeklyQuizzes/2026-11-30/results'];
     assert.equal(quiz.r0.done,true); assert.equal(quiz.r1.done,true); assert.equal(quiz.r1.actionTime,'19:00'); assert.equal(quiz.r2.done,false);
     assert.equal(quiz.r2.revision,3,'Can finish two items in one week without forced refresh');
+    const future=task('共同授課學生');
+    await future.getByText('尚未到留班時間，不能結案。',{exact:true}).waitFor();
+    assert.equal(await future.getByLabel('用相機拍攝作業').isDisabled(),true);
     const hw=task('作業甲');
-    assert.equal(await hw.getByText('補交並上傳照片',{exact:true}).count(),0);
+    const camera=hw.getByLabel('用相機拍攝作業');
+    await camera.waitFor({state:'visible'});
+    assert.equal(await camera.getAttribute('capture'),'environment');
+    assert.equal(await camera.isDisabled(),true);
+    assert.equal(await hw.getByLabel('選擇作業照片').isDisabled(),true);
+    await hw.getByText('請先登記留班日期與時間。',{exact:true}).waitFor();
     await hw.getByText('安排留班',{exact:true}).click();
     await hw.getByLabel('留班日期',{exact:true}).fill('2026-12-08');
     await hw.getByLabel('留班時間（台灣時間）').fill('16:00');
     await hw.getByRole('checkbox',{name:'已與家長確認'}).check();
     await hw.getByRole('button',{name:'儲存留班安排'}).click();
-    await hw.getByText('補交並上傳照片',{exact:true}).click();
+    await hw.getByText('2026-12-08 16:00 · 已與家長確認',{exact:true}).waitFor();
+    assert.equal(await camera.isEnabled(),true);
     const upload=hw.getByLabel('選擇作業照片'),save=hw.getByRole('button',{name:'上傳並結案'});
     assert.equal(await save.isEnabled(),false);
     await upload.setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('not image')});
     await save.click();await hw.getByText(/讀不到照片/).waitFor();
     assert.equal((await t.store()).homeworkFollowups.homework1.status,'pending');
     const fake=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=30;c.getContext('2d').fillRect(0,0,25,25);return c.toDataURL('image/png').split(',')[1];});
-    await upload.setInputFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from(fake,'base64')});
+    await camera.setInputFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from(fake,'base64')});
     await save.click();await task('作業甲').waitFor({state:'hidden'});
     const data=await t.store();
     assert.equal(data.homeworkFollowups.homework1.status,'closed');

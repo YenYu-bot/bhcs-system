@@ -1,3 +1,4 @@
+import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261216-homework-photo-r1';
 import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150815';
 import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150815';
 // UI and sorting for teachers' open work. Data is always read from the original records.
@@ -58,22 +59,11 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     }finally{busy=false;if(alive())refresh.disabled=false;}
   };
   function homeworkControls(task){
-    const box=el('details','','sd-homework');
-    box.append(el('summary','補交並上傳照片'));
-    const form=el('div','','sd-file'), label=el('label','選擇作業照片'), file=el('input'), send=button('上傳並結案'), note=statusLine();
-    file.type='file';file.accept='image/jpeg,image/png,image/webp,image/heic,image/heif';
-    file.setAttribute('aria-label','選擇作業照片');
-    label.append(file);send.disabled=true;
-    file.onchange=()=>{send.disabled=!file.files?.length;note.textContent='';};
-    send.onclick=async()=>{
-      if(!file.files?.length||busy)return;
-      const picked=file.files[0];
-      file.disabled=send.disabled=true;note.textContent='正在處理照片…';
-      await run(task,()=>closeHomework(task,picked,alive),message=>{note.textContent=message;},task.student+'的作業已結案。');
-      if(alive()&&send.isConnected){file.disabled=send.disabled=false;}
-    };
-    form.append(el('p','只拍作業內容，不要拍到學生的臉或其他個資。','sd-note'),label,send,note);
-    box.append(form);return box;
+    return renderHomeworkPhotoClose({
+      title:'補交並上傳照片',submitLabel:'上傳並結案',
+      block:followupCloseBlock(task,'留班'),alive,isBusy:()=>busy,
+      submit:(file,note)=>run(task,()=>closeHomework(task,file,alive),message=>{note.textContent=message;},task.student+'的作業已結案。')
+    });
   }
   function makeupControls(task){
     const box=el('details','','sd-homework');
@@ -126,8 +116,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
           }
         }finally{busy=false;if(alive())refresh.disabled=false;}
       }}));
-      const block=followupCloseBlock(task,'留班');
-      li.append(block?el('p',block,'sd-note'):homeworkControls(task));
+      li.append(homeworkControls(task));
       return li;
     }
     if(task.type==='tutoring'){

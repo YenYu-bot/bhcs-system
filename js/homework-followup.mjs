@@ -134,6 +134,43 @@ export async function deleteJournalAndVoidHomework({db,user,entry,canonicalId,al
   });
 }
 
+// One photo control for both teacher entry points. The existing transaction
+// still checks the saved plan, time and photo before closing the record.
+export function renderHomeworkPhotoClose({title,submitLabel,block,alive,isBusy,submit}) {
+  const box=el('div',null,'hw-completion hw-photo-close');
+  box.append(el('strong',title));
+  if(block)box.append(el('p',block,'hw-help'));
+  else box.append(el('p','只拍作業內容，不要拍到學生的臉或其他個資。','hw-help'));
+  const picker=el('input'), camera=el('input');
+  for(const x of [picker,camera]) {
+    x.type='file';
+    x.accept='image/jpeg,image/png,image/webp,image/heic,image/heif';
+    x.disabled=Boolean(block);
+  }
+  camera.setAttribute('capture','environment');
+  const save=button(submitLabel,'teal'), feedback=status();
+  save.disabled=true;
+  let file=null;
+  for(const input of [picker,camera])input.onchange=()=>{
+    if(block||!input.files?.length)return;
+    file=input.files[0];
+    (input===picker?camera:picker).value='';
+    save.disabled=false;
+    message(feedback,'已選擇照片，可以上傳。');
+  };
+  save.onclick=async()=>{
+    if(block||!file||save.disabled||isBusy()||!alive())return;
+    save.disabled=picker.disabled=camera.disabled=true;
+    message(feedback,'正在處理並上傳照片…');
+    try {await submit(file,feedback);}
+    finally {if(alive()&&box.isConnected){save.disabled=!file;picker.disabled=camera.disabled=false;}}
+  };
+  const files=el('div',null,'hw-files');
+  files.append(field('用相機拍攝作業',camera),field('選擇作業照片',picker),save);
+  box.append(files,feedback);
+  return box;
+}
+
 export function resetHomeworkFollowup() {
   for (const root of mounts.keys()) root.replaceChildren();
   mounts.clear();
@@ -349,38 +386,19 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
     }));
     item.append(correctionFor(row,id));
     if (!writable) return item;
-    const block=followupCloseBlock(row,'留班');
-    if(block){item.append(el('p',block,'hw-help'));return item;}
-    const box=el('details',null,'hw-completion');
-    box.append(el('summary','已補交？上傳照片結案'));
-    box.append(el('p','只拍清楚的作業內容，不要拍到學生的臉或其他個資。','hw-help'));
-    const picker=el('input'), camera=el('input');
-    for(const x of [picker,camera]) {x.type='file'; x.accept='image/jpeg,image/png,image/webp,image/heic,image/heif';}
-    camera.setAttribute('capture','environment');
-    const save=button('上傳照片並結案','teal'); save.disabled=true;
-    const feedback=status();
-    let file=null;
-    for(const input of [picker,camera]) input.onchange=()=>{
-      if (input.files.length) {
-        file=input.files[0];
-        (input===picker?camera:picker).value='';
-      } else if (!(input===picker?camera:picker).files.length) file=null;
-      save.disabled=!file;
-      message(feedback,file?'已選擇照片，可以上傳。':'請先選擇一張作業照片。');
-    };
-    save.onclick=async()=>{
-      if (!alive()||!file||save.disabled||writing||reading)return;
-      writing=true; formButtons(); save.disabled=picker.disabled=camera.disabled=true;
-      message(feedback,'正在處理並上傳照片…');
-      try {
-        const outcome=await closeHomeworkWithPhoto({db,id,classId,user,file,alive,expectedPlan:planOf(row)});
-        if (alive()) await load(outcome==='already'?'這筆作業已經結案。':'照片已上傳，這筆作業已結案。');
-      } catch(e) {if(alive())message(feedback,['PHOTO','PLAN'].includes(e?.code)?e.message:shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
-      finally {writing=false; if(alive()) {save.disabled=!file;picker.disabled=camera.disabled=false;formButtons();}}
-    };
-    const files=el('div',null,'hw-files');
-    files.append(field('選擇作業照片',picker),field('用相機拍攝作業',camera),save);
-    box.append(files,feedback);item.append(box);return item;
+    item.append(renderHomeworkPhotoClose({
+      title:'已補交？上傳照片結案',submitLabel:'上傳照片並結案',
+      block:followupCloseBlock(row,'留班'),alive,isBusy:()=>writing||reading,
+      submit:async(file,feedback)=>{
+        writing=true;formButtons();
+        try {
+          const outcome=await closeHomeworkWithPhoto({db,id,classId,user,file,alive,expectedPlan:planOf(row)});
+          if (alive()) await load(outcome==='already'?'這筆作業已經結案。':'照片已上傳，這筆作業已結案。');
+        } catch(e) {if(alive())message(feedback,['PHOTO','PLAN'].includes(e?.code)?e.message:shortError(e,'還沒確認結案。請重新讀取後再試。'),true);}
+        finally {writing=false;if(alive())formButtons();}
+      }
+    }));
+    return item;
   }
 
   async function load(successText='') {
