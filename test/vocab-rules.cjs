@@ -26,6 +26,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
       await setDoc(doc(db,'vm_accounts','bhcst0002'),{role:'admin',assignedClasses:['國中-國一']});
       await setDoc(doc(db,'vm_users','bhcs00002'),{score:50,known:{}});
       await setDoc(doc(db,'vm_words','w1'),{en:'apple',zh:'蘋果',cid:'c1'});
+      await setDoc(doc(db,'vm_bundles','courses'),{ver:1,items:{c1:{name:'合成課程',classIds:['國中-國一']}}});
       await setDoc(doc(db,'vm_settings','account_counter'),{studentNext:3});
     });
 
@@ -121,7 +122,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     // 老師：可讀全部、可改教材、可替學生調班；不能建帳號、改姓名或動學號流水號
     await assertSucceeds(getDocs(collection(teacher,'vm_accounts')));
     await assertSucceeds(getDocs(collection(teacher,'vm_users')));
-    await assertSucceeds(setDoc(doc(teacher,'vm_words','w3'),{en:'cat',zh:'貓',cid:'c1'}));
+    await assertFails(setDoc(doc(teacher,'vm_words','w3'),{en:'cat',zh:'貓',cid:'c1'}));   // 舊集合只留主管；教材改用 vm_bundles
     await assertSucceeds(setDoc(doc(teacher,'vm_class_settings','國中-國一'),{newWordsPerDay:20}));
     // 老師：在自己負責的班（國中-國一）新增、移除學生
     await env.withSecurityRulesDisabled(async c=>{

@@ -1051,10 +1051,107 @@ service cloud.firestore {
 
     // 教材與班級設定：登入的學生與職員可讀，職員可改
     // vm_bundles：課程與單字打包後的文件（_index、courses、w_{課程id}），取代一個單字一份文件的 vm_words／vm_courses
-    match /vm_bundles/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
+    // 老師只能動「自己班」的課程（自己班＝vm_accounts/{老師}.assignedClasses）：
+    //   新增：課程只指派給自己的班；刪除：課程有指派、而且只在自己的班；
+    //   修改：課程至少在一個自己的班，別人的班不能加也不能拿掉（可以把自己的班移出共用課程）。
+    //   未指派（未分類）的課程只有主管能改、能刪。
+    // 規則不能逐一檢查 map 的每個鍵，所以老師寫 courses／trash 時要附 touched（這次改的課程 id，最多 10 個），
+    // 規則確認改到的鍵都在 touched 裡，再逐一檢查。前端一次超過 10 個會分批寫。
+    match /vm_bundles/{id} {
+      allow read: if isVmUser();
+      allow write: if isAdmin();
+      allow create, update: if isTeacher() && (
+           (id == 'courses' && vmTeacherCoursesWrite())
+        || (id == '_index' && vmTeacherIndexWrite())
+        || (id == 'trash' && vmTeacherTrashIndexWrite())
+        || (id.matches('^trash_.+') && vmTeacherTrashSet(id))
+        || (id.matches('^w_.+') && vmTeacherWordsSet(id)));
+      allow delete: if isTeacher() && (
+           (id.matches('^w_.+') && vmTeacherWordsDelete(id))
+        || (id.matches('^trash_.+') && vmTeacherTrashDelete()));
+    }
+    // 課程的班級：classIds（新欄位）優先，沒有才看舊的 classId
+    function vmCourseClasses(c) {
+      return c == null ? [] : (c.get('classIds', null) is list ? c.classIds
+        : (c.get('classId', null) is string && c.classId != '' ? [c.classId] : []));
+    }
+    function vmMyClassSet() { return vmMyClasses().toSet(); }
+    // 一個課程改動前 b、改動後 a（null＝不存在）是否在老師的權限內
+    function vmTeacherCourseOk(b, a, mine) {
+      let bc = vmCourseClasses(b).toSet();
+      let ac = vmCourseClasses(a).toSet();
+      return (b == null && a != null && ac.size() > 0 && ac.difference(mine).size() == 0)
+        || (b != null && a == null && bc.size() > 0 && bc.difference(mine).size() == 0)
+        || (b != null && a != null && bc.intersection(mine).size() > 0 && ac.difference(mine) == bc.difference(mine));
+    }
+    function vmTouchedOk(t, i, before, after, mine) {
+      return t.size() <= i || vmTeacherCourseOk(before.get(t[i], null), after.get(t[i], null), mine);
+    }
+    function vmTeacherCoursesWrite() {
+      let old = resource == null ? {} : resource.data;
+      let before = old.get('items', {});
+      let after = request.resource.data.get('items', {});
+      let t = request.resource.data.get('touched', []);
+      let mine = vmMyClassSet();
+      return t is list && t.size() <= 10
+        && request.resource.data.diff(old).affectedKeys().hasOnly(['items', 'ver', 'touched'])
+        && after.diff(before).affectedKeys().hasOnly(t)
+        && vmTouchedOk(t, 0, before, after, mine) && vmTouchedOk(t, 1, before, after, mine)
+        && vmTouchedOk(t, 2, before, after, mine) && vmTouchedOk(t, 3, before, after, mine)
+        && vmTouchedOk(t, 4, before, after, mine) && vmTouchedOk(t, 5, before, after, mine)
+        && vmTouchedOk(t, 6, before, after, mine) && vmTouchedOk(t, 7, before, after, mine)
+        && vmTouchedOk(t, 8, before, after, mine) && vmTouchedOk(t, 9, before, after, mine);
+    }
+    // _index：老師只能更新版本號，不能把別的課程從索引拿掉（拿掉後學生會讀不到那個課程的單字）
+    function vmTeacherIndexWrite() {
+      let old = resource == null ? {} : resource.data;
+      return request.resource.data.diff(old).affectedKeys().hasOnly(['c', 'w'])
+        && request.resource.data.get('w', {}) is map
+        && request.resource.data.get('w', {}).diff(old.get('w', {})).removedKeys().size() == 0;
+    }
+    function vmCourseNow(cid) { return get(/databases/$(db)/documents/vm_bundles/courses).data.get('items', {}).get(cid, null); }
+    // 單字包 w_{課程id}：課程現在至少在一個自己的班；課程已經刪掉的話只能刪掉剩下的單字包
+    function vmTeacherWordsSet(id) {
+      let cid = id.replace('^w_', '');
+      return request.resource.data.get('cid', '') == cid
+        && vmCourseClasses(vmCourseNow(cid)).toSet().intersection(vmMyClassSet()).size() > 0;
+    }
+    function vmTeacherWordsDelete(id) {
+      let cid = id.replace('^w_', '');
+      let c = vmCourseNow(cid);
+      return resource == null || c == null || vmCourseClasses(c).toSet().intersection(vmMyClassSet()).size() > 0;
+    }
+    // 最近刪除的課程：備份的 classIds 要有值而且全是自己的班
+    function vmTrashMetaOk(m, mine) {
+      return m != null && m.get('classIds', []) is list && m.get('classIds', []).size() > 0
+        && m.get('classIds', []).toSet().difference(mine).size() == 0;
+    }
+    function vmTeacherTrashIndexWrite() {
+      let old = resource == null ? {} : resource.data;
+      let before = old.get('items', {});
+      let after = request.resource.data.get('items', {});
+      let t = request.resource.data.get('touched', []);
+      let mine = vmMyClassSet();
+      return t is list && t.size() == 1
+        && request.resource.data.diff(old).affectedKeys().hasOnly(['items', 'touched'])
+        && after.diff(before).affectedKeys().hasOnly(t)
+        && (before.get(t[0], null) == null || vmTrashMetaOk(before.get(t[0], null), mine))
+        && (after.get(t[0], null) == null || vmTrashMetaOk(after.get(t[0], null), mine));
+    }
+    // 刪除前的完整備份：只能備份「現在還在、而且只在自己班」的課程
+    function vmTeacherTrashSet(id) {
+      let cid = id.replace('^trash_', '');
+      let c = vmCourseNow(cid);
+      let mine = vmMyClassSet();
+      return vmTrashMetaOk(request.resource.data, mine)
+        && (resource == null || vmTrashMetaOk(resource.data, mine))
+        && c != null && vmCourseClasses(c).size() > 0 && vmCourseClasses(c).toSet().difference(mine).size() == 0;
+    }
+    function vmTeacherTrashDelete() { return resource == null || vmTrashMetaOk(resource.data, vmMyClassSet()); }
     match /vm_classes/{id}           { allow read: if isVmUser(); allow write: if isAdmin(); }
-    match /vm_courses/{id}           { allow read: if isVmUser(); allow write: if isStaff(); }
-    match /vm_words/{id}             { allow read: if isVmUser(); allow write: if isStaff(); }
+    // 舊的一字一份集合，已改用 vm_bundles；只留主管寫入
+    match /vm_courses/{id}           { allow read: if isVmUser(); allow write: if isAdmin(); }
+    match /vm_words/{id}             { allow read: if isVmUser(); allow write: if isAdmin(); }
     match /vm_grammar_sets/{id}      { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_grammar_questions/{id} { allow read: if isVmUser(); allow write: if isStaff(); }
     function vmTeacherClassRule(cid) { return isTeacher() && (!vmClassProgressEnforced() || cid in vmMyClasses()); }
