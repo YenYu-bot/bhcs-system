@@ -83,7 +83,14 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(updateDoc(record(owner),plan('owner',prev,'24:00')));
     await assertFails(updateDoc(record(owner),plan('owner',prev,'13:00','已確認')));
     await assertSucceeds(updateDoc(record(owner),plan('owner',next,'13:00',true)));
-    await assertFails(finish(owner)); // not yet due
+    await assertSucceeds(setDoc(record(owner,'early'),row({date:prev})));
+    await assertSucceeds(updateDoc(record(owner,'early'),plan('owner',next,'13:00',true)));
+    await assertFails(finish(owner,'early',{...close(),closedAt:new Date(0)}));
+    await assertSucceeds(finish(owner,'early'));
+    const early=(await assertSucceeds(getDoc(record(owner,'early')))).data();
+    assert.equal(early.status,'closed');
+    assert.equal(early.closedBy,'owner');
+    assert.ok(early.closedAt.toMillis()<Date.parse(next+'T13:00:00+08:00'));
     await assertFails(updateDoc(record(owner),plan('owner',prev,'13:00',true))); // cannot retain stale confirmation
     await assertSucceeds(updateDoc(record(owner),plan('owner',prev,'13:00')));
     await assertFails(finish(owner)); // still pending parent confirmation

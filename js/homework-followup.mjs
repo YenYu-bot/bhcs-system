@@ -1,6 +1,6 @@
 // 欠交作業：班級範圍內的追蹤，照片不與清單或通報一起讀取。
 import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, setDoc, where } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan } from './followup-plan.mjs?v=202612150815';
+import { planOf, sameFollowupTime, followupStatus, validFollowupPlan } from './followup-plan.mjs?v=202612150815';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261218-homework-photo-r2';
 import { renderFollowupPlanEditor } from './followup-plan-ui.mjs?v=202612150815';
 
@@ -11,6 +11,22 @@ const C = 'homeworkFollowups';
 function taipeiDay() {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
   return p.year+'-'+p.month+'-'+p.day;
+}
+// Upload and closure share the Firestore commit timestamp, not the planned time.
+function uploadTimeLabel(row) {
+  const value=row.closedAt;
+  const ms=typeof value?.toMillis==='function'?value.toMillis():value;
+  if(typeof ms!=='number'||!Number.isFinite(ms)||!Number.isFinite(+new Date(ms)))
+    return row.closedDate?'上傳日期：'+row.closedDate+'（時間未記錄）':'上傳時間未記錄';
+  return '上傳時間（台灣）：'+new Intl.DateTimeFormat('sv-SE',{
+    timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  }).format(new Date(ms));
+}
+function homeworkPhotoBlock(row) {
+  const plan=planOf(row);
+  if(!validFollowupPlan(plan.actionDate,plan.actionTime,''))return '請先登記留班日期與時間。';
+  return plan.parentConfirmed?'':'請先與家長確認，再上傳照片結案。';
 }
 const FIX_REASONS={wrongStudent:'學生選錯',wrongAction:'留班方式選錯',duplicate:'重複或誤登',other:'其他'};
 function validDay(day) {
@@ -72,7 +88,7 @@ export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive,expe
     const plan=planOf(old.data());
     if(!expectedPlan||!sameFollowupTime(plan,expectedPlan)||plan.parentConfirmed!==expectedPlan.parentConfirmed)
       throw Object.assign(new Error('STALE'),{code:'STALE'});
-    const block=followupCloseBlock(plan,'留班');
+    const block=homeworkPhotoBlock(plan);
     if(block)throw Object.assign(new Error(block),{code:'PLAN'});
     tx.set(imageRef(db,id),{image});
     tx.update(ref,{status:'closed',closedDate,closedBy:user.id,closedAt:serverTimestamp()});
@@ -150,9 +166,8 @@ export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,sub
   camera.setAttribute('capture','environment');
   const save=button(submitLabel,'teal'), clear=button('取消已選照片'), feedback=status();
   let file=null, sending=false;
-  const plan=planOf(row), startAt=Date.parse(plan.actionDate+'T'+plan.actionTime+':00+08:00');
   const update=()=>{
-    const block=followupCloseBlock(row,'留班');
+    const block=homeworkPhotoBlock(row);
     help.textContent=block||'只拍作業內容，不要拍到學生的臉或其他個資。若沒開啟相機，請先用手機相機拍照，再選擇照片。';
     picker.disabled=camera.disabled=Boolean(block)||sending;
     save.disabled=Boolean(block)||sending||!file;
@@ -160,15 +175,9 @@ export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,sub
     clear.disabled=sending;
     return block;
   };
-  function checkTime(){
-    if(update()&&plan.parentConfirmed&&validFollowupPlan(plan.actionDate,plan.actionTime,'')&&startAt>Date.now()){
-      // Re-check even if the card was left open. Do not re-read Firestore.
-      setTimeout(()=>{if(box.isConnected&&alive())checkTime();},Math.min(60000,Math.max(25,startAt-Date.now())));
-    }
-  }
   for(const input of [picker,camera]){
     input.onchange=()=>{
-      if(sending||followupCloseBlock(row,'留班')||!input.files?.length)return;
+      if(sending||homeworkPhotoBlock(row)||!input.files?.length)return;
       file=input.files[0];
       (input===picker?camera:picker).value='';
       update();
@@ -194,7 +203,7 @@ export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,sub
   const files=el('div',null,'hw-files');
   files.append(field('用相機拍攝作業',camera),field('選擇作業照片',picker),save,clear);
   box.append(files,feedback);
-  checkTime();
+  update();
   return box;
 }
 
@@ -384,7 +393,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
     const item=el('article',null,'hw-item');
     item.append(el('h4',row.student),el('p',row.date+' · '+ACTIONS[row.action],'hw-help'));
     if (isClosed) {
-      item.append(el('p','已補交 · '+row.closedDate,'hw-help'));
+      item.append(el('p','已補交 · '+uploadTimeLabel(row),'hw-help'));
       const view=button('查看作業照片'), feedback=status();
       const img=el('img',null,'hw-proof'); img.alt='補交的作業照片'; img.hidden=true;
       view.onclick=async()=>{

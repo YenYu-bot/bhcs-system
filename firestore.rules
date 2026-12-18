@@ -608,7 +608,6 @@ service cloud.firestore {
         && canCloseHomework(resource.data.classId,request.resource.data.closedBy)
         && resource.data.get('parentConfirmed',false)
         && followupSlot(resource.data.actionDate,resource.data.actionTime,resource.data.date)
-        && followupDue(resource.data.actionDate,resource.data.actionTime)
         && !exists(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work)
         && existsAfter(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work)
         && validHomeworkProof(getAfter(/databases/$(db)/documents/homeworkFollowups/$(id)/evidence/work).data);
