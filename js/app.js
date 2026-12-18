@@ -13,8 +13,8 @@ import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getD
 import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-upload-time';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-upload-time';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-direct';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-direct';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261215-duty-filing-reminders-r1';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';

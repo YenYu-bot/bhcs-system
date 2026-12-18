@@ -77,7 +77,15 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(getDocs(query(collection(owner,'homeworkFollowups'),where('status','==','pending'))));
     await assertSucceeds(getDocs(query(collection(admin,'homeworkFollowups'),where('status','==','pending'))));
     const plan=(actor,day,time,parentConfirmed=false)=>({actionDate:day,actionTime:time,parentConfirmed,planBy:actor,planAt:serverTimestamp()});
-    await assertFails(finish(owner)); // valid photo alone no longer closes an unscheduled record
+    await assertSucceeds(setDoc(record(owner,'direct'),row({date:prev})));
+    await assertFails(finish(other,'direct',close('other')));
+    await assertFails(finish(owner,'direct',{...close(),closedAt:new Date(0)}));
+    await assertFails(updateDoc(record(owner,'direct'),close()));
+    await assertSucceeds(finish(owner,'direct'));
+    const direct=(await getDoc(record(owner,'direct'))).data();
+    assert.equal(direct.status,'closed');
+    assert.equal(direct.actionDate,undefined);
+    assert.equal(direct.parentConfirmed,undefined);
     await assertFails(updateDoc(record(other),plan('other',prev,'13:00')));
     await assertFails(updateDoc(record(owner),plan('co',prev,'13:00')));
     await assertFails(updateDoc(record(owner),plan('owner',prev,'24:00')));
@@ -93,8 +101,7 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     assert.ok(early.closedAt.toMillis()<Date.parse(next+'T13:00:00+08:00'));
     await assertFails(updateDoc(record(owner),plan('owner',prev,'13:00',true))); // cannot retain stale confirmation
     await assertSucceeds(updateDoc(record(owner),plan('owner',prev,'13:00')));
-    await assertFails(finish(owner)); // still pending parent confirmation
-    await assertSucceeds(updateDoc(record(owner),plan('owner',prev,'13:00',true)));
+    // A real upload can close the homework without marking the stay as confirmed.
     await assertFails(updateDoc(record(owner),close()));
     await assertFails(setDoc(proof(owner),photo));
     await assertFails(finish(owner,'one',close(),{image:'data:image/png;base64,abcd'}));
@@ -103,7 +110,9 @@ const next=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new 
     await assertFails(finish(owner,'one',{...close(),action:'test'}));
     await assertFails(finish(other,'one',close('other')));
     await assertSucceeds(finish(co,'one',close('co')));
-    assert.equal((await assertSucceeds(getDoc(record(owner)))).data().status,'closed');
+    const completed=(await assertSucceeds(getDoc(record(owner)))).data();
+    assert.equal(completed.status,'closed');
+    assert.equal(completed.parentConfirmed,false);
     assert.deepEqual((await assertSucceeds(getDoc(proof(admin)))).data(),photo);
     await assertFails(getDoc(proof(other)));
     await assertFails(getDoc(proof(guest)));

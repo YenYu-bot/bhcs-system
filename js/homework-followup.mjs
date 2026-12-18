@@ -23,11 +23,6 @@ function uploadTimeLabel(row) {
     hour:'2-digit',minute:'2-digit',hourCycle:'h23'
   }).format(new Date(ms));
 }
-function homeworkPhotoBlock(row) {
-  const plan=planOf(row);
-  if(!validFollowupPlan(plan.actionDate,plan.actionTime,''))return '請先登記留班日期與時間。';
-  return plan.parentConfirmed?'':'請先與家長確認，再上傳照片結案。';
-}
 const FIX_REASONS={wrongStudent:'學生選錯',wrongAction:'留班方式選錯',duplicate:'重複或誤登',other:'其他'};
 function validDay(day) {
   if (typeof day !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(day)) return false;
@@ -88,8 +83,6 @@ export async function closeHomeworkWithPhoto({db,id,classId,user,file,alive,expe
     const plan=planOf(old.data());
     if(!expectedPlan||!sameFollowupTime(plan,expectedPlan)||plan.parentConfirmed!==expectedPlan.parentConfirmed)
       throw Object.assign(new Error('STALE'),{code:'STALE'});
-    const block=homeworkPhotoBlock(plan);
-    if(block)throw Object.assign(new Error(block),{code:'PLAN'});
     tx.set(imageRef(db,id),{image});
     tx.update(ref,{status:'closed',closedDate,closedBy:user.id,closedAt:serverTimestamp()});
     return 'closed';
@@ -151,8 +144,8 @@ export async function deleteJournalAndVoidHomework({db,user,entry,canonicalId,al
 }
 
 // One photo control for both teacher entry points. The existing transaction
-// still checks the saved plan, time and photo before closing the record.
-export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,submit}) {
+// requires evidence and rejects stale records without requiring a stay plan.
+export function renderHomeworkPhotoClose({title,submitLabel,alive,isBusy,submit}) {
   const box=el('div',null,'hw-completion hw-photo-close');
   box.append(el('strong',title));
   const help=el('p',null,'hw-help');
@@ -167,17 +160,15 @@ export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,sub
   const save=button(submitLabel,'teal'), clear=button('取消已選照片'), feedback=status();
   let file=null, sending=false;
   const update=()=>{
-    const block=homeworkPhotoBlock(row);
-    help.textContent=block||'只拍作業內容，不要拍到學生的臉或其他個資。若沒開啟相機，請先用手機相機拍照，再選擇照片。';
-    picker.disabled=camera.disabled=Boolean(block)||sending;
-    save.disabled=Boolean(block)||sending||!file;
+    help.textContent='已補交可直接上傳，不用先安排留班。只拍作業內容，不要拍到學生的臉或其他個資。若沒開啟相機，請先用手機相機拍照，再選擇照片。';
+    picker.disabled=camera.disabled=sending;
+    save.disabled=sending||!file;
     clear.hidden=!file;
     clear.disabled=sending;
-    return block;
   };
   for(const input of [picker,camera]){
     input.onchange=()=>{
-      if(sending||homeworkPhotoBlock(row)||!input.files?.length)return;
+      if(sending||!input.files?.length)return;
       file=input.files[0];
       (input===picker?camera:picker).value='';
       update();
@@ -193,7 +184,7 @@ export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,sub
     update();message(feedback,'已取消選擇，請重新拍照或選擇照片。');
   };
   save.onclick=async()=>{
-    if(!file||sending||!alive()||update())return;
+    if(!file||sending||!alive())return;
     if(isBusy()){message(feedback,'正在讀取或儲存資料，請稍候再按一次。');return;}
     sending=true;update();
     message(feedback,'正在處理並上傳照片…');
@@ -424,7 +415,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
     if (!writable) return item;
     item.append(renderHomeworkPhotoClose({
       title:'已補交？上傳照片結案',submitLabel:'上傳照片並結案',
-      row,alive,isBusy:()=>writing||reading,
+      alive,isBusy:()=>writing||reading,
       submit:async(file,feedback)=>{
         writing=true;formButtons();
         try {

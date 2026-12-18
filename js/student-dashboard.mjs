@@ -1,4 +1,4 @@
-import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261218-homework-upload-time';
+import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261218-homework-direct';
 import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150815';
 import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150815';
 // UI and sorting for teachers' open work. Data is always read from the original records.
@@ -61,7 +61,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
   function homeworkControls(task){
     return renderHomeworkPhotoClose({
       title:'補交並上傳照片',submitLabel:'上傳並結案',
-      row:task,alive,isBusy:()=>busy,
+      alive,isBusy:()=>busy,
       submit:(file,note)=>run(task,()=>closeHomework(task,file,alive),message=>{note.textContent=message;},task.student+'的作業已結案。')
     });
   }
