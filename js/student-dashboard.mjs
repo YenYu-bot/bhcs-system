@@ -1,4 +1,4 @@
-import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261218-homework-photo-r2';
+import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261218-homework-upload-time';
 import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150815';
 import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150815';
 // UI and sorting for teachers' open work. Data is always read from the original records.
