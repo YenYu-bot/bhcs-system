@@ -1,7 +1,7 @@
 // 欠交作業：班級範圍內的追蹤，照片不與清單或通報一起讀取。
 import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, setDoc, where } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 import { planOf, sameFollowupTime, followupStatus, followupCloseBlock, validFollowupPlan } from './followup-plan.mjs?v=202612150815';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261218-homework-photo-r2';
 import { renderFollowupPlanEditor } from './followup-plan-ui.mjs?v=202612150815';
 
 const ACTIONS = Object.freeze({copy:'留班罰寫',test:'留班寫考卷'});
@@ -136,38 +136,65 @@ export async function deleteJournalAndVoidHomework({db,user,entry,canonicalId,al
 
 // One photo control for both teacher entry points. The existing transaction
 // still checks the saved plan, time and photo before closing the record.
-export function renderHomeworkPhotoClose({title,submitLabel,block,alive,isBusy,submit}) {
+export function renderHomeworkPhotoClose({title,submitLabel,row,alive,isBusy,submit}) {
   const box=el('div',null,'hw-completion hw-photo-close');
   box.append(el('strong',title));
-  if(block)box.append(el('p',block,'hw-help'));
-  else box.append(el('p','只拍作業內容，不要拍到學生的臉或其他個資。','hw-help'));
+  const help=el('p',null,'hw-help');
+  help.setAttribute('role','status');
+  box.append(help);
   const picker=el('input'), camera=el('input');
   for(const x of [picker,camera]) {
     x.type='file';
-    x.accept='image/jpeg,image/png,image/webp,image/heic,image/heif';
-    x.disabled=Boolean(block);
+    x.accept='image/*'; // A generic image picker hint lets mobile browsers offer the camera.
   }
   camera.setAttribute('capture','environment');
-  const save=button(submitLabel,'teal'), feedback=status();
-  save.disabled=true;
-  let file=null;
-  for(const input of [picker,camera])input.onchange=()=>{
-    if(block||!input.files?.length)return;
-    file=input.files[0];
-    (input===picker?camera:picker).value='';
-    save.disabled=false;
-    message(feedback,'已選擇照片，可以上傳。');
+  const save=button(submitLabel,'teal'), clear=button('取消已選照片'), feedback=status();
+  let file=null, sending=false;
+  const plan=planOf(row), startAt=Date.parse(plan.actionDate+'T'+plan.actionTime+':00+08:00');
+  const update=()=>{
+    const block=followupCloseBlock(row,'留班');
+    help.textContent=block||'只拍作業內容，不要拍到學生的臉或其他個資。若沒開啟相機，請先用手機相機拍照，再選擇照片。';
+    picker.disabled=camera.disabled=Boolean(block)||sending;
+    save.disabled=Boolean(block)||sending||!file;
+    clear.hidden=!file;
+    clear.disabled=sending;
+    return block;
+  };
+  function checkTime(){
+    if(update()&&plan.parentConfirmed&&validFollowupPlan(plan.actionDate,plan.actionTime,'')&&startAt>Date.now()){
+      // Re-check even if the card was left open. Do not re-read Firestore.
+      setTimeout(()=>{if(box.isConnected&&alive())checkTime();},Math.min(60000,Math.max(25,startAt-Date.now())));
+    }
+  }
+  for(const input of [picker,camera]){
+    input.onchange=()=>{
+      if(sending||followupCloseBlock(row,'留班')||!input.files?.length)return;
+      file=input.files[0];
+      (input===picker?camera:picker).value='';
+      update();
+      message(feedback,'已選擇照片，可以上傳。照片：'+file.name);
+    };
+    input.addEventListener('cancel',()=>{
+      if(!sending)message(feedback,file?'未更換照片，仍保留上次選擇。':'尚未選擇照片。可改用「選擇作業照片」。');
+    });
+  }
+  clear.onclick=()=>{
+    if(sending)return;
+    file=null;picker.value=camera.value='';
+    update();message(feedback,'已取消選擇，請重新拍照或選擇照片。');
   };
   save.onclick=async()=>{
-    if(block||!file||save.disabled||isBusy()||!alive())return;
-    save.disabled=picker.disabled=camera.disabled=true;
+    if(!file||sending||!alive()||update())return;
+    if(isBusy()){message(feedback,'正在讀取或儲存資料，請稍候再按一次。');return;}
+    sending=true;update();
     message(feedback,'正在處理並上傳照片…');
     try {await submit(file,feedback);}
-    finally {if(alive()&&box.isConnected){save.disabled=!file;picker.disabled=camera.disabled=false;}}
+    finally {sending=false;if(alive()&&box.isConnected)update();}
   };
   const files=el('div',null,'hw-files');
-  files.append(field('用相機拍攝作業',camera),field('選擇作業照片',picker),save);
+  files.append(field('用相機拍攝作業',camera),field('選擇作業照片',picker),save,clear);
   box.append(files,feedback);
+  checkTime();
   return box;
 }
 
@@ -388,7 +415,7 @@ export function renderHomeworkFollowup(root,{db,user,classData,classes,day,getUs
     if (!writable) return item;
     item.append(renderHomeworkPhotoClose({
       title:'已補交？上傳照片結案',submitLabel:'上傳照片並結案',
-      block:followupCloseBlock(row,'留班'),alive,isBusy:()=>writing||reading,
+      row,alive,isBusy:()=>writing||reading,
       submit:async(file,feedback)=>{
         writing=true;formButtons();
         try {
