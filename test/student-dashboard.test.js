@@ -3,7 +3,7 @@ const {launch}=require('./helpers');
 (async()=>{
   const t=await launch({viewport:{width:390,height:850}}), {page}=t;
   try{
-    await page.clock.setFixedTime(new Date('2026-12-08T12:00:00Z')); // Taiwan 20:00, a different week than the quiz.
+    await page.clock.install({time:new Date('2026-12-08T12:00:00Z')}); // Taiwan 20:00, a different week than the quiz.
     await t.setupAdmin();await t.addTeacher('合成負責老師','dashboard_a');await t.addTeacher('合成其他老師','dashboard_b');
     await t.seed(()=>{
       window.__store.classes={
@@ -17,7 +17,7 @@ const {launch}=require('./helpers');
         homework2:{classId:'main',student:'已補交己',date:'2026-11-20',action:'copy',status:'closed'},
         homework3:{classId:'other',student:'不相干學生',date:'2026-12-03',action:'copy',status:'pending'},
         homework4:{classId:'expired',student:'到期學生',date:'2026-12-03',action:'copy',status:'pending'},
-        homework5:{classId:'co',student:'共同授課學生',date:'2026-12-03',action:'test',status:'pending',actionDate:'2026-12-09',actionTime:'14:00',parentConfirmed:true}
+        homework5:{classId:'co',student:'共同授課學生',date:'2026-12-03',action:'test',status:'pending',actionDate:'2026-12-08',actionTime:'20:01',parentConfirmed:true}
       };
       const seed=(cls,day,week,title,rows,revision=1)=>{
         const roster=rows.map(x=>x.student), updatedBy='dashboard_a',updatedAt=100;
@@ -60,6 +60,9 @@ const {launch}=require('./helpers');
     const future=task('共同授課學生');
     await future.getByText('尚未到留班時間，不能結案。',{exact:true}).waitFor();
     assert.equal(await future.getByLabel('用相機拍攝作業').isDisabled(),true);
+    await page.clock.fastForward(61000);
+    await future.getByLabel('用相機拍攝作業').evaluate(el=>{if(el.disabled)throw Error('Camera must unlock at the saved time, without reloading.');});
+    await future.getByText('尚未到留班時間，不能結案。',{exact:true}).waitFor({state:'hidden'});
     const hw=task('作業甲');
     const camera=hw.getByLabel('用相機拍攝作業');
     await camera.waitFor({state:'visible'});
@@ -80,6 +83,15 @@ const {launch}=require('./helpers');
     await save.click();await hw.getByText(/讀不到照片/).waitFor();
     assert.equal((await t.store()).homeworkFollowups.homework1.status,'pending');
     const fake=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=30;c.getContext('2d').fillRect(0,0,25,25);return c.toDataURL('image/png').split(',')[1];});
+    assert.equal(await camera.getAttribute('accept'),'image/*');
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),camera.click()]);
+    await chooser.setFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from(fake,'base64')});
+    await hw.getByText('已選擇照片，可以上傳。照片：fake.png',{exact:true}).waitFor();
+    await camera.dispatchEvent('cancel');
+    await hw.getByText('未更換照片，仍保留上次選擇。',{exact:true}).waitFor();
+    await hw.getByRole('button',{name:'取消已選照片'}).click();
+    assert.equal(await save.isDisabled(),true);
+    assert.equal(await camera.inputValue(),'');
     await camera.setInputFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from(fake,'base64')});
     await save.click();await task('作業甲').waitFor({state:'hidden'});
     const data=await t.store();

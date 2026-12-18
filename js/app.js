@@ -1,7 +1,7 @@
 import { stageClassPromotion } from './class-promotion.mjs?v=202612150815';
 import {setupJournalArchive} from './journal-archive.mjs?v=20261215-homework-reminder-r1';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=202612150815';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261218-homework-photo-r2';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 靜態按鈕保留既有介面；動態事件的文字與 ID 以資料傳入，不拼接事件程式碼。
@@ -13,8 +13,8 @@ import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getD
 import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
 import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261216-homework-photo-r1';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261216-homework-photo-r1';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-photo-r2';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-photo-r2';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261215-duty-filing-reminders-r1';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=202612150815';
