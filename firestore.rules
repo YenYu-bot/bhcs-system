@@ -680,26 +680,31 @@ service cloud.firestore {
         && d.data.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$');
     }
     function validTaskPhotoRef(p) {
-      return p is map
-        && p.keys().hasOnly(['kind', 'id'])
-        && p.kind == 'doc'
-        && p.id is string && p.id.size() > 0 && p.id.size() <= 128
-        && p.id.matches('^[A-Za-z0-9_-]+$');
+      return p is map && p.size() == 2
+        && p.get('kind', '') == 'doc'
+        && p.get('id', '').matches('^[A-Za-z0-9_-]{1,128}$');
     }
-    function taskPhotoRefAt(arr, i) {
-      return arr.size() <= i || validTaskPhotoRef(arr[i]);
-    }
-    function taskPhotoChunk(arr, base) {
-      return taskPhotoRefAt(arr, base) && taskPhotoRefAt(arr, base + 1)
-        && taskPhotoRefAt(arr, base + 2) && taskPhotoRefAt(arr, base + 3)
-        && taskPhotoRefAt(arr, base + 4) && taskPhotoRefAt(arr, base + 5)
-        && taskPhotoRefAt(arr, base + 6) && taskPhotoRefAt(arr, base + 7)
-        && taskPhotoRefAt(arr, base + 8) && taskPhotoRefAt(arr, base + 9);
+    function validTaskPhotoList(arr, n) {
+      return n <= 30
+        && (n <= 0  || validTaskPhotoRef(arr[0]))  && (n <= 1  || validTaskPhotoRef(arr[1]))
+        && (n <= 2  || validTaskPhotoRef(arr[2]))  && (n <= 3  || validTaskPhotoRef(arr[3]))
+        && (n <= 4  || validTaskPhotoRef(arr[4]))  && (n <= 5  || validTaskPhotoRef(arr[5]))
+        && (n <= 6  || validTaskPhotoRef(arr[6]))  && (n <= 7  || validTaskPhotoRef(arr[7]))
+        && (n <= 8  || validTaskPhotoRef(arr[8]))  && (n <= 9  || validTaskPhotoRef(arr[9]))
+        && (n <= 10 || validTaskPhotoRef(arr[10])) && (n <= 11 || validTaskPhotoRef(arr[11]))
+        && (n <= 12 || validTaskPhotoRef(arr[12])) && (n <= 13 || validTaskPhotoRef(arr[13]))
+        && (n <= 14 || validTaskPhotoRef(arr[14])) && (n <= 15 || validTaskPhotoRef(arr[15]))
+        && (n <= 16 || validTaskPhotoRef(arr[16])) && (n <= 17 || validTaskPhotoRef(arr[17]))
+        && (n <= 18 || validTaskPhotoRef(arr[18])) && (n <= 19 || validTaskPhotoRef(arr[19]))
+        && (n <= 20 || validTaskPhotoRef(arr[20])) && (n <= 21 || validTaskPhotoRef(arr[21]))
+        && (n <= 22 || validTaskPhotoRef(arr[22])) && (n <= 23 || validTaskPhotoRef(arr[23]))
+        && (n <= 24 || validTaskPhotoRef(arr[24])) && (n <= 25 || validTaskPhotoRef(arr[25]))
+        && (n <= 26 || validTaskPhotoRef(arr[26])) && (n <= 27 || validTaskPhotoRef(arr[27]))
+        && (n <= 28 || validTaskPhotoRef(arr[28])) && (n <= 29 || validTaskPhotoRef(arr[29]));
     }
     function validTaskSubPhotos(d) {
       let arr = d.get('photos', []);
-      return arr is list && arr.size() <= 30
-        && taskPhotoChunk(arr, 0) && taskPhotoChunk(arr, 10) && taskPhotoChunk(arr, 20);
+      return arr is list && validTaskPhotoList(arr, arr.size());
     }
     match /taskSubs/{id} {
       allow read: if isStaff();
