@@ -30,34 +30,36 @@ function logsHtml() {
     return `<div class="log-row ${l.undone ? 'undone' : ''}">${d}<span class="lg-r">${esc(l.reason)}<br><span class="lg-t">${esc(l.byName || '')}${l.className ? ' · ' + esc(l.className) : ''}</span></span><span class="lg-t">${fmtTs(l.ts).slice(5)}</span></div>`;
   }).join('') || '<div class="hint">還沒有紀錄</div>';
 }
+const safeBeastKey = k => BEAST_MAP[k] ? k : Object.keys(BEAST_MAP)[0];
 function render(b) {
-  const info = BEAST_MAP[b.beast] || Object.values(BEAST_MAP)[0], r = realmInfo(b.realm), nxt = nextRealm(b.realm);
+  const beastKey = safeBeastKey(b.beast), info = BEAST_MAP[beastKey], r = realmInfo(b.realm), nxt = nextRealm(b.realm);
   const wk = rollWeek(b); const wp = wk.weekPts ?? b.weekPts ?? 0, ws = wk.weekStones ?? b.weekStones ?? 0;
   const skillLv = [2, 4, 7, 10];
-  const items = Object.entries(b.items || {}).filter(([, n]) => n > 0).map(([k, n]) => `<span>${SHOP_MAP[k]?.name || k} ×${n}</span>`);
+  const items = Object.entries(b.items || {}).filter(([, n]) => n > 0).map(([k, n]) => `<span>${esc(SHOP_MAP[k]?.name || k)} ×${esc(n)}</span>`);
   if (b.julingActive) items.push('<span>聚靈丹 生效中</span>');
+  const st = stageOf(b.realm);
   view.innerHTML = `
     <div class="sv-hero beast-card stage-${r.stage} ${decoClasses(b)}" style="--c:${info.color};cursor:default">
       ${forgeStars(b.forge) ? `<span class="forge-stars" style="font-size:16px">${forgeStars(b.forge)}</span>` : ''}
-      <div class="beast-art" style="width:70%;max-width:260px;margin:0 auto"><img class="beast-img" src="${imgSrc(b.beast, stageOf(b.realm))}" onerror="this.onerror=null;this.src='${imgFallback(b.beast, stageOf(b.realm))}'" alt="${info.name}"></div>
+      <div class="beast-art" style="width:70%;max-width:260px;margin:0 auto"><img class="beast-img" src="${esc(imgSrc(beastKey, st))}" data-fallback-src="${esc(imgFallback(beastKey, st))}" alt="${esc(info.name)}"></div>
       <div class="sv-name">${esc(b.petName || info.name)}</div>${titleOf(b) ? `<div class="beast-title" style="font-size:12px">${esc(titleOf(b))}</div>` : ''}
       <div class="sv-pet">${esc(b.name)} 的本命靈獸 · ${STAGE_NAMES[r.stage]}${info.name} · ${info.attr}</div>
-      <div class="sv-realm">第 ${b.realm} 境 ${r.name}${trialPending(b) ? ' · 待突破試煉' : ''}</div>
+      <div class="sv-realm">第 ${esc(b.realm)} 境 ${r.name}${trialPending(b) ? ' · 待突破試煉' : ''}</div>
     </div>
     <div class="progress" style="--c:${info.color};height:10px"><div class="progress-bar" style="width:${Math.round(progress(b.pts, b.realm) * 100)}%"></div></div>
-    <div class="hint" style="text-align:center">${nxt ? `靈氣 ${b.pts} / ${nxt.pts}，再 ${Math.max(0, nxt.pts - b.pts)} 到「${nxt.name}」${nxt.trial ? '（需試煉）' : ''}` : `靈氣 ${b.pts}，已是大羅金仙`}</div>
+    <div class="hint" style="text-align:center">${nxt ? `靈氣 ${esc(b.pts)} / ${nxt.pts}，再 ${Math.max(0, nxt.pts - b.pts)} 到「${nxt.name}」${nxt.trial ? '（需試煉）' : ''}` : `靈氣 ${esc(b.pts)}，已是大羅金仙`}</div>
     <div class="sv-stats">
-      <div class="sv-stat"><b>${b.pts}</b><span>靈氣</span></div>
-      <div class="sv-stat"><b style="color:${(b.stones || 0) < 0 ? 'var(--red)' : 'var(--stone)'}">💎 ${stoneText(b.stones)}</b><span>${(b.stones || 0) < 0 ? '靈石（賺到先還）' : '靈石'}</span></div>
-      <div class="sv-stat"><b>${wp}<small style="font-size:11px;color:var(--muted)">/${capWeekPts(b.courseCount, cfg)}</small></b><span>本週靈氣</span></div>
+      <div class="sv-stat"><b>${esc(b.pts)}</b><span>靈氣</span></div>
+      <div class="sv-stat"><b style="color:${(b.stones || 0) < 0 ? 'var(--red)' : 'var(--stone)'}">💎 ${esc(stoneText(b.stones))}</b><span>${(b.stones || 0) < 0 ? '靈石（賺到先還）' : '靈石'}</span></div>
+      <div class="sv-stat"><b>${esc(wp)}<small style="font-size:11px;color:var(--muted)">/${capWeekPts(b.courseCount, cfg)}</small></b><span>本週靈氣</span></div>
     </div>
     <div class="card"><div class="card-title">天賦與招式</div>
       <div class="skill">✨ 天賦「${info.talent}」</div>
       ${info.skills.map((s, i) => `<div class="skill ${b.realm >= skillLv[i] ? '' : 'locked'}">${b.realm >= skillLv[i] ? '⚔️' : '🔒'} 第${['一', '二', '三', '四'][i]}式「${s}」<span class="hint" style="margin:0 0 0 auto">${realmInfo(skillLv[i]).name}解鎖</span></div>`).join('')}
       <div class="skill ${b.realm >= 12 ? '' : 'locked'}">${b.realm >= 12 ? '🌟' : '🔒'} 本命神通「${info.ultimate}」<span class="hint" style="margin:0 0 0 auto">大羅金仙</span></div>
     </div>
-    <div class="card"><div class="card-title">道具</div><div class="sv-items">${[...items, ...((b.forge || 0) ? [`<span>鍛體 Lv.${b.forge}/${FORGE_MAX}</span>`] : [])].join('') || '<span class="hint" style="margin:0">還沒有道具，完成老師的任務賺靈石，到補習班跟老師買。</span>'}</div>
-      <div class="hint">本週靈石入帳 ${ws}/${capWeekStones(b.courseCount, cfg)} · ${b.courseCount} 門課 ×${multiplier(b.courseCount, cfg)}</div></div>
+    <div class="card"><div class="card-title">道具</div><div class="sv-items">${[...items, ...((b.forge || 0) ? [`<span>鍛體 Lv.${esc(b.forge)}/${FORGE_MAX}</span>`] : [])].join('') || '<span class="hint" style="margin:0">還沒有道具，完成老師的任務賺靈石，到補習班跟老師買。</span>'}</div>
+      <div class="hint">本週靈石入帳 ${esc(ws)}/${capWeekStones(b.courseCount, cfg)} · ${esc(b.courseCount)} 門課 ×${multiplier(b.courseCount, cfg)}</div></div>
     ${wardrobeHtml(b)}
     <div class="card"><div class="card-title">最近紀錄</div><div class="log-list" id="logs">${logsHtml()}</div></div>
     <div class="sv-foot">百宏文教 · 百宏靈獸<br>加分、購買請在補習班由老師操作；衣櫃裡已擁有的裝扮可以自己換。</div>`;
@@ -70,14 +72,27 @@ function wardrobeHtml(b) {
     const mine = DECO.filter(d => d.cat === c.key && owned.includes(d.id)); if (!mine.length) return '';
     return `<div class="deco-cat"><div class="deco-cat-title">${c.name}</div><div class="deco-row">${mine.map(d => {
       const on = equip[c.key] === d.id;
-      return `<button class="deco-chip owned ${on ? 'on' : ''}" onclick="wear('${c.key}','${on ? '' : d.id}')">${esc(d.name)}${on ? ' ✓' : ''}</button>`;
+      return `<button class="deco-chip owned ${on ? 'on' : ''}" data-wear-cat="${esc(c.key)}" data-wear-id="${esc(on ? '' : d.id)}">${esc(d.name)}${on ? ' ✓' : ''}</button>`;
     }).join('')}</div></div>`;
   }).join('')}</div>`;
 }
-window.wear = async function (cat, id) {
+async function wear(cat, id) {
   if (!cur) return;
   const equip = { ...(cur.equip || {}) }; if (id) equip[cat] = id; else delete equip[cat];
   try { await updateDoc(doc(db, 'beasts', token), { equip, updatedAt: Date.now() }); }
   catch (e) { console.error(e); alert('換裝失敗，請稍後再試'); }
-};
+}
+view.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-wear-cat]');
+  if (!btn || !view.contains(btn)) return;
+  wear(btn.dataset.wearCat, btn.dataset.wearId || '');
+});
+view.addEventListener('error', e => {
+  const im = e.target;
+  if (!(im instanceof HTMLImageElement)) return;
+  const fb = im.dataset.fallbackSrc;
+  if (!fb) return;
+  delete im.dataset.fallbackSrc;
+  im.src = fb;
+}, true);
 main();

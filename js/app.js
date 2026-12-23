@@ -398,18 +398,15 @@ window.changeMyPassword = async function() {
   hideLoading();
 };
 
-// 改密碼提醒（不強迫）：主管建立／重設／搬遷的帳號登入時提醒改掉初始密碼；
-// 「稍後再說」下次登入再提醒，「不再提醒」或改完密碼後就不再出現
+// 改密碼提醒（不強迫）：主管建立／重設的帳號登入時提醒改掉初始密碼；
+// 「稍後再說」下次登入再提醒，改完密碼後就不再出現
 function showForcePasswordModal() {
   document.getElementById('forcePass1').value = document.getElementById('forcePass2').value = '';
   document.getElementById('forcePassModal').classList.add('show');
   setTimeout(() => document.getElementById('forcePass1').focus(), 50);
 }
-window.dismissPasswordReminder = async function(forever) {
+window.dismissPasswordReminder = function() {
   document.getElementById('forcePassModal').classList.remove('show');
-  if (!forever) return;
-  try { await updateDoc(doc(db,'teachers',currentUser.uid), { mustChangePassword:false, updatedAt:Date.now() }); }
-  catch(e) { console.error(e); }
 };
 window.submitForcePassword = async function() {
   const p1 = document.getElementById('forcePass1').value, p2 = document.getElementById('forcePass2').value;
@@ -4261,9 +4258,9 @@ async function provisionTeacher(userId, name, pass, authEmail) {
   return uid;
 }
 
-// 要求所有老師下次登入時改密碼（給搬遷進來、還在用初始密碼的帳號用）
+// 要求所有老師下次登入時改密碼
 window.requireAllPasswordChange = async function() {
-  if (!confirm(`全部 ${teachers.length} 位老師下次登入時會看到「建議改密碼」的提醒（可按稍後再說或不再提醒）。確定？`)) return;
+  if (!confirm(`全部 ${teachers.length} 位老師下次登入時會看到「建議改密碼」的提醒（可按稍後再說，改完密碼後即不再提醒）。確定？`)) return;
   showLoading('設定中...');
   try {
     for (const t of teachers) await updateDoc(doc(db,'teachers',t._id), { mustChangePassword:true, updatedAt:Date.now() });
@@ -5946,81 +5943,6 @@ window.reviewSub = async function(subId, status) {
       if (box) { box.style.display='none'; await toggleTaskDetail(adminOpenTaskId); }
     }
   } catch(e) { showToast('❌ 更新失敗：'+e.message,'error'); }
-  hideLoading();
-};
-
-
-// ══════════════════════════════════════════════════════════════
-// 🔁 舊系統搬遷（bhcs-journal → bhcs-system）
-// ══════════════════════════════════════════════════════════════
-// 舊專案的規則是全開的，可以直接讀；只有主管能執行（新專案的寫入受規則保護）。
-const LEGACY_CONFIG = {
-  apiKey: "AIzaSyBMMEKGuMYdOCglS8_gIx0HpB4u9ClE28s",
-  authDomain: "bhcs-journal.firebaseapp.com",
-  projectId: "bhcs-journal",
-  storageBucket: "bhcs-journal.firebasestorage.app",
-  messagingSenderId: "879408543982",
-  appId: "1:879408543982:web:833a6ece945e8445125bff"
-};
-const MIGRATE_COLS = ['classes','entries','scheduleSets','scheduleConfig','schedule','closures','tasks','taskSubs','taskPhotos','archives','archiveChunks'];
-
-function legacyDb() {
-  const name = 'legacy';
-  const a = getApps().some(x => x.name === name) ? getApp(name) : initializeApp(LEGACY_CONFIG, name);
-  return getFirestore(a);
-}
-function migLog(msg) {
-  const el = document.getElementById('migLog'); if (!el) return;
-  el.style.display = 'block';
-  el.textContent += msg + '\n';
-  el.scrollTop = el.scrollHeight;
-}
-window.runMigration = async function() {
-  const pass       = document.getElementById('migInitPass').value;
-  const doTeachers = document.getElementById('migTeachers').checked;
-  const doData     = document.getElementById('migData').checked;
-  if (!doTeachers && !doData) { showToast('請至少勾選一項','error'); return; }
-  if (doTeachers && pass.length < PASS_MIN) { showToast(`老師初始密碼至少 ${PASS_MIN} 碼`,'error'); return; }
-  if (!confirm('確定從舊系統（bhcs-journal）搬遷資料到這個專案？\n相同 ID 的文件會被覆蓋，老師帳號已存在者會跳過。')) return;
-  document.getElementById('migLog').textContent = '';
-  showLoading('搬遷中...');
-  try {
-    const ldb = legacyDb();
-    if (doTeachers) {
-      const snap = await getDocs(collection(ldb,'teachers'));
-      let made = 0, skipped = 0;
-      for (const d of snap.docs) {
-        const t = d.data();
-        const userId = String(t.userId||'').trim().toLowerCase();
-        if (!userId || userId === ADMIN_USER) continue;
-        const ex = await getDoc(doc(db,'logins',userId));
-        if (ex.exists()) { skipped++; migLog(`跳過（已存在）：${t.name} ${userId}`); continue; }
-        await provisionTeacher(userId, t.name || userId, pass);
-        made++; migLog(`✅ 老師帳號：${t.name}（${userId}）`);
-      }
-      migLog(`老師帳號：新建 ${made}、跳過 ${skipped}`);
-    }
-    if (doData) {
-      for (const col of MIGRATE_COLS) {
-        document.getElementById('loadingText').textContent = `搬遷 ${col}...`;
-        const snap = await getDocs(collection(ldb,col));
-        let n = 0;
-        for (const d of snap.docs) {
-          await setDoc(doc(db,col,d.id), d.data());
-          n++;
-          if (n % 50 === 0) { migLog(`  ${col} ${n}/${snap.size}`); document.getElementById('loadingText').textContent = `搬遷 ${col} ${n}/${snap.size}`; }
-        }
-        migLog(`✅ ${col}：${n} 筆`);
-      }
-    }
-    migLog('🎉 搬遷完成');
-    showToast('🎉 搬遷完成');
-    await adminLoadAll(); renderTeachers();
-  } catch(e) {
-    migLog('❌ ' + (e.message || e));
-    showToast('❌ 搬遷失敗：' + authErrMsg(e), 'error');
-    console.error(e);
-  }
   hideLoading();
 };
 
