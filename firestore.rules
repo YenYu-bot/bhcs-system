@@ -1043,6 +1043,39 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // VocabMaster 考試紀錄：每場考試一份，考完學生寫一次，之後誰都不能改（主管可刪）。
+    // 文件 id＝唯一考試 ID，開頭是學生 ID，所以不能佔用別人的 id，同一場再送一次會被拒絕。
+    // 欄位：studentId、classId、courseId、range（範圍說明）、total（題數）、correct（第一次答對數）、wrongIds（答錯的字）、completedAt（伺服器時間）。
+    // 不加積分、不動每日任務和複習排程：這份規則只管 vm_exams，不碰 vm_users。
+    // 讀取：學生只看自己的；老師只看自己負責班級的；主管看全部。
+    function vmValidExam(examId) {
+      let v = request.resource.data;
+      return v.keys().hasAll(['studentId','classId','courseId','range','total','correct','wrongIds','completedAt'])
+        && v.keys().hasOnly(['studentId','classId','courseId','range','total','correct','wrongIds','completedAt'])
+        && examId.matches('^bhcs[0-9]{4,5}_[A-Za-z0-9_-]{8,64}$')
+        && examId.split('_')[0] == v.studentId
+        && vmClassProgressStudent(v.studentId, v.classId)
+        && v.courseId is string && v.courseId.size() > 0 && v.courseId.size() <= 128
+        && v.classId in vmCourseClasses(vmCourseNow(v.courseId))
+        && v.range is string && v.range.size() <= 120
+        && v.total is int && v.total >= 1 && v.total <= 50
+        && v.correct is int && v.correct >= 0 && v.correct <= v.total
+        && vmWrongIdsShape(v.wrongIds) && v.wrongIds.size() <= v.total - v.correct
+        && v.completedAt == request.time;
+    }
+    match /vm_exams/{examId} {
+      allow get: if isAdmin()
+        || (isVmStudent() && resource.data.studentId == vmMe())
+        || (isTeacher() && resource.data.classId in vmMyClasses());
+      // 查詢要帶條件（學生 where studentId == 自己；老師 where classId == 自己的班），規則才放行
+      allow list: if isAdmin()
+        || (isVmStudent() && resource.data.studentId == vmMe())
+        || (isTeacher() && resource.data.classId in vmMyClasses());
+      allow create: if isVmStudent() && vmValidExam(examId);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
     function vmRankFollowsClassChange(id) {
       let rank = /databases/$(db)/documents/vm_rank/$(id);
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['classes'])
