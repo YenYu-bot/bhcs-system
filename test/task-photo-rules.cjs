@@ -42,7 +42,7 @@ const { doc, setDoc, updateDoc } = require('firebase/firestore');
     await assertFails(setDoc(doc(guest, 'taskPhotos', 'bad_guest'), { taskId: 'task1', teacherId: 't1', data: validJpeg, createdAt: 12 }));
     await assertFails(setDoc(doc(admin, 'taskPhotos', 'bad_admin'), { taskId: 'task1', teacherId: 't1', data: 'javascript:alert(1)', createdAt: 13 }));
 
-    // 3. taskSubs：合法 Firestore doc 參照建立與累加應允許
+    // 3. taskSubs：合法 Firestore doc 參照建立、累加、與 30 張上限邊界應允許
     const baseSub = {
       taskId: 'task1', teacherId: 't1', teacherName: '合成老師甲', classId: 'c1', className: '合成一班',
       status: 'submitted', photos: [{ kind: 'doc', id: 'ok_jpeg' }]
@@ -51,6 +51,15 @@ const { doc, setDoc, updateDoc } = require('firebase/firestore');
     await assertSucceeds(updateDoc(doc(t1, 'taskSubs', 'sub1'), {
       photos: [{ kind: 'doc', id: 'ok_jpeg' }, { kind: 'doc', id: 'ok_png' }],
       status: 'submitted', updatedAt: 20
+    }));
+    const thirty = Array.from({ length: 30 }, (_, i) => ({ kind: 'doc', id: 'p_' + i }));
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_30'), { ...baseSub, photos: thirty }));
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ kind: 'doc', id: 'q_' + i }));
+    const tenMore = Array.from({ length: 10 }, (_, i) => ({ kind: 'doc', id: 'r_' + i }));
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_20_10'), { ...baseSub, photos: twenty }));
+    await assertSucceeds(updateDoc(doc(t1, 'taskSubs', 'sub_20_10'), {
+      photos: [...twenty, ...tenMore],
+      status: 'submitted', updatedAt: 21
     }));
 
     // 4. taskSubs：kind:'url'（含 javascript: 與 https:）、夾帶多餘欄位、非法 id、超過 30 張、深層索引非法項一律拒絕

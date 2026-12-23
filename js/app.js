@@ -4908,6 +4908,12 @@ window.submitTaskPhotos = async function() {
   const note  = document.getElementById('taskNote').value.trim();
   if (!cls) { showToast('請選擇班級','error'); return; }
   if (!pendingPhotos.length) { showToast('請至少上傳一張照片','error'); return; }
+  // 同任務 + 同班級 + 同學生 → 累加到既有紀錄；上傳前先檢查單筆 30 張上限
+  const existing = mySubsFor(t._id).find(s => sameSubmissionSlot(t, s, { classId:clsId, studentName:stu, period }));
+  if ((existing?.photos?.length || 0) + pendingPhotos.length > 30) {
+    showToast('每筆繳交最多 30 張，請分批或刪減', 'error');
+    return;
+  }
 
   showLoading(`上傳中 0/${pendingPhotos.length}...`);
   try {
@@ -4918,8 +4924,6 @@ window.submitTaskPhotos = async function() {
       photos.push(await uploadPhoto(pendingPhotos[i].dataUrl, meta));
     }
 
-    // 同任務 + 同班級 + 同學生 → 累加到既有紀錄
-    const existing = mySubsFor(t._id).find(s => sameSubmissionSlot(t, s, { classId:clsId, studentName:stu, period }));
     if (existing?._id) {
       await updateDoc(doc(db,'taskSubs',existing._id), {
         photos: [...(existing.photos||[]), ...photos],

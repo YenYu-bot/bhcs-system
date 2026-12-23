@@ -94,7 +94,7 @@ const { launch } = require('./helpers');
     }
     assert.equal(await page.evaluate(() => window.__xss || 0), 0, 'no script execution');
 
-    // 老師端畫面同樣只渲染 3 張合法圖片
+    // 老師端畫面同樣只渲染 3 張合法圖片，且單筆超過 30 張時上傳前即阻擋不寫入 taskPhotos
     await t.logout();
     await t.login('photo_t1', 'teach123');
     await t.revealTeacherMore();
@@ -103,8 +103,35 @@ const { launch } = require('./helpers');
     await tCard.locator('img').first().waitFor();
     assert.equal(await tCard.locator('img').count(), 3, 'teacher view also renders only 3 valid photos');
 
+    await page.evaluate(() => {
+      window.__store.classes = { c_cap: { teacherId: 'photo_t1', name: '合成甲班', students: [] } };
+      window.__store.tasks.t_cap = { title: '上限測試任務', desc: '合成', status: 'open', minPhotos: 1, assignees: ['photo_t1'], createdAt: 2000 };
+      window.__store.taskSubs.s_cap = {
+        taskId: 't_cap', teacherId: 'photo_t1', teacherName: '合成老師甲', classId: 'c_cap', className: '合成甲班', studentName: '',
+        status: 'submitted', photos: Array.from({ length: 29 }, (_, i) => ({ kind: 'doc', id: 'exist_' + i }))
+      };
+    });
+    await t.logout();
+    await t.login('photo_t1', 'teach123');
+    await t.revealTeacherMore();
+    await page.locator('#teacherAssignmentsTab').click();
+    const capCard = page.locator('#teacherTaskList > .card').filter({ hasText: '上限測試任務' });
+    await capCard.getByRole('button', { name: /上傳作業/ }).click();
+    await page.locator('#taskClassSel').selectOption({ label: '合成甲班' });
+    const pngBuf = Buffer.from(validPng.split(',')[1], 'base64');
+    await page.locator('#taskPhotoInput').setInputFiles([
+      { name: 'a.png', mimeType: 'image/png', buffer: pngBuf },
+      { name: 'b.png', mimeType: 'image/png', buffer: pngBuf }
+    ]);
+    await page.waitForFunction(() => document.querySelectorAll('#taskPhotoPreview img').length === 2);
+    const beforePhotos = Object.keys((await t.store()).taskPhotos).length;
+    await page.locator('#taskUploadPanel').getByRole('button', { name: /送出/ }).click();
+    await page.getByText('每筆繳交最多 30 張，請分批或刪減', { exact: true }).waitFor();
+    const afterPhotos = Object.keys((await t.store()).taskPhotos).length;
+    assert.equal(afterPhotos, beforePhotos, 'must block before uploading any taskPhotos');
+
     assert.equal(t.errors.length, 0, 'no uncaught page errors');
-    t.log('test OK: task photo allowlist and DOM lightbox');
+    t.log('test OK: task photo allowlist, DOM lightbox, and 30-photo pre-upload cap');
   } finally {
     await t.finish();
   }
