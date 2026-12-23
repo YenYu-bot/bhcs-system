@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>百宏文教 · 教室日誌與電訪表</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css?v=202612150815">
+<link rel="stylesheet" href="css/admin-nav.css?v=202612150815">
+<link rel="stylesheet" href="css/weekly-quiz.css?v=202612150815">
+<link rel="stylesheet" href="css/classroom-duty.css?v=202612150815">
+<link rel="stylesheet" href="css/environment-cleaning.css?v=202612150815">
+<link rel="stylesheet" href="css/student-dashboard.css?v=202612150815">
+<link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
+<link rel="stylesheet" href="css/admin-todo.css?v=202612150815">
+<link rel="stylesheet" href="css/learning-assignments.css?v=202612150815">
+<link rel="stylesheet" href="css/journal-workspace.css?v=20261215-leave-tile">
+</head>
+<body>
+<div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
+<div class="toast" id="toast"></div>
+
+<!-- Print Area -->
+<div id="printArea" style="display:none;"></div>
+
+<!-- Class Modal -->
+<div class="modal-overlay" id="classModal">
+  <div class="modal">
+    <div class="modal-title" id="classModalTitle">新增班級</div>
+    <div class="modal-sub">設定班級名稱與學生名單</div>
+    <input type="hidden" id="editClassId">
+    <div class="field-wrap">
+      <label class="field-label">班級名稱</label>
+      <input class="field-input" id="className" placeholder="例：國二英文 George 班">
+    </div>
+    <div class="field-wrap">
+      <label class="field-label">學生名單</label>
+      <div id="classStudentList"></div>
+      <button class="add-student-btn" onclick="addClassStudent()">＋ 新增學生</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" style="flex:1" onclick="closeClassModal()">取消</button>
+      <button class="btn btn-teal" style="flex:1;padding:10px" onclick="saveClass()">儲存班級</button>
+    </div>
+  </div>
+</div>
+
+<!-- LOGIN -->
+<div id="loginPage">
+  <div style="padding:20px;text-align:center;border-bottom:1px solid var(--border);background:var(--surface);">
+    <div style="font-size:10px;letter-spacing:3px;color:var(--teal);font-weight:700;text-transform:uppercase;">百宏文教機構</div>
+    <div style="font-size:20px;font-weight:900;">📚 教室日誌系統</div>
+  </div>
+  <div style="max-width:420px;margin:80px auto;background:var(--surface);border-radius:20px;padding:32px;border:1px solid var(--border);">
+    <div style="font-size:22px;font-weight:900;margin-bottom:4px;">登入系統</div>
+    <p style="color:var(--muted);font-size:14px;margin:0 0 18px;">老師請使用主管發給你的帳號，首次登入不必另外註冊。</p>
+    <label class="field-label" for="loginUser">帳號（或備援主管 Email）</label>
+    <input class="field-input" id="loginUser" autocomplete="username" autocapitalize="none" placeholder="例如 bhcst0001" style="margin-bottom:14px">
+    <label class="field-label" for="loginPass">密碼</label>
+    <input class="field-input" type="password" id="loginPass" autocomplete="current-password" placeholder="••••••" style="margin-bottom:20px" onkeydown="if(event.key==='Enter')login()">
+    <button class="btn btn-teal" style="width:100%;padding:12px;font-size:15px;" onclick="login()">登入</button>
+    <div id="loginError" role="alert" style="color:var(--red);font-size:13px;margin-top:10px;text-align:center;display:none;">帳號或密碼錯誤</div>
+    <div style="margin-top:18px">
+      <button type="button" class="btn btn-ghost btn-sm" id="loginResetToggle" aria-expanded="false" aria-controls="loginResetBox" onclick="forgotPassword()">忘記密碼？</button>
+      <div id="loginResetBox" hidden>
+        <p id="loginResetHelp" role="status" style="font-size:14px;color:var(--muted);line-height:1.5"></p>
+        <details style="margin:8px 0">
+          <summary>我是備援主管，要寄重設信</summary>
+          <form id="loginResetForm" onsubmit="event.preventDefault(); sendSupervisorReset()">
+            <label for="loginResetEmail" class="field-label">備援主管 Email</label>
+            <input id="loginResetEmail" class="field-input" type="email" autocomplete="email" required>
+            <button type="submit" id="loginResetSend" class="btn btn-ghost btn-sm" style="margin-top:8px">寄送重設信</button>
+            <p id="loginResetResult" role="status" style="font-size:14px;color:var(--muted);line-height:1.5"></p>
+          </form>
+        </details>
+      </div>
+    </div>
+    <details id="adminSetupBox" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--muted);">
+      <summary>系統初次設定（僅限主管）</summary>
+      <div style="font-size:14px;color:var(--muted);margin:10px 0;line-height:1.6">只有尚未建立主管帳號的系統才需要這一步。老師請使用主管核發的帳號，不要在這裡建立帳號。</div>
+      <input class="field-input" type="password" id="setupPass" placeholder="主管密碼（至少 6 碼）" style="margin-bottom:10px">
+      <input class="field-input" type="password" id="setupPass2" placeholder="再輸入一次" style="margin-bottom:12px">
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost" style="flex:1" onclick="toggleAdminSetup(false)">取消</button>
+        <button class="btn btn-purple" style="flex:1" onclick="setupAdmin()">建立主管帳號</button>
+      </div>
+    </details>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="appPage" class="journal-shell" style="display:none;">
+  <div class="header">
+    <div><div class="brand-sub">百宏文教機構</div><div class="brand">📚 教室日誌系統</div></div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="badge badge-teal" id="teacherBadge">老師</span>
+      <button class="btn btn-ghost btn-sm" title="重新載入資料" onclick="teacherRefresh()">🔄</button>
+      <a class="btn btn-ghost btn-sm" href="beasts.html" style="text-decoration:none">🐉 靈獸</a>
+      <button class="btn btn-ghost btn-sm" onclick="changeMyPassword()">🔑 改密碼</button>
+      <button class="btn btn-ghost btn-sm" onclick="logout()">登出</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <nav class="tabs teacher-quick-nav workspace-nav" id="teacherQuickNav" aria-label="教師功能" data-more-open="false">
+      <button class="tab active teacher-nav-primary" onclick="switchTab('journal',this)">📝 填寫日誌</button>
+      <button class="tab teacher-nav-primary" id="teacherStudentDashboardTab" onclick="switchTab('student-dashboard',this)">📌 學生待辦</button>
+      <button class="tab teacher-nav-secondary" id="teacherQuizTab" onclick="switchTab('quiz',this)">📝 每週小考</button>
+      <button class="tab teacher-nav-secondary" onclick="switchTab('classes',this)">🏫 班級管理</button>
+      <button class="tab teacher-nav-secondary" id="teacherHistoryTab" onclick="switchTab('history',this)">📋 歷史記錄</button>
+      <button class="tab teacher-nav-secondary" onclick="switchTab('report',this)">📊 報表</button>
+      <button class="tab teacher-nav-secondary" id="teacherAssignmentsTab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
+      <button class="tab teacher-nav-primary" id="teacherContactsTab" onclick="switchTab('contacts',this)">📞 電訪表</button>
+      <button type="button" class="btn btn-ghost" id="teacherMoreToggle" aria-expanded="false">更多</button>
+    </nav>
+
+    <aside id="teacherAssignmentNotice" class="card la-notice" aria-label="主管交辦提醒" hidden>
+      <div><strong id="teacherAssignmentNoticeText" role="status"></strong>
+        <p id="teacherAssignmentNoticeHint" class="la-note"></p>
+      </div>
+      <button type="button" id="teacherAssignmentNoticeOpen" class="btn btn-teal btn-sm">查看交辦</button>
+    </aside>
+    <aside id="teacherHomeworkNotice" class="card la-notice" aria-label="主管作業提醒" hidden>
+      <div><strong id="teacherHomeworkNoticeText" role="status"></strong>
+        <p class="la-note">到學生待辦查看並處理尚未結案的作業。</p>
+      </div>
+      <button type="button" id="teacherHomeworkNoticeOpen" class="btn btn-teal btn-sm">查看學生待辦</button>
+    </aside>
+    <aside id="teacherFilingNotice" class="card la-notice" aria-label="主管日誌提醒" hidden></aside>
+    <aside id="teacherLeaveShortcut" class="card" aria-label="員工請假入口" style="display:flex">
+      <a id="staffLeaveEntry" class="btn btn-teal btn-sm" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;min-height:44px;display:inline-flex;align-items:center">員工請假（另開分頁）</a>
+    </aside>
+
+
+    <div id="tab-student-dashboard" class="workspace-panel" style="display:none"><div id="teacherStudentDashboard"></div></div>
+
+    <div id="tab-quiz" class="workspace-panel" style="display:none"><div id="teacherWeeklyQuiz"></div></div>
+
+    <!-- CONTACTS (teacher) -->
+    <div id="tab-contacts" class="workspace-panel" style="display:none;">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="card-title" style="margin-bottom:0">📞 家長電訪</div>
+          <div id="ctTeacherSummary" style="font-size:13px;color:var(--muted)"></div>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin:8px 0 10px;line-height:1.6">列出配對給你的學生。手機上點電話號碼可直接撥號；每位學生每期至少電訪一次（每月 11 日起算、次月 10 日截止），未填會標紅。</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          <button class="btn btn-ghost btn-sm" onclick="ctSetTeacherMonth(-1)">◀</button>
+          <input class="field-input" type="month" id="ctTeacherMonth" onchange="ctSetTeacherMonth(0)" style="flex:1;text-align:center">
+          <button class="btn btn-ghost btn-sm" onclick="ctSetTeacherMonth(1)">▶</button>
+        </div>
+        <div style="display:flex;gap:8px">
+          <input class="field-input" id="ctSearch" placeholder="搜尋學生姓名或班別" oninput="ctRenderTeacherList()" style="flex:1">
+          <button class="btn btn-teal btn-sm" style="white-space:nowrap" onclick="ctOpenStudentModal()">＋ 新增學生</button>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:10px">
+          <button class="btn btn-sm btn-purple" id="ctFilterAll" onclick="ctSetTeacherFilter('all')">全部</button>
+          <button class="btn btn-sm btn-ghost" id="ctFilterMissing" onclick="ctSetTeacherFilter('missing')">只看未填</button>
+        </div>
+      </div>
+      <div id="ctTeacherList"></div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-title">📤 匯出我的電訪表</div>
+        <div class="field-row">
+          <div><label class="field-label">開始日期（選填）</label><input class="field-input" type="date" id="ctExpFrom"></div>
+          <div><label class="field-label">結束日期（選填）</label><input class="field-input" type="date" id="ctExpTo"></div>
+        </div>
+        <div style="display:flex;gap:10px">
+          <button class="btn btn-teal" style="flex:1" onclick="ctExportMine('print')">🖨 列印版</button>
+          <button class="btn btn-ghost" style="flex:1" onclick="ctExportMine('csv')">📄 CSV</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TASKS (teacher) -->
+    <div id="tab-tasks" class="workspace-panel" style="display:none;">
+      <div id="teacherLearningAssignments"></div>
+      <div style="background:rgba(86,204,178,.07);border:1px solid rgba(86,204,178,.2);border-radius:var(--radius);padding:14px;margin-bottom:14px;">
+        <div style="font-size:13px;color:var(--muted);line-height:1.6">
+          <strong style="color:var(--teal)">作業抽查：</strong>主管派遣的抽查任務會顯示在這裡。點「📷 上傳作業」選擇班級後即可拍照上傳，手機會直接開啟相機。
+        </div>
+      </div>
+      <div id="teacherTaskList"></div>
+    </div>
+
+    <!-- JOURNAL -->
+    <div id="tab-journal" class="workspace-panel teacher-journal-workspace">
+      <section class="workspace-today" aria-labelledby="workspace-today-title">
+        <p class="workspace-eyebrow">教師工作台</p>
+        <h2 id="workspace-today-title">今日待辦</h2>
+        <section id="teacherTodayClasses" aria-label="今日班級" hidden></section>
+        <!-- Use the existing tabs so these shortcuts never start extra reads at login. -->
+        <div class="workspace-task-grid" aria-label="待辦捷徑">
+          <button type="button" class="workspace-task" onclick="document.getElementById('teacherStudentDashboardTab').click()"><strong>學生待辦</strong><span>查看需追蹤事項</span></button>
+          <button type="button" class="workspace-task" onclick="document.getElementById('teacherAssignmentsTab').click()"><strong>主管交辦</strong><span>查看與回報工作</span></button>
+          <button type="button" class="workspace-task" onclick="document.getElementById('teacherContactsTab').click()"><strong>電訪表</strong><span>查看進度與補登</span></button>
+          <a class="workspace-task workspace-task-leave" id="todayLeaveEntry" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" aria-label="請假：送假單、看進度（另開分頁）"><strong>📅 請假</strong><span>送假單、看進度</span></a>
+        </div>
+      </section>
+      <div id="teacherEnvironment" class="ec-home"></div>
+      <div class="card">
+        <div class="card-title">選擇班級</div>
+        <select class="select-input" id="journalClassSelect" onchange="onClassSelect()" aria-describedby="journalRosterNote">
+          <option value="">-- 請選擇班級 --</option>
+        </select>
+        <p id="journalRosterNote" role="status" style="font-size:13px;color:var(--muted)">正在讀取班級…</p>
+        <div id="selectedClassInfo" style="margin-top:10px;display:none;font-size:13px;color:var(--muted);"></div>
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <span style="font-size:12px;color:var(--muted)">今天停課？登記後就不會被催填日誌</span>
+          <button class="btn btn-ghost btn-sm" onclick="openTeacherClosure()">🚫 登記停課</button>
+        </div>
+      </div>
+      <div id="teacherClosurePanel" style="display:none"></div>
+
+      <div id="journalForm" style="display:none;">
+        <div class="field-row">
+          <div><label class="field-label">日期</label><input class="field-input" type="date" id="fDate" onchange="changeJournalDate()" aria-describedby="journalDateNote"><small id="journalDateNote"></small> <button type="button" class="btn btn-ghost btn-sm" id="cancelJournalEdit" hidden onclick="cancelJournalEdit()">取消編輯</button></div>
+          <div><label class="field-label">星期</label>
+            <select class="select-input" id="fWeekday" disabled>
+              <option value="">選擇</option>
+              <option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option><option>日</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- ATTENDANCE – 5 states -->
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div class="card-title" style="margin-bottom:0">👥 出勤狀況</div>
+            <div style="display:flex;gap:6px;font-size:11px;flex-wrap:wrap;">
+              <span style="color:var(--teal)">●出勤</span>
+              <span style="color:var(--orange)">●遲到</span>
+              <span style="color:#7cb3f0">●病假</span>
+              <span style="color:var(--purple)">●事假</span>
+              <span style="color:var(--red)">●曠課</span>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">直接選擇學生的狀態</div>
+          <div class="att-grid" id="attendanceGrid"></div>
+          <div id="makeupJournalHint" class="sd-note" hidden>病假、事假、曠課：儲存本日日誌後，到「學生待辦 → 缺席補課」登記補課日期（僅追蹤功能啟用後的缺課）。</div>
+        </div>
+
+        <div id="teacherClassroomDuty" tabindex="-1"></div>
+
+        <!-- HOMEWORK – 3 levels -->
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div class="card-title" style="margin-bottom:0">📝 作業繳交與補交</div>
+            <div style="display:flex;gap:6px;font-size:11px;flex-wrap:wrap;">
+              <span style="color:var(--teal)">●優良</span>
+              <span style="color:var(--yellow)">●部分未完成</span>
+              <span style="color:var(--red)">●未完成/沒帶</span>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">直接選擇學生的狀態</div>
+          <div class="att-grid" id="homeworkGrid"></div>
+          <div id="teacherHomeworkFollowup"></div>
+        </div>
+
+        <!-- CLASS RATING -->
+        <details class="card journal-optional" id="journalRatingSection">
+          <summary>⭐ 上課情況評分（選填）</summary>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <div style="font-size:11px;color:var(--muted)">1分（極差）～ 5分（優秀）</div>
+          </div>
+          <div id="ratingGrid"></div>
+        </details>
+
+        <!-- SCORES – multiple exams -->
+        <details class="card journal-optional" id="journalExamSection">
+          <summary>🏆 考試成績（選填）</summary>
+          <div style="display:flex;align-items:center;justify-content:flex-end;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
+            <button onclick="addExam()" style="background:linear-gradient(135deg,var(--teal),#2ecc71);border:none;border-radius:8px;padding:7px 14px;color:#0d1117;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">＋ 新增考試</button>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:12px;">可新增多次考試，留空表示當天無考試</div>
+          <div id="examsContainer"></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="openWeeklyQuiz" onclick="openQuizFromJournal()">管理本週小考／帶入這天日誌成績 →</button>
+        </details>
+
+        <!-- COURSE INFO -->
+        <div class="card">
+          <div class="card-title">📚 課程資訊</div>
+          <div class="field-wrap"><label class="field-label">本日進度</label><input class="field-input" id="fProgress" placeholder="例：WB p46-p47，PH p118-p123"></div>
+          <div class="field-wrap"><label class="field-label">本日作業</label><input class="field-input" id="fHomework" placeholder="例：p120 寫字×5"></div>
+          <div class="field-wrap"><label class="field-label">下次考試</label><input class="field-input" id="fNextExam" placeholder="例：考 p114 10題（滿分50）"></div>
+          <div class="field-wrap" style="margin-bottom:0"><label class="field-label">其他備註</label><input class="field-input" id="fNotes"></div>
+        </div>
+
+        <div class="journal-savebar" id="journalSaveBar">
+          <div class="journal-save-guidance">
+            <span id="journalSaveStatus" role="status">請先選擇班級和日期。</span>
+            <button class="btn btn-ghost btn-sm" id="journalSaveJump" type="button" hidden>前往補填</button>
+          </div>
+          <button class="save-btn" id="journalSaveButton" type="button" onclick="saveEntry()" aria-label="儲存日誌至雲端">☁️ 儲存至雲端</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CLASSES -->
+    <div id="tab-classes" class="workspace-panel" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <div style="font-size:15px;font-weight:700;">我的班級</div>
+        <button class="btn btn-teal btn-sm" onclick="openClassModal()">＋ 新增班級</button>
+      </div>
+      <div id="classList">
+        <div class="empty"><div class="empty-icon">🏫</div><div>還沒有班級，點上方「新增班級」開始</div></div>
+      </div>
+    </div>
+
+    <!-- HISTORY -->
+    <div id="tab-history" class="workspace-panel" style="display:none;">
+      <div id="historyReadStatus" role="status" hidden></div>
+      <div id="historyClosures"></div>
+      <div id="historyList"></div>
+    </div>
+
+    <!-- REPORT -->
+    <div id="tab-report" class="workspace-panel" style="display:none;">
+      <div id="reportReadStatus" role="status" hidden></div>
+      <div id="teacherReportControls" hidden>
+
+      <!-- Mode switcher -->
+      <div style="display:flex;gap:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:4px;margin-bottom:18px;">
+        <button id="modeClassBtn" onclick="switchReportMode('class')" style="flex:1;padding:9px;border:none;border-radius:9px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--teal),#2ecc71);color:#0d1117;transition:all .2s;">🏫 按班級查詢</button>
+        <button id="modeStudentBtn" onclick="switchReportMode('student')" style="flex:1;padding:9px;border:none;border-radius:9px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;background:none;color:var(--muted);transition:all .2s;">👤 按學生查詢</button>
+      </div>
+
+      <!-- CLASS MODE -->
+      <div id="reportModeClass">
+        <div class="report-section">
+          <div class="report-section-title">📅 日期範圍</div>
+          <div class="field-row">
+            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="reportStart" onchange="invalidateReport('reportOutput')"></div>
+            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="reportEnd" onchange="invalidateReport('reportOutput')"></div>
+          </div>
+        </div>
+        <div class="report-section">
+          <div class="report-section-title">🏫 選擇班級（可多選）</div>
+          <div class="class-check-grid" id="reportClassList"></div>
+        </div>
+        <div class="report-section">
+          <div class="report-section-title">📄 報表內容</div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptAttendance" checked onchange="invalidateReport('reportOutput')" style="accent-color:var(--teal);width:16px;height:16px;"> 出勤記錄</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptHomework" checked onchange="invalidateReport('reportOutput')" style="accent-color:var(--teal);width:16px;height:16px;"> 作業繳交</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;"><input type="checkbox" id="rptScores" checked onchange="invalidateReport('reportOutput')" style="accent-color:var(--teal);width:16px;height:16px;"> 考試成績</label>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;margin-bottom:20px;">
+          <button class="btn btn-teal" style="flex:1;padding:12px;font-size:14px;" onclick="generateReport()">📊 產生報表</button>
+          <button class="btn btn-purple" style="padding:12px 20px;font-size:14px;" onclick="printReport('reportOutput')">🖨 列印</button>
+        </div>
+        <div id="reportOutput" class="report-output"></div>
+      </div>
+
+      <!-- STUDENT MODE -->
+      <div id="reportModeStudent" style="display:none;">
+        <div class="report-section">
+          <div class="report-section-title">👤 查詢學生</div>
+          <div style="margin-bottom:12px;font-size:13px;color:var(--muted)">輸入學生姓名，系統會跨所有班級搜尋該學生的完整記錄</div>
+          <!-- Quick pick from known students -->
+          <div style="margin-bottom:12px;">
+            <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:1px;text-transform:uppercase;margin-bottom:8px;">快速選擇</div>
+            <div id="studentQuickPick" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <input class="field-input" id="studentSearchInput" placeholder="輸入學生姓名搜尋" style="flex:1" oninput="onStudentInputChange()" onkeydown="if(event.key==='Enter')generateStudentReport()">
+            <button class="btn btn-teal" style="padding:10px 20px;" onclick="generateStudentReport()">🔍 查詢</button>
+          </div>
+        </div>
+
+        <div class="report-section">
+          <div class="report-section-title">📅 日期範圍（選填）</div>
+          <div class="field-row">
+            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="studentReportStart" onchange="invalidateReport('studentReportOutput')"></div>
+            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="studentReportEnd" onchange="invalidateReport('studentReportOutput')"></div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:10px;margin-bottom:20px;">
+          <button class="btn btn-teal" style="flex:1;padding:12px;font-size:14px;" onclick="generateStudentReport()">📊 產生學生報表</button>
+          <button class="btn btn-purple" style="padding:12px 20px;font-size:14px;" onclick="printReport('studentReportOutput')">🖨 列印</button>
+        </div>
+        <div id="studentReportOutput" class="report-output"></div>
+      </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/app.js?v=20261221-monthly-task"></script>
+<script type="module" src="js/contacts.js?v=20261221-monthly-task"></script>
+
+
+<!-- Admin Delete Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <div class="modal-title">⚠️ 確認刪除老師帳號</div>
+    <div class="modal-sub" id="deleteModalSub">確定要刪除此老師帳號嗎？此操作無法還原。</div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" style="flex:1" onclick="closeModal()">取消</button>
+      <button class="btn" style="flex:1;padding:10px;background:rgba(255,107,107,.15);color:var(--red);border:1px solid rgba(255,107,107,.3);" onclick="confirmDelete()">確認刪除</button>
+    </div>
+  </div>
+</div>
+
+<!-- Admin Edit Entry Modal -->
+<div class="modal-overlay" id="adminEditModal" style="align-items:flex-start;padding:16px;overflow-y:auto;">
+  <div class="modal" style="max-width:600px;margin:auto;">
+    <div class="modal-title" id="adminEditTitle" style="font-size:15px;">編輯日誌</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:16px">主管編輯模式 — 修改後點儲存覆蓋原始記錄</div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
+      <div>
+        <label class="field-label">日期</label>
+        <input class="field-input" id="adminEditDate" readonly style="margin-bottom:0">
+      </div>
+      <div>
+        <label class="field-label">星期</label>
+        <select class="select-input" id="adminEditWeekday" disabled>
+          <option value="">選擇</option>
+          <option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option><option>日</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="font-size:12px;font-weight:700;color:var(--teal);margin-bottom:8px;letter-spacing:1px;text-transform:uppercase;">👥 出勤狀況</div>
+    <div id="adminEditAttendance" style="margin-bottom:14px;"></div>
+
+    <div style="font-size:12px;font-weight:700;color:var(--teal);margin-bottom:8px;letter-spacing:1px;text-transform:uppercase;">📝 作業繳交</div>
+    <div id="adminEditHomework" style="margin-bottom:14px;"></div>
+
+    <div style="font-size:12px;font-weight:700;color:var(--teal);margin-bottom:8px;letter-spacing:1px;text-transform:uppercase;">⭐ 上課評分</div>
+    <div id="adminEditRating" style="margin-bottom:14px;"></div>
+
+    <div style="font-size:12px;font-weight:700;color:var(--teal);margin-bottom:8px;letter-spacing:1px;text-transform:uppercase;">🏆 考試成績</div>
+    <div id="adminEditExams" style="margin-bottom:14px;"></div>
+
+    <div style="font-size:12px;font-weight:700;color:var(--teal);margin-bottom:8px;letter-spacing:1px;text-transform:uppercase;">📚 課程資訊</div>
+    <div class="field-wrap"><label class="field-label">本日進度</label><input class="field-input" id="adminEditProgress"></div>
+    <div class="field-wrap"><label class="field-label">本日作業</label><input class="field-input" id="adminEditHomeworkNote"></div>
+    <div class="field-wrap"><label class="field-label">下次考試</label><input class="field-input" id="adminEditNextExam"></div>
+    <div class="field-wrap" style="margin-bottom:0"><label class="field-label">備註</label><input class="field-input" id="adminEditNotes"></div>
+
+    <div class="modal-actions">
+      <button class="btn btn-ghost" style="flex:1" onclick="closeAdminEditModal()">取消</button>
+      <button class="btn btn-purple" style="flex:1;padding:10px" onclick="saveAdminEdit()">💾 儲存修改</button>
+    </div>
+  </div>
+</div>
+
+<!-- Password Reminder Modal（提醒，不強迫） -->
+<div class="modal-overlay" id="forcePassModal" style="z-index:300">
+  <div class="modal">
+    <div class="modal-title">🔑 建議改成自己的密碼</div>
+    <div class="modal-sub">你目前使用的是主管給的初始密碼。為了保護學生與家長資料，建議改成只有你知道的密碼；也可以之後再從右上角「🔑 改密碼」修改。</div>
+    <input class="field-input" type="password" id="forcePass1" placeholder="新密碼（至少 6 碼）" style="margin-bottom:10px" autocomplete="new-password">
+    <input class="field-input" type="password" id="forcePass2" placeholder="再輸入一次" style="margin-bottom:12px" autocomplete="new-password" onkeydown="if(event.key==='Enter')submitForcePassword()">
+    <div class="modal-actions">
+      <button class="btn btn-ghost" style="flex:1" onclick="dismissPasswordReminder(false)">稍後再說</button>
+      <button class="btn btn-ghost" style="flex:1" onclick="dismissPasswordReminder(true)">不再提醒</button>
+      <button class="btn btn-teal" style="flex:1;padding:10px" onclick="submitForcePassword()">設定新密碼</button>
+    </div>
+  </div>
+</div>
+
+<!-- Contact Form Modal -->
+<div class="modal-overlay" id="ctModal" style="align-items:flex-start;padding:16px;overflow-y:auto;">
+  <div class="modal" style="max-width:560px;margin:auto;">
+    <div class="modal-title" id="ctModalTitle">📞 新增電訪</div>
+    <div class="modal-sub" id="ctModalSub"></div>
+    <input type="hidden" id="ctfStudentId"><input type="hidden" id="ctfContactId">
+    <div class="field-row">
+      <div><label class="field-label">日期</label><input class="field-input" type="date" id="ctfDate"></div>
+      <div><label class="field-label">方式</label>
+        <select class="select-input" id="ctfMethod">
+          <option value="phone">電話</option><option value="line">LINE</option><option value="inperson">面談</option><option value="noanswer">未接通</option>
+        </select></div>
+    </div>
+    <p style="font-size:12px;color:var(--muted);line-height:1.5">請填實際聯絡日期。有逾期未完成時，這筆有效電訪會先補最早欠的一期，不會同時算本期；未接通不算完成。</p>
+    <div class="field-wrap"><label class="field-label">聯絡對象</label>
+      <select class="select-input" id="ctfCallee"><option>母親</option><option>父親</option><option>祖父母</option><option>其他</option></select></div>
+    <div class="field-wrap"><label class="field-label">溝通內容</label>
+      <textarea class="field-input" id="ctfContent" rows="5" placeholder="學習狀況、出缺勤、作業、家長回饋…" style="resize:vertical;font-family:inherit"></textarea></div>
+    <div class="field-wrap"><label class="field-label">待追蹤事項（選填）</label><input class="field-input" id="ctfFollowUp" placeholder="例：下週確認補考安排"></div>
+    <div class="field-wrap"><label class="field-label">下次聯絡日期（選填）</label><input class="field-input" type="date" id="ctfNextDate"></div>
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;padding:10px 12px;background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.25);border-radius:10px">
+      <input type="checkbox" id="ctfFlag" style="accent-color:var(--red);width:16px;height:16px"> 🚩 需主管關注（家長反映、特殊狀況等，主管會在紀錄頁看到）
+    </label>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" style="flex:1" onclick="ctCloseForm()">取消</button>
+      <button class="btn btn-teal" style="flex:1;padding:10px" onclick="ctSaveContact()">☁️ 儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Contact Student Modal (admin) -->
+<div class="modal-overlay" id="ctStudentModal">
+  <div class="modal">
+    <div class="modal-title" id="ctsTitle">＋ 新增學生</div>
+    <div class="modal-sub">電訪名冊的學生資料（與教室日誌的班級名單無關）。老師新增的學生會自動配對給自己。</div>
+    <input type="hidden" id="ctsId">
+    <div class="field-row">
+      <div><label class="field-label">中文姓名</label><input class="field-input" id="ctsName"></div>
+      <div><label class="field-label">英文姓名（選填）</label><input class="field-input" id="ctsEnglish"></div>
+    </div>
+    <div class="field-wrap"><label class="field-label">聯絡電話（多支用、分隔）</label><input class="field-input" id="ctsPhones" placeholder="0900000001、0900000002"></div>
+    <div class="field-wrap" style="margin-bottom:0"><label class="field-label">班別（多個用、分隔）</label><input class="field-input" id="ctsClasses" placeholder="國小-全科班-一年級"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" style="flex:1" onclick="ctCloseStudentModal()">取消</button>
+      <button class="btn btn-purple" style="flex:1;padding:10px" onclick="ctSaveStudent()">儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADMIN APP PAGE -->
+<div id="adminPage" class="journal-shell" style="display:none;">
+  <section id="payrollRosterTransfer" class="workspace-panel" hidden style="margin:14px auto;padding:12px;max-width:1000px;">
+    <p>薪資系統請求讀取老師名冊。只傳姓名與教室日誌帳號，不傳密碼、日誌或出勤。</p>
+    <button type="button" class="btn btn-purple btn-sm" id="sendPayrollRoster">傳送名冊到薪資系統</button>
+    <p id="payrollRosterResult" role="status"></p>
+  </section>
+  <div class="header">
+    <div>
+      <div class="brand-sub">百宏文教機構</div>
+      <div class="brand">👑 主管總覽系統</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="admin-badge">主管</span>
+      <button class="btn btn-ghost btn-sm" onclick="changeMyPassword()">🔑 改密碼</button>
+      <a class="btn btn-ghost btn-sm" href="beasts.html" style="text-decoration:none">🐉 靈獸</a>
+      <button class="btn btn-ghost btn-sm" onclick="adminRefresh()">🔄 更新</button>
+      <button class="btn btn-ghost btn-sm" onclick="logout()">登出</button>
+    </div>
+  </div>
+  <div class="main">
+    <nav class="admin-nav workspace-nav" aria-label="主管功能">
+      <div class="admin-nav-group" role="group" aria-labelledby="admin-group-daily">
+        <div class="admin-nav-heading">
+          <span id="admin-group-daily">每天要看</span>
+        </div>
+        <div class="admin-nav-links">
+          <button type="button" class="tab active" id="adminTab0" aria-current="page" aria-controls="admin-tab-overview" onclick="adminSwitchTab('overview',this)"><span aria-hidden="true">📊</span> 總覽</button>
+          <button type="button" class="tab" aria-controls="admin-tab-entries" onclick="adminSwitchTab('entries',this)"><span aria-hidden="true">📋</span> 所有日誌</button>
+          <button type="button" class="tab" aria-controls="admin-tab-duty" onclick="adminSwitchTab('duty',this)"><span aria-hidden="true">🧹</span> 教室值日生</button>
+          <button type="button" class="tab" aria-controls="admin-tab-quiz" onclick="adminSwitchTab('quiz',this)"><span aria-hidden="true">📝</span> 每週小考</button>
+          <button type="button" class="tab" aria-controls="admin-tab-homework" onclick="adminSwitchTab('homework',this)"><span aria-hidden="true">📒</span> 未繳交作業</button>
+        </div>
+      </div>
+      <div class="admin-nav-group" role="group" aria-labelledby="admin-group-students">
+        <div class="admin-nav-heading">
+          <span id="admin-group-students">學生</span>
+          <button id="ctFlagBadge" type="button" style="display:none" title="查看待處理電訪" onclick="ctGoFlagged()"></button>
+        </div>
+        <div class="admin-nav-links">
+          <button type="button" class="tab" aria-controls="admin-tab-student" onclick="adminSwitchTab('student',this)"><span aria-hidden="true">👤</span> 學生查詢</button>
+          <button type="button" class="tab" aria-controls="admin-tab-alerts" onclick="adminSwitchTab('alerts',this)"><span aria-hidden="true">🔎</span> 異常查詢</button>
+          <button type="button" class="tab" aria-controls="admin-tab-classreport" onclick="adminSwitchTab('classreport',this)"><span aria-hidden="true">📊</span> 班級報表</button>
+          <button type="button" class="tab" id="adminTabContacts" aria-controls="admin-tab-contacts" onclick="adminSwitchTab('contacts',this)"><span aria-hidden="true">📞</span> 電訪管理</button>
+        </div>
+      </div>
+      <div class="admin-nav-group" role="group" aria-labelledby="admin-group-manage">
+        <div class="admin-nav-heading">
+          <span id="admin-group-manage">管理</span>
+        </div>
+        <div class="admin-nav-links">
+          <button type="button" class="tab" aria-controls="admin-tab-schedule" onclick="adminSwitchTab('schedule',this)"><span aria-hidden="true">📅</span> 周課表</button>
+          <button type="button" class="tab" aria-controls="admin-tab-tasks" onclick="adminSwitchTab('tasks',this)"><span aria-hidden="true">📋</span> 主管交辦</button>
+          <button type="button" class="tab" aria-controls="admin-tab-promote" onclick="adminSwitchTab('promote',this)"><span aria-hidden="true">🎓</span> 升班管理</button>
+          <button type="button" class="tab" aria-controls="admin-tab-accounts" onclick="adminSwitchTab('accounts',this)"><span aria-hidden="true">⚙️</span> 帳號管理</button>
+          <button type="button" class="tab" aria-controls="admin-tab-stats" onclick="adminSwitchTab('stats',this)"><span aria-hidden="true">📈</span> 老師統計</button>
+        </div>
+      </div>
+    </nav>
+
+    <aside id="adminJournalScope" class="card" hidden style="padding:12px">
+      <span id="adminJournalScopeText" role="status"></span>
+      <button type="button" id="loadFullJournalHistory" class="btn btn-ghost btn-sm" onclick="loadFullJournalHistory()">載入完整歷史（含舊日誌）</button>
+    </aside>
+
+    <div id="admin-tab-quiz" class="workspace-panel" style="display:none"><div id="adminWeeklyQuiz"></div></div>
+
+    <div id="admin-tab-duty" class="workspace-panel" style="display:none"><div id="adminClassroomDuty"></div></div>
+
+    <div id="admin-tab-homework" class="workspace-panel" style="display:none">
+      <div class="card">
+        <div class="card-title">📒 未繳交作業</div>
+        <label class="field-label" for="adminHomeworkClass">班級篩選（選填）</label>
+        <select class="select-input" id="adminHomeworkClass"><option value="">所有班級｜未結案</option></select>
+        <div id="adminHomeworkHistoryFilter" class="hw-date-filter" hidden>
+          <label class="field-label" for="adminHomeworkDate">已補交／更正紀錄日期</label>
+          <input class="field-input" id="adminHomeworkDate" type="date">
+        </div>
+      </div>
+      <div id="adminHomeworkFollowup"></div>
+    </div>
+
+    <!-- CONTACTS (admin) -->
+    <div id="admin-tab-contacts" class="workspace-panel" style="display:none;">
+      <div id="ctSubTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px">
+        <button class="btn btn-purple btn-sm" data-sec="missing" onclick="ctAdminSwitch('missing')">🔎 未填回報</button>
+        <button class="btn btn-ghost btn-sm" data-sec="pairs" onclick="ctAdminSwitch('pairs')">🔗 配對</button>
+        <button class="btn btn-ghost btn-sm" data-sec="records" onclick="ctAdminSwitch('records')">📋 紀錄 / 匯出</button>
+        <button class="btn btn-ghost btn-sm" data-sec="import" onclick="ctAdminSwitch('import')">📥 匯入名冊</button>
+      </div>
+
+      <div id="ct-sec-missing">
+        <div class="card">
+          <div class="card-title">指定期間：每個「老師 × 學生」配對至少要有一筆電訪</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">電訪週期：每月 11 日起算、次月 10 日截止（例：10 月份 = 10/11～11/10）。選月份會自動帶入該期起迄。</div>
+          <div class="field-row">
+            <div><label class="field-label">開始日期</label><input class="field-input" type="date" id="ctMissFrom" onchange="document.getElementById('ctMissMonth').value='';ctRunWithRange(this.value,ctRenderMissing)"></div>
+            <div><label class="field-label">結束日期</label><input class="field-input" type="date" id="ctMissTo" onchange="document.getElementById('ctMissMonth').value='';ctRenderMissing()"></div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+            <span style="font-size:12px;color:var(--muted);white-space:nowrap">或選月份：</span>
+            <button class="btn btn-ghost btn-sm" onclick="ctShiftMonth('ctMissMonth',-1,'ctMissFrom','ctMissTo',ctRenderMissing)">◀</button>
+            <input class="field-input" type="month" id="ctMissMonth" onchange="ctApplyMonth('ctMissMonth','ctMissFrom','ctMissTo',ctRenderMissing)" style="flex:1;text-align:center">
+            <button class="btn btn-ghost btn-sm" onclick="ctShiftMonth('ctMissMonth',1,'ctMissFrom','ctMissTo',ctRenderMissing)">▶</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-purple btn-sm" onclick="ctRenderMissing()">🔎 查詢</button>
+            <button class="btn btn-ghost btn-sm" onclick="ctCopyReminder()">📋 複製催填訊息</button>
+            <button class="btn btn-ghost btn-sm" onclick="ctExportMissingCSV()">📄 匯出完成狀況 CSV</button>
+          </div>
+        </div>
+        <div id="ctMissingOut"></div>
+      </div>
+
+      <div id="ct-sec-pairs" style="display:none">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+            <div class="card-title" style="margin-bottom:0">🔗 老師 × 學生配對 <span id="ctPairCount" style="color:var(--muted);font-size:12px;font-weight:400"></span></div>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-ghost btn-sm" title="同名且電話相同（或其中一筆是沒班別沒配對的空殼）的學生合併成一筆" onclick="ctMergeDuplicates()">🧹 合併重複</button>
+              <button class="btn btn-teal btn-sm" onclick="ctOpenStudentModal()">＋ 手動新增學生</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:center;margin-bottom:10px">
+            <select class="select-input" id="ctPairClass" onchange="ctRenderPairs()"></select>
+            <input class="field-input" id="ctPairSearch" placeholder="搜尋姓名或電話" oninput="ctRenderPairs()">
+            <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="ctPairInactive" onchange="ctRenderPairs()" style="accent-color:var(--purple)">含停用</label>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border)">
+            <span style="font-size:12px;color:var(--muted)">批次（套用在目前篩選出的學生）：</span>
+            <select class="select-input" id="ctBatchTeacher" style="width:auto;min-width:140px"></select>
+            <button class="btn btn-purple btn-sm" onclick="ctBatchPair(true)">全部指派</button>
+            <button class="btn btn-ghost btn-sm" onclick="ctBatchPair(false)">全部取消</button>
+          </div>
+        </div>
+        <div id="ctPairsOut"></div>
+      </div>
+
+      <div id="ct-sec-records" style="display:none">
+        <div class="card">
+          <div class="card-title">📋 電訪紀錄 <span id="ctRecCount" style="color:var(--muted);font-size:12px;font-weight:400"></span> <span id="ctRecLoadedHint" style="color:var(--muted);font-size:11px;font-weight:400"></span></div>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+            <button class="btn btn-ghost btn-sm" onclick="ctShiftMonth('ctRecMonth',-1,'ctRecFrom','ctRecTo',ctAdminRenderRecords)">◀</button>
+            <input class="field-input" type="month" id="ctRecMonth" onchange="ctApplyMonth('ctRecMonth','ctRecFrom','ctRecTo',ctAdminRenderRecords)" style="flex:1;text-align:center">
+            <button class="btn btn-ghost btn-sm" onclick="ctShiftMonth('ctRecMonth',1,'ctRecFrom','ctRecTo',ctAdminRenderRecords)">▶</button>
+            <button class="btn btn-ghost btn-sm" onclick="document.getElementById('ctRecMonth').value='';ctApplyMonth('ctRecMonth','ctRecFrom','ctRecTo',ctAdminRenderRecords)">全部</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+            <select class="select-input" id="ctRecTeacher" onchange="ctAdminRenderRecords()"></select>
+            <input class="field-input" id="ctRecSearch" placeholder="搜尋學生或內容" oninput="ctAdminRenderRecords()">
+            <input class="field-input" type="date" id="ctRecFrom" onchange="document.getElementById('ctRecMonth').value='';ctRunWithRange(this.value,ctAdminRenderRecords)">
+            <input class="field-input" type="date" id="ctRecTo" onchange="document.getElementById('ctRecMonth').value='';ctAdminRenderRecords()">
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-purple btn-sm" onclick="ctExportAdmin('print')">🖨 列印版</button>
+            <button class="btn btn-ghost btn-sm" onclick="ctExportAdmin('csv')">📄 CSV</button>
+            <label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;color:var(--red)"><input type="checkbox" id="ctRecFlagOnly" onchange="ctAdminRenderRecords()" style="accent-color:var(--red);width:16px;height:16px"> 只看 🚩 待處理</label>
+          </div>
+        </div>
+        <div id="ctRecordsOut"></div>
+      </div>
+
+      <div id="ct-sec-import" style="display:none">
+        <div class="card">
+          <div class="card-title">📥 從點名表 PDF 匯入</div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px">
+            上傳 jretc 匯出的「點名表」PDF（可一次多個檔、多頁，一頁一班）。系統會抓出班別、教師姓名、學生與聯絡電話，先預覽再匯入。
+            只在唯一一筆同名學生的電話相符時自動合併。電話缺漏、不一致或符合多筆時，請先選擇合併或新增。
+          </div>
+          <input type="file" id="ctImportFile" accept="application/pdf,.pdf" multiple onchange="ctImportFiles(this.files)" style="font-size:13px;color:var(--text)">
+          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;margin-top:12px;padding:10px 12px;background:rgba(168,85,247,.08);border:1px solid rgba(168,85,247,.25);border-radius:10px">
+            <input type="checkbox" id="ctImportReplace" style="accent-color:var(--purple);width:16px;height:16px;margin-top:2px;flex-shrink:0">
+            <span><b>以新表為準</b><span style="color:var(--muted)">　把每張點名表當成該班的完整名單：原本在這個班但新表上沒有的學生，會被移除該班別與該班老師的配對；沒有剩餘班別或老師配對的學生會停用。需要匯入部分學生時，請不要勾選。</span></span>
+          </label>
+          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+            <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">或貼上文字（每行：姓名 電話 電話）</div>
+            <input class="field-input" id="ctImportTextClass" placeholder="班別（選填）" style="margin-bottom:8px">
+            <textarea class="field-input" id="ctImportTextArea" rows="5" placeholder="王小明 0900000001 0900000002&#10;林小華 0900000003" style="resize:vertical;font-family:inherit"></textarea>
+            <button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="ctImportText()">解析文字</button>
+          </div>
+        </div>
+        <div class="card" style="margin-top:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="card-title" style="margin-bottom:0">↩ 名冊快照</div>
+            <span style="font-size:11px;color:var(--muted)">每次匯入前自動保存，保留最近 3 份；匯錯了可還原</span>
+          </div>
+          <div id="ctSnapshotList" style="margin-top:6px"></div>
+        </div>
+        <div id="ctImportPreview"></div>
+        <div id="ctImportActions" style="display:none;gap:10px;margin-top:4px">
+          <button class="btn btn-purple" style="flex:1;padding:12px" onclick="ctRunImport()">✅ 匯入勾選的學生</button>
+          <button class="btn btn-ghost" onclick="ctImportClear()">清除預覽</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- OVERVIEW -->
+    <div id="admin-tab-overview" class="workspace-panel">
+      <div id="adminTodo"></div>
+      <details class="ec-home ec-admin-home" id="adminEnvironmentPanel">
+        <summary>教師環境整潔</summary><div id="adminEnvironment"></div>
+      </details>
+      <div id="scheduleStatusBanner" style="margin-bottom:14px;"></div>
+      <div class="summary-grid" id="summaryGrid"></div>
+      <div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:12px;">📅 最近日誌</div>
+      <div id="recentList"></div>
+    </div>
+
+    <!-- ALL ENTRIES -->
+    <div id="admin-tab-entries" class="workspace-panel" style="display:none;">
+      <div class="filter-bar">
+        <select class="filter-select" id="filterClass" onchange="adminRenderEntries()"><option value="">所有班級</option></select>
+        <select class="filter-select" id="filterTeacher" onchange="adminRenderEntries()"><option value="">所有老師</option></select>
+        <select class="filter-select" id="filterDate" onchange="adminRenderEntries()"><option value="">所有日期</option></select>
+      </div>
+      <div id="entriesList"></div>
+    </div>
+
+    <!-- STATS -->
+    <div id="admin-tab-stats" class="workspace-panel" style="display:none;">
+      <div id="statsList"></div>
+    </div>
+
+    <!-- STUDENT SEARCH -->
+    <div id="admin-tab-student" class="workspace-panel" style="display:none;">
+      <div style="background:rgba(192,132,252,.07);border:1px solid rgba(192,132,252,.2);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
+        <div style="font-size:14px;font-weight:700;color:var(--purple);margin-bottom:10px;">👤 跨老師學生查詢</div>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:12px;">可查詢任何學生在所有老師、所有班級的完整記錄</div>
+        <div style="margin-bottom:12px;">
+          <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:1px;text-transform:uppercase;margin-bottom:8px;">所有學生（點擊快速查詢）</div>
+          <div id="adminStudentPick" style="display:flex;flex-wrap:wrap;gap:6px;max-height:120px;overflow-y:auto;"></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input id="adminStudentInput" style="flex:1;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 14px;color:var(--text);font-family:inherit;font-size:14px;outline:none;" placeholder="輸入學生姓名搜尋" oninput="adminFilterStudentPick()" onkeydown="if(event.key==='Enter')adminStudentSearch()">
+          <button class="btn btn-purple" style="padding:10px 20px;" onclick="adminStudentSearch()">🔍 查詢</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:1px;text-transform:uppercase;">開始日期（選填）</div>
+            <input type="date" id="adminStudentStart" onchange="invalidateReport('adminStudentOutput')" style="width:100%;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;">
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:1px;text-transform:uppercase;">結束日期（選填）</div>
+            <input type="date" id="adminStudentEnd" onchange="invalidateReport('adminStudentOutput')" style="width:100%;background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;">
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;margin-bottom:18px;">
+        <button class="btn btn-purple" style="flex:1;padding:12px;font-size:14px;" onclick="adminStudentSearch()">📊 產生學生報表</button>
+        <button class="btn btn-ghost" style="padding:12px 18px;" onclick="adminPrintStudentReport()">🖨 列印</button>
+      </div>
+      <div id="adminStudentOutput"></div>
+    </div>
+
+    <!-- ALERTS -->
+    <div id="admin-tab-alerts" class="workspace-panel" style="display:none;">
+
+      <!-- Filter bar -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:14px;">🔎 異常查詢條件</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div>
+            <label class="field-label">開始日期（選填）</label>
+            <input type="date" id="alertStart" class="field-input" style="margin-bottom:0">
+          </div>
+          <div>
+            <label class="field-label">結束日期（選填）</label>
+            <input type="date" id="alertEnd" class="field-input" style="margin-bottom:0">
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+          <div>
+            <label class="field-label">班級（選填）</label>
+            <select id="alertClass" class="select-input" style="margin-bottom:0">
+              <option value="">所有班級</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">老師（選填）</label>
+            <select id="alertTeacher" class="select-input" style="margin-bottom:0">
+              <option value="">所有老師</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-bottom:14px;">
+          <label class="field-label">查詢條件（可多選）</label>
+          <div style="display:flex;gap:16px;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;">
+              <input type="checkbox" id="alertHw" checked style="accent-color:var(--yellow);width:16px;height:16px;"> ⚠️ 作業未完成（含部分未完成）
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;">
+              <input type="checkbox" id="alertScore" checked style="accent-color:var(--red);width:16px;height:16px;"> 📉 成績低於
+              <input type="number" id="alertThreshold" value="80" min="1" max="100"
+                style="width:56px;background:var(--surface3);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:4px 8px;color:var(--text);font-family:inherit;font-size:14px;text-align:center;outline:none"> %
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;">
+              <input type="checkbox" id="alertAbsent" style="accent-color:var(--red);width:16px;height:16px;"> ❌ 有缺課記錄
+            </label>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button class="btn btn-teal" style="flex:1;padding:11px;font-size:14px;" onclick="runAlertSearch()">🔎 開始查詢</button>
+          <button class="btn btn-ghost" style="padding:11px 18px;" onclick="exportAlertCSV()">⬇️ 匯出報表</button>
+        </div>
+      </div>
+
+      <!-- Results -->
+      <div id="alertResults"></div>
+    </div>
+
+    <!-- SCHEDULE -->
+    <div id="admin-tab-schedule" class="workspace-panel" style="display:none;">
+
+      <!-- Today's status banner -->
+      <div id="scheduleStatusBanner2" style="margin-bottom:18px;"></div>
+
+      <!-- Schedule editor -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+          <div style="font-size:15px;font-weight:700;">📅 設定周課表</div>
+          <button class="btn btn-teal btn-sm" onclick="saveSchedule()">💾 儲存課表</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:16px;">逐班設定每週固定上課的日期。可建立多份課表（例如常態、寒假、暑假），系統會依今天的日期自動套用對應那份。系統會在當天檢查每個有排課的班級是否已填日誌。</div>
+        <div id="scheduleSetBar"></div>
+        <div id="scheduleEditor"></div>
+      </div>
+
+      <!-- Export -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:6px;">📤 課表匯出</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:16px;">下載 CSV 檔，可直接用 Excel 或 Google 試算表開啟。</div>
+        <div id="exportPanel"></div>
+      </div>
+
+      <!-- Closures -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:6px;">🚫 停課管理</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:16px;">登記停課的班級當天不會列入應填名單。國定假日可以一次用日期區間輸入整段。</div>
+        <div id="closureAdmin"></div>
+      </div>
+
+      <!-- Missing log check -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+          <div style="font-size:15px;font-weight:700;">🔍 日誌填寫狀況查詢</div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="date" id="checkDate"
+              style="background:var(--surface3);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:7px 10px;color:var(--text);font-family:inherit;font-size:13px;outline:none;">
+            <button class="btn btn-purple btn-sm" onclick="checkMissingLogs()">🔍 查詢</button>
+          </div>
+        </div>
+        <div id="missingLogsResult"></div>
+      </div>
+    </div>
+
+
+    <!-- TASK DISPATCH (admin) -->
+    <div id="admin-tab-tasks" class="workspace-panel" style="display:none;">
+
+      <div class="card">
+        <label class="field-label" for="adminAssignmentType">交辦類型</label>
+        <select class="select-input" id="adminAssignmentType">
+          <option value="homework">檢查作業</option>
+          <option value="learning">調查學生學習表現</option>
+          <option value="other">其他</option>
+        </select>
+      </div>
+      <div id="adminLearningAssignments" hidden></div>
+      <div id="adminHomeworkAssignments">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:14px;">📸 派遣新的抽查任務</div>
+
+        <label class="field-label">任務名稱</label>
+        <input class="field-input" id="newTaskTitle" placeholder="例：9月份作業抽查" style="margin-bottom:12px">
+
+        <label class="field-label">任務說明（老師會看到）</label>
+        <textarea class="field-input" id="newTaskDesc" rows="3" placeholder="例：請拍攝班上任意 3 位學生的數學習作 P.30-32，需清楚看到批改痕跡" style="margin-bottom:12px;resize:vertical"></textarea>
+
+        <label class="field-label" for="newTaskRepeat">重複</label>
+        <select class="select-input" id="newTaskRepeat" onchange="syncTaskRepeat()" style="margin-bottom:12px">
+          <option value="">不重複（只做一次）</option>
+          <option value="monthly">每月重複（每個月自動重新出現給老師上傳）</option>
+        </select>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+          <div id="newTaskDueOnce">
+            <label class="field-label">截止日期（選填）</label>
+            <input type="date" id="newTaskDue" class="field-input" style="margin-bottom:0">
+          </div>
+          <div id="newTaskDueMonthly" hidden>
+            <label class="field-label" for="newTaskDueDay">每月截止</label>
+            <select class="select-input" id="newTaskDueDay" style="margin-bottom:0">
+              <option value="">月底</option>
+              <option value="5">每月 5 日</option>
+              <option value="10">每月 10 日</option>
+              <option value="15">每月 15 日</option>
+              <option value="20">每月 20 日</option>
+              <option value="25">每月 25 日</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">每班最少上傳張數</label>
+            <input type="number" id="newTaskMin" class="field-input" value="1" min="1" max="50" style="margin-bottom:0">
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <label class="field-label" style="margin:0">指派給哪些班級</label>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-ghost btn-sm" onclick="toggleAllAssignees(true)">全選</button>
+            <button class="btn btn-ghost btn-sm" onclick="toggleAllAssignees(false)">清除</button>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">同一位老師可只抽查其中幾個班；勾選的每個班級都需要各自繳交。</div>
+        <div id="taskAssigneePicker" style="margin-bottom:16px;max-height:280px;overflow-y:auto;"></div>
+
+        <button class="btn btn-teal" style="width:100%;padding:12px;font-size:14px;" onclick="createTask()">🚀 派遣任務</button>
+      </div>
+
+      <div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:12px;">📋 任務列表</div>
+      <div id="adminTaskList"></div>
+      </div>
+    </div>
+    <!-- PROMOTE -->
+    <div id="admin-tab-promote" class="workspace-panel" style="display:none;">
+
+      <div style="background:rgba(86,204,178,.07);border:1px solid rgba(86,204,178,.2);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
+        <div style="font-size:13px;color:var(--muted);line-height:1.6">
+          <strong style="color:var(--teal)">升班流程說明：</strong><br>
+          ① 選擇要升班的班級　② 填寫新班級名稱　③ 選擇新任老師　④ 調整學生名單（可增減）　⑤ 執行升班<br>
+          舊班將被封存（可查閱不可填寫），新班自動建立並繼承學生名單。
+        </div>
+      </div>
+
+      <!-- 班級列表 -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+          <div style="font-size:15px;font-weight:700;">📋 目前所有班級</div>
+          <button class="btn btn-teal btn-sm" onclick="openAdminClassModal()">🏫 新增班級</button>
+        </div>
+        <div id="promoteClassList"></div>
+      </div>
+
+      <!-- 升班設定面板（初始隱藏） -->
+      <div id="promotePanel" style="display:none;background:var(--surface);border:1px solid rgba(86,204,178,.3);border-radius:var(--radius);padding:18px;">
+        <div style="font-size:15px;font-weight:700;color:var(--teal);margin-bottom:16px;">🎓 升班設定</div>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">原班級：<strong id="promoteSourceName" style="color:var(--text)"></strong>　老師：<strong id="promoteSourceTeacher" style="color:var(--text)"></strong></div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+          <div>
+            <label class="field-label">新班級名稱</label>
+            <input class="field-input" id="promoteNewName" placeholder="例：六年A班英文" style="margin-bottom:0">
+          </div>
+          <div>
+            <label class="field-label">新任老師</label>
+            <select class="select-input" id="promoteNewTeacher" style="margin-bottom:0">
+              <option value="">-- 選擇老師 --</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <label class="field-label" style="margin-bottom:0">學生名單（可調整）</label>
+            <button onclick="addPromoteStudent()" style="background:none;border:1px solid var(--teal);border-radius:8px;padding:4px 12px;color:var(--teal);font-family:inherit;font-size:12px;cursor:pointer;">＋ 新增學生</button>
+          </div>
+          <div id="promoteStudentList"></div>
+        </div>
+
+        <div style="background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.2);border-radius:10px;padding:12px;margin-bottom:16px;font-size:12px;color:var(--muted);">
+          ⚠️ 執行後無法復原。舊班「<span id="promoteSourceName2"></span>」將被封存，所有歷史日誌保留可查閱。
+        </div>
+
+        <div style="display:flex;gap:10px;">
+          <button class="btn btn-ghost" style="flex:1" onclick="cancelPromote()">取消</button>
+          <button class="btn btn-teal" style="flex:1;padding:11px;font-weight:700;" id="promoteSubmit" onclick="executePromote()">🎓 執行升班</button>
+        </div>
+      </div>
+
+      <!-- 換老師面板 -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-top:14px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:14px;">🔄 換老師（轉移班級）</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">選擇班級和新老師，班級（含歷史日誌）整個轉移給新老師；或複製班級給新老師，舊老師保留原班。</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div>
+            <label class="field-label">選擇班級</label>
+            <select class="select-input" id="transferClassSelect" style="margin-bottom:0"></select>
+          </div>
+          <div>
+            <label class="field-label">新老師</label>
+            <select class="select-input" id="transferTeacherSelect" style="margin-bottom:0"></select>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button class="btn btn-teal" style="flex:1;padding:10px;" onclick="transferClass('move')">➡️ 轉移（舊老師移除）</button>
+          <button class="btn btn-purple" style="flex:1;padding:10px;" onclick="transferClass('copy')">📋 複製（舊老師保留）</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CLASS REPORT -->
+    <div id="admin-tab-classreport" class="workspace-panel" style="display:none;">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:14px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:14px;">🏫 班級報表</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+          <div>
+            <label class="field-label">選擇班級</label>
+            <select class="select-input" id="classReportSelect" onchange="invalidateReport('classReportOutput')">
+              <option value="">-- 請選擇班級 --</option>
+            </select>
+          </div>
+          <div></div>
+          <div>
+            <label class="field-label">開始日期（選填）</label>
+            <input type="date" class="field-input" id="classReportStart" onchange="invalidateReport('classReportOutput')" style="margin-bottom:0">
+          </div>
+          <div>
+            <label class="field-label">結束日期（選填）</label>
+            <input type="date" class="field-input" id="classReportEnd" onchange="invalidateReport('classReportOutput')" style="margin-bottom:0">
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button class="btn btn-teal" style="flex:1;padding:11px;" onclick="generateClassReport()">📊 產生班級報表</button>
+          <button class="btn btn-ghost" style="padding:11px 18px;" onclick="adminPrintClassReport()">🖨 列印</button>
+        </div>
+      </div>
+      <div id="classReportOutput"></div>
+    </div>
+
+    <!-- ACCOUNTS -->
+    <div id="admin-tab-accounts" class="workspace-panel" style="display:none;">
+      <div class="add-form">
+        <div class="add-form-title">➕ 新增老師帳號</div>
+        <div class="form-grid">
+          <div><label class="field-label">老師姓名</label><input class="form-input" id="newName" placeholder="例：George 老師"></div>
+          <div><label class="field-label">登入帳號</label><input class="form-input" id="newUser" placeholder="例：george（英文小寫）"></div>
+          <div><label class="field-label">密碼</label><input class="form-input" type="password" id="newPass" placeholder="至少6碼"></div>
+          <div><label class="field-label">確認密碼</label><input class="form-input" type="password" id="newPass2" placeholder="再輸入一次"></div>
+        </div>
+        <button class="btn btn-teal" style="margin-top:14px;padding:10px 24px;" onclick="addTeacher()">✅ 新增帳號</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <div style="font-size:13px;font-weight:700;color:var(--muted);">👥 目前老師帳號（<span id="teacherCount">0</span> 位）</div>
+        <button class="btn btn-ghost btn-sm" title="全部老師下次登入時提醒改密碼（可略過）" onclick="requireAllPasswordChange()">🔑 提醒全部老師改密碼</button>
+      </div>
+      <div id="teacherList"></div>
+
+      <!-- Backup admin -->
+      <div style="background:var(--surface);border:1px solid rgba(86,204,178,.3);border-left:3px solid var(--teal);border-radius:var(--radius);padding:18px;margin-top:24px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <div style="font-size:15px;font-weight:700;color:var(--teal);margin-bottom:4px;">📧 備援主管帳號</div>
+            <div style="font-size:12px;color:var(--muted);line-height:1.6">用真實 Email 建立的主管帳號。可直接在登入頁用 Email 登入，忘記密碼時按「忘記密碼？」收重設信。<br>主要帳號 admin 的密碼忘了，就用這個登入。</div>
+          </div>
+          <button class="btn btn-teal btn-sm" onclick="addBackupAdmin()">＋ 新增備援帳號</button>
+        </div>
+        <div id="backupAdminList" style="margin-top:10px"></div>
+      </div>
+
+      <!-- Migration from legacy project -->
+      <div style="background:var(--surface);border:1px solid rgba(168,85,247,.3);border-left:3px solid var(--purple);border-radius:var(--radius);padding:18px;margin-top:24px;">
+        <div style="font-size:15px;font-weight:700;color:var(--purple);margin-bottom:6px;">🔁 從舊系統搬遷資料</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.6">
+          從舊專案 <b>bhcs-journal</b> 把老師帳號、班級、日誌、課表、停課、任務與封存全部複製過來（文件 ID 保持不變）。
+          舊帳號不會帶密碼，所有搬過來的老師會使用下方設定的初始密碼，登入後請自行按「改密碼」。可重複執行，已存在的老師帳號會跳過。
+        </div>
+        <div class="form-grid">
+          <div><label class="field-label">老師初始密碼</label><input class="form-input" type="text" id="migInitPass" placeholder="至少6碼，例：bhcs2026"></div>
+          <div style="display:flex;flex-direction:column;gap:8px;justify-content:flex-end;font-size:13px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="migTeachers" checked style="accent-color:var(--purple)"> 老師帳號</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="migData" checked style="accent-color:var(--purple)"> 班級／日誌／課表／停課／任務／封存</label>
+          </div>
+        </div>
+        <button class="btn btn-purple" style="margin-top:14px;padding:10px 24px;" onclick="runMigration()">🔁 開始搬遷</button>
+        <pre id="migLog" style="display:none;margin-top:12px;background:var(--surface3);border-radius:10px;padding:12px;font-size:12px;max-height:260px;overflow:auto;white-space:pre-wrap;color:var(--muted)"></pre>
+      </div>
+
+      <!-- Danger zone -->
+      <div style="background:var(--surface);border:1px solid rgba(255,209,102,.3);border-left:3px solid var(--yellow);border-radius:var(--radius);padding:18px;margin-top:24px;">
+        <div style="font-size:15px;font-weight:700;color:var(--yellow);margin-bottom:6px;">📦 資料封存</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:16px;">學期結束或重建環境時使用。舊資料會完整保留在封存區，隨時可以查詢或還原。</div>
+        <div id="resetPanel"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="adminPrintArea" style="display:none;"></div>
+<script type="module" src="./js/payroll-roster.mjs?v=20261221-monthly-task"></script>
+</body>
+</html>

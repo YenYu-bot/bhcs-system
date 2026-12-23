@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>百宏文教 · 百宏靈獸</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css?v=202612150815">
+<link rel="stylesheet" href="css/beasts.css?v=202612150815">
+</head>
+<body>
+<div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><div class="loading-text" id="loadingText">處理中...</div></div>
+<div class="toast" id="toast"></div>
+
+<!-- ───────── 登入 ───────── -->
+<div id="loginPage" class="login-page">
+  <div class="login-card">
+    <div class="brand-sub">百宏文教</div>
+    <div class="brand" style="font-size:24px;margin-bottom:4px">百宏靈獸</div>
+    <div class="login-sub">課堂加分 × 本命靈獸。使用教室日誌的老師帳號登入。</div>
+    <div class="field-wrap"><label class="field-label">帳號</label><input class="field-input" id="loginUser" placeholder="老師帳號或 admin" autocomplete="username"></div>
+    <div class="field-wrap"><label class="field-label">密碼</label><input class="field-input" id="loginPass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()"></div>
+    <div class="login-err" id="loginErr"></div>
+    <button class="btn btn-teal" style="width:100%;padding:12px" onclick="login()">登入</button>
+    <div class="login-foot"><a href="index.html">← 回教室日誌</a></div>
+  </div>
+</div>
+
+<!-- ───────── 主畫面 ───────── -->
+<div id="appPage" style="display:none">
+  <div class="header">
+    <div><div class="brand-sub">百宏文教</div><div class="brand">百宏靈獸</div></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+      <span class="badge badge-teal" id="userBadge"></span>
+      <button class="btn btn-teal btn-sm" onclick="openProjector()">🖥 上課畫面</button>
+      <a class="btn btn-ghost btn-sm" href="index.html" style="text-decoration:none">📝 教室日誌</a>
+      <details class="hdr-menu"><summary class="btn btn-ghost btn-sm">⋯ 更多</summary>
+        <div class="menu-pop">
+          <button onclick="openReport();this.closest('details').open=false">💌 家長週報</button>
+          <button onclick="exportQRs();this.closest('details').open=false">🖨 匯出學生 QR</button>
+          <button id="themeBtn" onclick="toggleTheme()">🌙 夜間</button>
+          <button class="sfx-btn" onclick="toggleSfx()">🔊 音效</button>
+        </div>
+      </details>
+      <button class="btn btn-ghost btn-sm" onclick="logout()">登出</button>
+    </div>
+  </div>
+  <div class="main">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-tab="class" onclick="showTab('class')">🏫 課堂</button>
+      <button class="tab" data-tab="tasks" onclick="showTab('tasks')">📜 任務與靈石</button>
+      <button class="tab" data-tab="steward" onclick="showTab('steward')">🔔 護山管家</button>
+      <button class="tab admin-only" data-tab="config" onclick="showTab('config')">⚙️ 設定</button>
+      <button class="tab admin-only" data-tab="report" onclick="showTab('report')">📊 報表</button>
+      <button class="tab" data-tab="hall" onclick="showTab('hall')">🏆 名人堂</button>
+    </div>
+
+    <!-- 班級選擇（課堂 / 任務 / 管家共用） -->
+    <div class="card class-bar" id="classBar">
+      <select class="select-input" id="classSelect" onchange="selectClass(this.value)"><option value="">選擇班級…</option></select>
+      <div class="class-stats" id="classStats"></div>
+    </div>
+
+    <!-- 課堂 -->
+    <div id="tab-class">
+      <div class="card goal-card" id="goalCard" style="display:none">
+        <div class="goal-row">
+          <div class="goal-label">本週全班目標</div>
+          <input class="field-input" id="goalText" placeholder="例：全班作業全交、出席 100%、小考平均 80" onchange="saveGoal()">
+          <button class="btn btn-teal btn-sm" id="goalBtn" onclick="awardGoal()">✅ 達成，每人 +<span id="goalPts">2</span></button>
+        </div>
+        <div class="goal-note" id="goalNote"></div>
+      </div>
+      <div class="grid-tools" id="gridTools" style="display:none">
+        <button class="btn btn-ghost btn-sm" onclick="selAll()">☑ 全選</button>
+        <button class="btn btn-ghost btn-sm" onclick="openDraw()">🎲 抽籤</button>
+        <button class="btn btn-ghost btn-sm" onclick="openBoard()">📋 聯絡簿</button>
+        <button class="btn btn-ghost btn-sm pc-only" onclick="openCountdown()">📅 倒數日</button>
+        <button class="btn btn-ghost btn-sm pc-only" onclick="redeemGift()">🎁 禮物碼</button>
+        <button class="btn btn-ghost btn-sm pc-only" id="seatBtn" onclick="toggleSeatEdit()">🪑 座位表</button>
+        <button class="btn btn-ghost btn-sm pc-only" onclick="openGroups()">👥 分組</button>
+        <span id="grpBtns" class="grp-btns"></span>
+        <span class="gt-sp"></span>
+        <span class="gt-hint">點靈獸可多選，再按下方加分／扣分</span>
+        <button class="btn btn-ghost btn-sm" id="viewBtn" onclick="toggleView()">☰ 名單</button>
+        <label class="gt-hint pc-only" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="fitToggle" onchange="setFit(this.checked)" style="width:auto"> 全班縮到一頁</label>
+      </div>
+      <div class="seat-bar" id="seatBar" style="display:none"></div>
+      <div class="beast-grid" id="beastGrid"><div class="empty">請先選擇班級</div></div>
+    </div>
+
+    <!-- 任務與靈石 -->
+    <div id="tab-tasks" style="display:none">
+      <div class="card">
+        <div class="card-title">新增任務</div>
+        <div class="task-form">
+          <input class="field-input" id="taskTitle" placeholder="任務名稱，例：背熟 20 個單字">
+          <input class="field-input" id="taskStones" type="number" min="1" placeholder="靈石">
+          <select class="select-input" id="taskKind"><option value="once">一次性</option><option value="daily">每日</option><option value="weekly">每週</option></select>
+          <select class="select-input" id="taskScope" onchange="taskScopeChanged()"><option value="class">全班</option><option value="students">指定學生</option></select>
+          <input class="field-input" id="taskDeadline" type="date" title="期限（選填）">
+          <button class="btn btn-teal" onclick="createTask()">建立</button>
+        </div>
+        <div id="taskStudentPick" class="pick-list" style="display:none"></div>
+        <div class="hint" id="taskHint"></div>
+      </div>
+      <div id="taskList"></div>
+    </div>
+
+    <!-- 護山管家 -->
+    <div id="tab-steward" style="display:none">
+      <div class="st-layout">
+      <div class="st-stage off" id="stStage">
+        <div class="st-main">
+          <div class="st-figure"><img id="stImg" src="assets/beasts/steward-mood-1.png" onerror="this.onerror=null;this.src='assets/beasts/steward-1.png'" alt="護山管家"></div>
+          <div class="st-bubble" id="stBubble">嗨～我是護山管家！<br>按下面的按鈕，我就幫大家顧著教室的音量。</div>
+        </div>
+        <div class="st-panel">
+          <div class="st-meter">
+            <div class="st-meter-fill" id="meter"></div>
+            <div class="st-meter-th" id="meterTh"><span>太吵線</span></div>
+            <img class="st-face" id="stFace" src="assets/beasts/st-icon-quiet.png" alt="">
+          </div>
+          <div class="st-sens">
+            <span class="st-sens-t">太吵界線</span>
+            <span class="st-sens-end">寬鬆</span>
+            <input type="range" id="stSens" min="1" max="5" step="1" value="3" oninput="setSens(+this.value)">
+            <span class="st-sens-end">嚴格</span>
+            <b id="stSensLabel">普通</b>
+            <button class="btn st-btn btn-sm" onclick="recalibrate()" title="教室平常的音量變了（例如開了冷氣、換了教室）就重新量一次">🎧 重新校準</button>
+          </div>
+          <div class="st-row">
+            <div class="st-bells" title="超標次數：第 1 次警告、第 2 次靈獸受驚、第 3 次懲罰轉盤"><img id="bell1" src="assets/beasts/st-icon-bell-off.png" alt=""><img id="bell2" src="assets/beasts/st-icon-bell-off.png" alt=""><img id="bell3" src="assets/beasts/st-icon-bell-off.png" alt=""></div>
+            <div class="steward-status" id="stewardStatus">尚未開啟</div>
+          </div>
+          <div class="steward-controls">
+            <button class="btn st-btn-main" id="stewardToggle" onclick="toggleSteward()">🔔 開啟管家（先校準 10 秒）</button>
+            <button class="btn st-btn" id="stewardPause" onclick="pauseSteward()" disabled>☕ 老師講課・暫停</button>
+            <button class="btn st-btn" onclick="resetStrikes()">🔄 下課／歸零</button>
+          </div>
+        </div>
+        <div class="st-flash" id="stFlash"></div>
+      </div>
+      <div id="stTimersHome"><div class="st-timers" id="stTimers"></div></div>
+      </div>
+      <details class="card st-settings-card">
+        <summary>⚙️ 管家設定</summary>
+        <div class="hint" style="margin:8px 0 10px">只計算音量數值，不錄音、不上傳。同一節課超標第一次警告，第二次全班靈獸「受驚」，第三次轉懲罰轉盤；安靜一段時間會自動歸零。</div>
+        <div class="steward-settings">
+          <label>門檻：環境音 +<input type="number" id="stDb" min="5" max="40" step="1" onchange="saveStSettings()"> dB</label>
+          <label>持續<input type="number" id="stHold" min="0.5" max="5" step="0.5" onchange="saveStSettings()"> 秒才算</label>
+          <label>冷卻<input type="number" id="stCool" min="1" max="30" step="1" onchange="saveStSettings()"> 秒</label>
+          <label>懲罰<select id="stLevel" onchange="saveStSettings()"><option value="light">輕：只播動畫</option><option value="mid">中：10 分鐘加分減半</option><option value="heavy">重：減半＋取消本週全班目標</option></select></label>
+        </div>
+        <div class="card-title" style="margin:16px 0 6px">⏰ 計時器鈴聲</div>
+        <div class="steward-settings">
+          <label><input type="radio" name="alarmMode" value="manual" onchange="setAlarmMode(this.value)" style="width:auto"> 一直響，直到老師按「停止」</label>
+          <label><input type="radio" name="alarmMode" value="auto" onchange="setAlarmMode(this.value)" style="width:auto"> 響 3 秒自動停</label>
+        </div>
+        <div class="card-title" style="margin:16px 0 6px">🎡 懲罰轉盤（第 3 次太吵）</div>
+        <div class="hint" style="margin:0 0 8px">「扣靈石」填數字＝全班每人扣這麼多（不會扣成負數）；填 0 就是老師現場執行的項目。比重越大越容易轉到。每班各自記在這台裝置。</div>
+        <div id="wheelRows"></div>
+        <div style="display:flex;gap:8px;margin-top:6px"><button class="btn btn-ghost btn-sm" onclick="wheelAddRow()">＋ 新增一格</button><button class="btn btn-ghost btn-sm" onclick="wheelReset()">還原預設</button><button class="btn btn-ghost btn-sm" onclick="openWheel(true)">🎡 試轉看看（不會扣分）</button></div>
+      </details>
+    </div>
+
+    <!-- 設定（主管） -->
+    <div id="tab-config" style="display:none">
+      <div class="card"><div class="card-title">加分原因（老師按鈕）</div><div id="cfgReasons"></div><button class="btn btn-ghost btn-sm" onclick="cfgAddRow('reasons')">＋ 新增</button></div>
+      <div class="card"><div class="card-title">扣分原因</div><div id="cfgPenalty"></div><button class="btn btn-ghost btn-sm" onclick="cfgAddRow('penaltyReasons')">＋ 新增</button></div>
+      <div class="card"><div class="card-title">上限（單門課；多門課依倍率放寬）</div><div class="cfg-grid" id="cfgCaps"></div>
+        <div class="hint">課程倍率：第 1 門 <input class="mini" id="mult0" type="number" step="0.1">，第 2 門 <input class="mini" id="mult1" type="number" step="0.1">，第 3 門以上 <input class="mini" id="mult2" type="number" step="0.1"></div></div>
+      <div class="card"><div class="card-title">道具價格（靈石）</div><div id="cfgShop"></div></div>
+      <div class="card"><div class="card-title">現實獎勵（老師兌換；價格由主管核定）</div><div id="cfgReal"></div><button class="btn btn-ghost btn-sm" onclick="cfgAddRow('realReward')">＋ 新增</button></div>
+      <div class="card"><div class="card-title">🎁 禮物碼（節慶活動用）</div><div class="hint" style="margin:0 0 8px">老師在課堂按「🎁 禮物碼」輸入後，全班每人得到靈石（仍受個人每週與持有上限，不佔班級週額度）。每班每個碼只能用一次，過了期限失效；每個碼最多發「單一任務最多靈石」那麼多。</div><div id="cfgGifts"></div><button class="btn btn-ghost btn-sm" onclick="cfgAddGift()">＋ 新增</button></div>
+      <div class="card"><div class="card-title">管家預設</div><div class="cfg-grid" id="cfgSteward"></div></div>
+      <div class="card"><div class="card-title">境界門檻（累計靈氣）</div><div class="cfg-grid" id="cfgRealms"></div><div class="hint">改門檻後現有靈獸的境界會在下次加分時重算；★ 為試煉境界，不可改。</div></div>
+      <div style="display:flex;gap:10px;margin:8px 0 24px"><button class="btn btn-teal" onclick="saveConfig()">💾 儲存設定</button><button class="btn btn-ghost" onclick="resetConfig()">還原預設</button></div>
+    </div>
+
+    <!-- 報表（主管） -->
+    <div id="tab-report" style="display:none">
+      <div class="card">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <div class="card-title" style="margin:0">靈石流向（防通膨）</div>
+          <input class="field-input" id="reportMonth" type="month" style="width:auto" onchange="loadReport()">
+          <button class="btn btn-ghost btn-sm" onclick="loadReport()">重新整理</button>
+        </div>
+        <div class="hint">發出長期遠大於花掉 → 加新道具或調低上限。</div>
+        <div id="reportBody"></div>
+      </div>
+      <div class="card"><div class="card-title" style="margin:0 0 6px">👩‍🏫 老師加分公平性（本月）</div><div id="reportTeachers"></div></div>
+    </div>
+
+    <!-- 名人堂 -->
+    <div id="tab-hall" style="display:none"><div class="card"><div class="card-title">名人堂 · 大羅金仙</div><div class="beast-grid" id="hallGrid"></div></div></div>
+  </div>
+</div>
+
+<!-- ───────── 加扣分動作列（點選靈獸後出現） ───────── -->
+<div class="act-bar" id="actBar"></div>
+
+<!-- ───────── 抽籤 ───────── -->
+<div class="tool-ov" id="drawOv" onclick="if(event.target===this)closeTool('drawOv')">
+  <div class="tool-card">
+    <button class="btn btn-ghost btn-sm tool-x" onclick="closeTool('drawOv')">✕</button>
+    <h2>🎲 抽籤</h2>
+    <div class="draw-stage" id="drawStage"><div class="dr-egg">🎲</div><div class="dr-name">準備好了嗎？</div><div class="dr-sub" id="drawLeft"></div></div>
+    <div class="tool-row">
+      <button class="btn st-btn-main" id="drawBtn" onclick="doDraw()">🎲 抽！</button>
+      <button class="btn btn-teal" id="drawAward" onclick="drawAward()" style="display:none">✅ 答對 +1</button>
+      <label><input type="checkbox" id="drawNoRepeat" checked style="width:auto"> 抽過的不再抽</label>
+      <button class="btn btn-ghost btn-sm" onclick="drawResetPool()">重新開始</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── 聯絡簿（大螢幕抄寫） ───────── -->
+<div class="tool-ov" id="boardOv" onclick="if(event.target===this)closeTool('boardOv')">
+  <div class="tool-card board">
+    <button class="btn btn-ghost btn-sm tool-x" onclick="closeTool('boardOv')">✕</button>
+    <h2>📋 聯絡簿</h2>
+    <div class="board-date" id="boardDate"></div>
+    <div class="board-text" id="boardText"></div>
+    <section class="card" id="boardPreview" aria-label="今日教室日誌預覽" hidden>
+      <strong>今日教室日誌預覽</strong>
+      <p class="hint">先確認日期與內容。這時還沒變更聯絡簿。</p>
+      <pre id="boardPreviewText" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0"></pre>
+      <div class="tool-row">
+        <button class="btn btn-teal btn-sm" id="boardPreviewSave" onclick="confirmBoardPreview()">確認儲存至聯絡簿</button>
+        <button class="btn btn-ghost btn-sm" onclick="cancelBoardPreview()">取消預覽</button>
+      </div>
+    </section>
+    <div id="boardEditWrap" style="display:none"><textarea class="field-input" id="boardEdit" placeholder="一行一項，例：&#10;1. 數學習作 p.32-33&#10;2. 明天考英文 L5 單字"></textarea></div>
+    <div class="tool-row">
+      <button class="btn btn-ghost btn-sm" id="boardEditBtn" onclick="boardEditToggle()">✎ 編輯</button>
+      <button class="btn btn-ghost btn-sm" id="boardFromJournalBtn" onclick="boardFromJournal()">📝 帶入今天的教室日誌</button>
+      <button class="btn btn-ghost btn-sm" onclick="boardFont(-4)">A−</button>
+      <button class="btn btn-ghost btn-sm" onclick="boardFont(4)">A＋</button>
+      <button class="btn btn-ghost btn-sm" id="boardVertBtn" onclick="boardVert()">直書</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── 倒數日 ───────── -->
+<div class="tool-ov" id="cdOv" onclick="if(event.target===this)closeTool('cdOv')">
+  <div class="tool-card" style="width:min(520px,100%)">
+    <button class="btn btn-ghost btn-sm tool-x" onclick="closeTool('cdOv')">✕</button>
+    <h2>📅 倒數日</h2>
+    <div class="hint" style="margin:0 0 8px">段考、會考、活動日…會顯示在班級列和投影畫面上；日期過了自動消失。</div>
+    <div class="cd-list" id="cdList"></div>
+    <div class="cd-form"><input class="field-input" id="cdLabel" placeholder="名稱，例：第二次段考"><input class="field-input" id="cdDate" type="date" style="flex:none;width:170px"><button class="btn btn-teal" onclick="addCountdown()">＋ 加入</button></div>
+  </div>
+</div>
+
+<!-- ───────── 分組 ───────── -->
+<div class="tool-ov" id="grpOv" onclick="if(event.target===this)closeTool('grpOv')">
+  <div class="tool-card" style="width:min(560px,100%)">
+    <button class="btn btn-ghost btn-sm tool-x" onclick="closeTool('grpOv')">✕</button>
+    <h2>👥 分組</h2>
+    <div class="hint" style="margin:0 0 8px">幫每位學生選組別（— 是不分組）。分好後課堂頁會出現「第 N 組」按鈕，一鍵選整組加分。</div>
+    <div id="grpList"></div>
+  </div>
+</div>
+
+<!-- ───────── 護山大陣 ───────── -->
+<div class="tool-ov" id="fmOv" onclick="if(event.target===this)closeTool('fmOv')">
+  <div class="tool-card" style="width:min(520px,100%)">
+    <button class="btn btn-ghost btn-sm tool-x" onclick="closeTool('fmOv')">✕</button>
+    <h2>🛡 護山大陣</h2>
+    <div class="hint" id="fmInfo" style="margin:0 0 12px"></div>
+    <div class="cd-form" style="flex-direction:column;align-items:stretch">
+      <label class="field-label">本週目標（全班加起來的靈氣）</label><input class="field-input" id="fmGoal" type="number" min="0">
+      <label class="field-label">啟動後的全班獎勵</label><input class="field-input" id="fmReward" placeholder="例：最後 10 分鐘玩桌遊、下週免一次小考">
+      <button class="btn btn-teal" onclick="saveFormation()">💾 儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────── 家長週報 ───────── -->
+<div class="tool-ov" id="repOv" onclick="if(event.target===this)closeTool('repOv')">
+  <div class="tool-card" style="width:min(760px,100%)">
+    <button class="btn btn-ghost btn-sm tool-x" onclick="closeTool('repOv')">✕</button>
+    <h2>💌 家長週報</h2>
+    <div class="hint" style="margin:0 0 10px">每位學生本週的靈獸小報，補上「老師的話」後複製貼到 LINE 給家長。只寫加分和進度，不寫扣分。</div>
+    <div class="tool-row" style="justify-content:flex-start;margin:0 0 10px"><button class="btn btn-ghost btn-sm" onclick="copyRepAll()">📋 全部複製</button></div>
+    <div id="repList"></div>
+  </div>
+</div>
+<div class="big-banner" id="bigBanner"></div>
+
+<!-- ───────── 學生面板 ───────── -->
+<div class="modal-overlay" id="studentModal" onclick="if(event.target===this)closeStudent()">
+  <div class="modal modal-wide">
+    <div class="sm-head">
+      <div class="sm-img" id="smImg"></div>
+      <div class="sm-info">
+        <div class="sm-name" id="smName"></div>
+        <div class="sm-realm" id="smRealm"></div>
+        <div class="progress"><div class="progress-bar" id="smBar"></div></div>
+        <div class="sm-meta" id="smMeta"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeStudent()">✕</button>
+    </div>
+    <div class="tabs sm-tabs" id="smTabs">
+      <button class="tab active" data-st="award" onclick="smTab('award')">➕ 加分</button>
+      <button class="tab" data-st="penalty" onclick="smTab('penalty')">➖ 懲罰</button>
+      <button class="tab" data-st="trial" onclick="smTab('trial')">⚡ 試煉</button>
+      <button class="tab" data-st="shop" onclick="smTab('shop')">🛒 商店</button>
+      <button class="tab" data-st="log" onclick="smTab('log')">📖 紀錄</button>
+      <button class="tab" data-st="qr" onclick="smTab('qr')">📱 QR</button>
+    </div>
+    <div id="st-award" class="st-pane"></div>
+    <div id="st-penalty" class="st-pane" style="display:none"></div>
+    <div id="st-trial" class="st-pane" style="display:none"></div>
+    <div id="st-shop" class="st-pane" style="display:none"></div>
+    <div id="st-log" class="st-pane" style="display:none"></div>
+    <div id="st-qr" class="st-pane" style="display:none"></div>
+  </div>
+</div>
+
+<!-- ───────── 選獸 ───────── -->
+<div class="modal-overlay" id="pickModal" onclick="if(event.target===this)closePick()">
+  <div class="modal modal-wide">
+    <div class="modal-title" id="pickTitle">選擇本命靈獸</div>
+    <div class="modal-sub" id="pickSub">入學時選定；結丹（第 3 境）前可免費換一次。</div>
+    <div class="pick-grid" id="pickGrid"></div>
+    <div class="modal-actions"><button class="btn btn-ghost" style="flex:1" onclick="closePick()">取消</button></div>
+  </div>
+</div>
+
+<!-- ───────── 懲罰轉盤（全螢幕，投影與老師端同步） ───────── -->
+<div id="wheelOverlay" class="wheel-overlay" style="display:none">
+  <div class="wheel-card">
+    <div class="wheel-head"><img src="assets/beasts/steward-mood-4.png" alt=""><div><div class="wheel-title" id="wheelTitle">太吵 3 次了！轉轉盤決定懲罰</div><div class="wheel-sub" id="wheelSub">管家要拿出轉盤囉…</div></div></div>
+    <div class="wheel-wrap"><div class="wheel-pointer">▼</div><svg id="wheelSvg" viewBox="-110 -110 220 220"><g id="wheelRot"></g></svg></div>
+    <div class="wheel-result" id="wheelResult"></div>
+    <div class="wheel-actions"><button class="btn st-btn-main" id="wheelSpinBtn" onclick="spinWheel()">🎡 轉！</button><button class="btn st-btn" onclick="closeWheel()">關閉</button></div>
+  </div>
+</div>
+
+<!-- ───────── 上課畫面（投影） ───────── -->
+<div id="projector" class="projector" style="display:none">
+  <div class="pj-head">
+    <div class="pj-title" id="pjTitle"></div>
+    <div class="pj-formation" id="pjFormation"></div>
+    <div class="pj-goal" id="pjGoal"></div>
+    <div class="pj-count" id="pjCount"></div>
+    <div class="pj-clock" id="pjClock"></div>
+    <div class="pj-ctl">
+      <button class="btn btn-ghost btn-sm" onclick="openDraw()">🎲 抽籤</button>
+      <button class="btn btn-ghost btn-sm" onclick="openBoard()">📋 聯絡簿</button>
+      <button class="btn btn-ghost btn-sm sfx-btn" onclick="toggleSfx()">🔊 音效</button>
+      <button class="btn btn-ghost btn-sm" onclick="toggleRail()">⇥ 側欄</button>
+      <button class="btn btn-ghost btn-sm" onclick="closeProjector()">✕ 離開</button>
+    </div>
+  </div>
+  <div class="pj-body">
+    <div class="pj-main">
+      <div class="pj-front" id="pjFront" style="display:none">▲ 講台・白板</div>
+      <div class="pj-grid" id="pjGrid"></div>
+    </div>
+    <div class="pj-rail" id="pjRail">
+      <div class="rail-sec" id="railSteward"></div>
+      <div class="rail-sec"><div class="rail-t">⏰ 計時器</div><div id="railTimers"></div></div>
+      <div class="rail-sec" id="railStars"></div>
+      <div class="pj-steward" id="pjSteward" style="display:none"></div>
+    </div>
+  </div>
+  <div class="pj-banner" id="pjBanner"></div>
+  <div class="pj-spot" id="pjSpot"><div class="sp-card" id="pjSpotCard"></div></div>
+</div>
+
+<script type="module" src="js/beasts.js?v=202612150815"></script>
+</body>
+</html>

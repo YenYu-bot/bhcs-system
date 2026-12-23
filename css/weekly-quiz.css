@@ -1,0 +1,17 @@
+/* Scoped to the weekly quiz screens; the journal's existing exams stay unchanged. */
+.wq-toolbar,.wq-fields { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+.wq-toolbar label,.wq-fields label { flex:1 1 145px; min-width:0; }
+.wq-toolbar input,.wq-toolbar select,.wq-fields input,.wq-fields select { width:100%; min-width:0; }
+.wq-msg { font-size:13px; color:var(--muted); margin:10px 0; overflow-wrap:anywhere; }
+.wq-msg[data-tone="warn"] { color:var(--yellow); }
+.wq-msg[data-tone="ok"] { color:var(--teal); }
+.wq-student { padding:12px; border:1px solid var(--border); border-radius:12px; margin:8px 0; min-width:0; }
+.wq-student legend { padding:0 5px; font-weight:700; overflow-wrap:anywhere; max-width:100%; }
+.wq-student[data-review="true"] { border-color:var(--yellow); }
+.wq-student .wq-switch { display:flex; gap:5px; align-items:center; font-size:13px; min-height:32px; }
+.wq-student .wq-switch input { width:auto; }
+.wq-summary { border-bottom:1px solid var(--border); padding:10px 0; }
+.wq-summary summary { cursor:pointer; overflow-wrap:anywhere; }
+.wq-summary:last-child { border-bottom:0; }
+.wq-form button { white-space:normal; }
+.wq-form [hidden] { display:none !important; }

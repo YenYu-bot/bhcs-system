@@ -1,0 +1,33 @@
+.at-panel{margin-bottom:14px;border-left:3px solid var(--purple)}
+.at-head,.at-line,.at-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.at-head{justify-content:space-between;margin-bottom:10px}
+.at-head .card-title{margin:0;font-size:15px;color:var(--text)}
+.at-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px}
+.at-chip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:44px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface3);color:var(--muted);font-family:inherit;text-align:left;cursor:pointer}
+.at-chip:hover{border-color:rgba(255,255,255,.25)}
+.at-chip-num{font-size:20px;font-weight:800;line-height:1.15}
+.at-chip-label{font-size:11px}
+.at-chip-on{color:var(--text);border-color:rgba(255,209,102,.45)}
+.at-chip-on .at-chip-num{color:var(--yellow)}
+.at-chip-error,.at-attention{color:var(--red)}
+.at-note{color:var(--muted);font-size:13px;line-height:1.5;margin:6px 0;overflow-wrap:anywhere}
+.at-note:empty{display:none}
+.at-note.at-attention{color:var(--red)}
+.at-section{border-top:1px solid var(--border);padding:4px 0}
+.at-section>summary{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-size:14px;font-weight:700}
+.at-count{font-size:12px;color:var(--muted);white-space:nowrap}
+.at-count.at-on{color:var(--yellow)}
+.at-list{list-style:none;margin:0 0 8px;padding:0}
+.at-item{padding:10px 12px;margin-bottom:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface3);overflow-wrap:anywhere}
+.at-item strong{font-size:14px}
+.at-text{font-size:13px;line-height:1.55;margin:6px 0;white-space:pre-wrap}
+.at-meta{color:var(--muted);font-size:12px}
+.at-actions{display:flex;gap:8px;margin-top:8px}
+.at-panel .btn{min-height:36px;white-space:normal}
+.at-danger{background:rgba(255,107,107,.15);color:var(--red)}
+.at-group{margin-bottom:10px}
+.at-group h4{font-size:13px;color:var(--teal);margin:8px 0 4px}
+.at-row{padding:7px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.at-row:last-child{border-bottom:0}
+.at-name{font-size:13px;font-weight:700}
+.at-row .at-meta{flex:1;min-width:120px}

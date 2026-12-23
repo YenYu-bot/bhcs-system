@@ -1,0 +1,194 @@
+/* Workspace shell only. Journal, data tables, print views and dialogs keep their established tokens. */
+@media screen {
+  :root {
+    --journal-canvas:#f7f3eb;
+    --journal-paper:#fffcf7;
+    --journal-stroke:#e7d9cf;
+    --journal-ink:#352823;
+    --journal-muted:#69544b;
+    --journal-brand:#9b3433;
+    --journal-brand-soft:#f8e8e5;
+  }
+  body {background:var(--journal-canvas);}
+  .journal-shell > .header {
+    background:var(--journal-paper);
+    border-bottom:1px solid var(--journal-stroke);
+    box-shadow:0 3px 16px #3f201009;
+    color:var(--journal-ink);
+  }
+  .journal-shell > .header .brand-sub {color:var(--journal-brand);}
+  .journal-shell > .header .btn-ghost {
+    background:#f3eae2;
+    color:var(--journal-ink);
+  }
+  .journal-shell > .header .badge,
+  .journal-shell > .header .admin-badge {
+    background:var(--journal-brand-soft);
+    border:1px solid var(--journal-stroke);
+    color:var(--journal-brand);
+  }
+  .journal-shell > .main {max-width:1320px;}
+  .journal-shell .workspace-nav {
+    background:var(--journal-paper);
+    color:var(--journal-ink);
+    border:1px solid var(--journal-stroke);
+    border-radius:14px;
+  }
+  .journal-shell .workspace-nav .tab,
+  .journal-shell .workspace-nav #teacherMoreToggle {
+    color:var(--journal-ink);
+    background:transparent;
+    border:1px solid transparent;
+    border-radius:8px;
+    min-height:44px;
+  }
+  .journal-shell .workspace-nav .tab:hover,
+  .journal-shell .workspace-nav #teacherMoreToggle:hover {
+    background:#f2e9e0;
+  }
+  .journal-shell .workspace-nav .tab.active,
+  .journal-shell .workspace-nav[data-secondary-active="true"] #teacherMoreToggle {
+    color:var(--journal-brand);
+    background:var(--journal-brand-soft);
+    border-color:#dfb9b0;
+    font-weight:800;
+  }
+  .journal-shell :is(.workspace-nav,.workspace-today,.header) :is(button,a):focus-visible {
+    outline:2px solid var(--journal-brand);
+    outline-offset:2px;
+  }
+  .journal-shell .admin-nav-heading {color:var(--journal-muted);}
+  .journal-shell .admin-nav-group:has([aria-current]) .admin-nav-heading {color:var(--journal-brand);}
+  .journal-shell .admin-nav-group + .admin-nav-group {border-color:var(--journal-stroke);}
+  .journal-shell .admin-nav #ctFlagBadge {color:var(--journal-brand);background:var(--journal-brand-soft);}
+  .journal-shell .workspace-panel {
+    min-width:0;
+    padding:clamp(10px,1.7vw,20px);
+    border-radius:16px;
+    background:var(--bg);
+    box-shadow:0 5px 18px #35282312;
+    color:var(--text);
+  }
+  #appPage .teacher-journal-workspace {padding:0;background:none;box-shadow:none;}
+  .journal-shell .workspace-today {
+    background:var(--journal-paper);
+    color:var(--journal-ink);
+    border:1px solid var(--journal-stroke);
+    border-top:4px solid var(--journal-brand);
+    border-radius:16px;
+    margin-bottom:12px;
+    padding:clamp(12px,2vw,20px);
+    box-shadow:0 5px 18px #3528230d;
+  }
+  .workspace-today .workspace-eyebrow {
+    color:var(--journal-brand);
+    font-size:12px;
+    font-weight:800;
+    letter-spacing:.08em;
+  }
+  .workspace-today h2 {font-size:clamp(18px,2.2vw,24px);margin:2px 0 0;}
+  .workspace-today #teacherTodayClasses:not([hidden]) {
+    margin:5px 0 0;
+    padding:10px 0 0;
+    border:0;
+  }
+  .workspace-today .teacher-today-note {color:var(--journal-muted);}
+  .workspace-today .teacher-today-list {margin-bottom:0;}
+  .workspace-today .btn-ghost,
+  .workspace-today .workspace-task {
+    border:1px solid var(--journal-stroke);
+    border-radius:10px;
+    color:var(--journal-ink);
+    background:#f7efe6;
+  }
+  .workspace-today .teacher-today-class .tag {
+    background:#eee4db;
+    color:var(--journal-muted);
+  }
+  .workspace-today .teacher-today-class .tag-green {
+    background:#e1ede2;
+    color:#225840;
+  }
+  .workspace-today .teacher-today-class .tag-yellow {
+    background:#fae8bb;
+    color:#745006;
+  }
+  .workspace-task-grid {
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:8px;
+    margin-top:12px;
+  }
+  .workspace-today .workspace-task {
+    font:inherit;
+    font-size:13px;
+    text-align:left;
+    padding:8px 10px;
+    min-height:44px;
+    cursor:pointer;
+  }
+  .workspace-task strong {display:block;color:var(--journal-brand);font-size:14px;}
+  .workspace-task span {display:block;color:var(--journal-muted);line-height:1.35;}
+  .workspace-today .workspace-task:hover,.workspace-today .btn-ghost:hover {background:#f1e5da;}
+  /* 請假是另開分頁的連結，外觀和其他待辦捷徑一致，用品牌色淡底讓老師一眼看到。 */
+  .workspace-today a.workspace-task {display:block;text-decoration:none;}
+  .workspace-today .workspace-task-leave {background:var(--journal-brand-soft);border-color:#e3b9b3;}
+  .workspace-today .workspace-task-leave:hover {background:#f3d9d4;}
+  #appPage #teacherLeaveShortcut {
+    justify-content:flex-end;
+    background:transparent;
+    border:0;
+    margin:0 0 8px;
+    padding:0;
+  }
+  #appPage #staffLeaveEntry {
+    background:var(--journal-brand-soft);
+    color:var(--journal-brand);
+    border:1px solid var(--journal-stroke);
+    font-size:13px;
+  }
+  @media (min-width:1000px) {
+    .journal-shell > .main {
+      display:grid;
+      grid-template-columns:minmax(180px,224px) minmax(0,1fr);
+      align-items:start;
+      column-gap:22px;
+      padding:22px;
+    }
+    .journal-shell > .main > :not(.workspace-nav) {grid-column:2;min-width:0;}
+    .journal-shell > .main > .workspace-nav {
+      grid-column:1;
+      grid-row:1 / span 5;
+      position:sticky;
+      top:88px;
+      max-height:calc(100dvh - 100px);
+      overflow:auto;
+      margin:0;
+      padding:8px;
+    }
+    .journal-shell .teacher-quick-nav,
+    .journal-shell .admin-nav-group,
+    .journal-shell .admin-nav-links {
+      display:grid;
+      grid-template-columns:minmax(0,1fr);
+      grid-auto-flow:row;
+    }
+    .journal-shell .workspace-nav .tab {
+      text-align:left;
+      padding:6px 10px;
+    }
+  }
+  @media(max-width:640px) {
+    #appPage .header {flex-wrap:wrap;gap:4px;padding:8px 10px;}
+    #appPage .header .brand {font-size:15px;}
+    #appPage .header > :last-child {gap:3px!important;flex-wrap:wrap;}
+    #appPage .header .btn {padding:6px 8px;}
+    .journal-shell .workspace-nav {padding:4px;}
+    .workspace-task-grid {gap:4px;}
+    .workspace-today .workspace-task {padding:5px 3px;text-align:center;}
+    .workspace-task span {display:none;}
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .journal-shell :is(.workspace-nav,.workspace-today,.header) :is(button,a) {transition:none;}
+  }
+}

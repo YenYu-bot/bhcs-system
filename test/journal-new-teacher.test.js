@@ -1,0 +1,55 @@
+const assert=require('node:assert/strict');
+const {launch}=require('./helpers');
+(async()=>{
+  const t=await launch({viewport:{width:390,height:850}}),{page}=t;
+  try{
+    let acceptNext=true;
+    page.removeAllListeners('dialog');
+    page.on('dialog',dialog=>{
+      t.dialogs.push(dialog.message());
+      const accepted=acceptNext;
+      acceptNext=true;
+      return accepted?dialog.accept():dialog.dismiss();
+    });
+    await page.clock.setFixedTime(new Date('2026-12-05T08:00:00Z'));
+    await t.setupAdmin();await t.addTeacher('合成任課老師','journal_a');await t.addTeacher('合成未分班','journal_b');
+    await t.seed(()=>{window.__store.classes={a:{name:'合成甲班',teacherId:'journal_a',students:['學生甲']},b:{name:'合成乙班',teacherId:'journal_a',students:['學生乙']}};});
+    await t.logout();await t.login('journal_a','teach123');
+    const select=page.locator('#journalClassSelect'), notes=page.locator('#fNotes'), date=page.locator('#fDate');
+    await select.selectOption('a');
+    const duty=page.locator('#teacherClassroomDuty');
+    await duty.getByRole('checkbox',{name:'學生甲'}).waitFor();
+    await page.getByRole('button',{name:'儲存日誌至雲端'}).click();
+    await page.getByText('請至少選一位本班學生或老師當值日生。',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>document.activeElement.closest('#teacherClassroomDuty')!==null),true);
+    await duty.getByRole('checkbox',{name:'學生甲'}).check();
+    await notes.fill('未儲存測試');
+    const before=t.dialogs.length;
+    acceptNext=false;
+    await select.selectOption('b');
+    assert.equal(await select.inputValue(),'a');
+    assert.equal(await notes.inputValue(),'未儲存測試');
+    assert.equal(await duty.getByRole('checkbox',{name:'學生甲'}).isChecked(),true);
+    await select.selectOption('b');
+    assert.equal(t.dialogs.length,before+2);
+    assert.equal(await notes.inputValue(),'');
+    await notes.fill('換日也須確認');
+    const dayDialogs=t.dialogs.length;
+    await date.fill('2026-12-04');
+    assert.equal(t.dialogs.length,dayDialogs+1);
+    assert.equal(await date.inputValue(),'2026-12-04');
+    assert.equal(await notes.inputValue(),'');
+    await notes.fill('登出前草稿');
+    const logoutDialogs=t.dialogs.length;
+    await t.logout();
+    assert.equal(t.dialogs.length,logoutDialogs+1);
+    await t.login('journal_b','teach123');
+    await page.locator('#journalRosterNote').getByText('尚未分配班級，請聯絡主管。').waitFor();
+    assert.equal(await notes.inputValue(),'');
+    await page.locator('#teacherStudentDashboardTab').click();
+    await page.locator('#teacherStudentDashboard').getByText('尚未分配班級，請聯絡主管。').waitFor();
+    assert.equal(await page.locator('#teacherStudentDashboard .sd-groups').count(),0);
+    assert.deepEqual(t.errors,[]);
+    t.log('test OK: class/date/logout draft guard, no assignment vs zero tasks, required duty focus at 390px');
+  }finally{await t.finish();}
+})().catch(e=>{console.error(e);process.exit(1)});
