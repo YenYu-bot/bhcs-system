@@ -1,0 +1,88 @@
+// 抽查照片 Firestore 規則測試：taskPhotos 僅接受 data:image/(jpeg|png|webp);base64；taskSubs.photos 僅接受 {kind:'doc', id} 並拒絕 kind:'url' 與 javascript:
+const fs = require('node:fs');
+const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
+const { doc, setDoc, updateDoc } = require('firebase/firestore');
+
+(async () => {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) throw Error('Use only the Firestore emulator.');
+  const env = await initializeTestEnvironment({
+    projectId: 'demo-bhcs-task-photos',
+    firestore: { rules: fs.readFileSync('firestore.rules', 'utf8') }
+  });
+  try {
+    await env.withSecurityRulesDisabled(async c => {
+      const db = c.firestore();
+      await setDoc(doc(db, 'teachers', 't1Uid'), { userId: 't1', name: '合成老師甲' });
+      await setDoc(doc(db, 'teachers', 't2Uid'), { userId: 't2', name: '合成老師乙' });
+    });
+
+    const t1 = env.authenticatedContext('t1Uid', { email: 't1@bhcs.local' }).firestore();
+    const t2 = env.authenticatedContext('t2Uid', { email: 't2@bhcs.local' }).firestore();
+    const admin = env.authenticatedContext('adminUid', { email: 'admin@bhcs.local' }).firestore();
+    const guest = env.unauthenticatedContext().firestore();
+
+    const validJpeg = 'data:image/jpeg;base64,/9j/2Q==';
+    const validPng  = 'data:image/png;base64,iVBORw0KGgo=';
+    const validWebp = 'data:image/webp;base64,UklGRh4=';
+
+    // 1. taskPhotos：合法 JPEG / PNG / WebP 應允許
+    await assertSucceeds(setDoc(doc(t1, 'taskPhotos', 'ok_jpeg'), { taskId: 'task1', teacherId: 't1', data: validJpeg, createdAt: 1 }));
+    await assertSucceeds(setDoc(doc(t1, 'taskPhotos', 'ok_png'),  { taskId: 'task1', teacherId: 't1', data: validPng,  createdAt: 2 }));
+    await assertSucceeds(setDoc(doc(t1, 'taskPhotos', 'ok_webp'), { taskId: 'task1', teacherId: 't1', data: validWebp, createdAt: 3 }));
+
+    // 2. taskPhotos：非法協定、外部網址、SVG/HTML、缺欄位、超長、冒用他人與未登入一律拒絕
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_js'),       { taskId: 'task1', teacherId: 't1', data: 'javascript:alert(1)', createdAt: 4 }));
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_cld'),      { taskId: 'task1', teacherId: 't1', data: 'https://res.cloudinary.com/demo/image/upload/x.jpg', createdAt: 5 }));
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_https'),    { taskId: 'task1', teacherId: 't1', data: 'https://example.com/x.jpg', createdAt: 6 }));
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_html'),     { taskId: 'task1', teacherId: 't1', data: 'data:text/html;base64,PHNjcmlwdD4=', createdAt: 7 }));
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_svg'),      { taskId: 'task1', teacherId: 't1', data: 'data:image/svg+xml;base64,PHN2Zz4=', createdAt: 8 }));
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_missing'),  { taskId: 'task1', teacherId: 't1', createdAt: 9 }));
+    await assertFails(setDoc(doc(t1, 'taskPhotos', 'bad_oversize'), { taskId: 'task1', teacherId: 't1', data: 'data:image/jpeg;base64,' + 'A'.repeat(950000), createdAt: 10 }));
+    await assertFails(setDoc(doc(t2, 'taskPhotos', 'bad_spoof'),    { taskId: 'task1', teacherId: 't1', data: validJpeg, createdAt: 11 }));
+    await assertFails(setDoc(doc(guest, 'taskPhotos', 'bad_guest'), { taskId: 'task1', teacherId: 't1', data: validJpeg, createdAt: 12 }));
+    await assertFails(setDoc(doc(admin, 'taskPhotos', 'bad_admin'), { taskId: 'task1', teacherId: 't1', data: 'javascript:alert(1)', createdAt: 13 }));
+
+    // 3. taskSubs：合法 Firestore doc 參照建立、累加、與 30 張上限邊界應允許
+    const baseSub = {
+      taskId: 'task1', teacherId: 't1', teacherName: '合成老師甲', classId: 'c1', className: '合成一班',
+      status: 'submitted', photos: [{ kind: 'doc', id: 'ok_jpeg' }]
+    };
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub1'), baseSub));
+    await assertSucceeds(updateDoc(doc(t1, 'taskSubs', 'sub1'), {
+      photos: [{ kind: 'doc', id: 'ok_jpeg' }, { kind: 'doc', id: 'ok_png' }],
+      status: 'submitted', updatedAt: 20
+    }));
+    const twentyNine = Array.from({ length: 29 }, (_, i) => ({ kind: 'doc', id: 'n_' + i }));
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_29'), { ...baseSub, photos: twentyNine }));
+    const thirty = Array.from({ length: 30 }, (_, i) => ({ kind: 'doc', id: 'p_' + i }));
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_30'), { ...baseSub, photos: thirty }));
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ kind: 'doc', id: 'q_' + i }));
+    const tenMore = Array.from({ length: 10 }, (_, i) => ({ kind: 'doc', id: 'r_' + i }));
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_20_10'), { ...baseSub, photos: twenty }));
+    await assertSucceeds(updateDoc(doc(t1, 'taskSubs', 'sub_20_10'), {
+      photos: [...twenty, ...tenMore],
+      status: 'submitted', updatedAt: 21
+    }));
+
+    // 4. taskSubs：kind:'url'（含 javascript: 與 https:）、夾帶多餘欄位、非法 id、超過 30 張、深層索引非法項一律拒絕
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_url_js'),  { ...baseSub, photos: [{ kind: 'url', url: 'javascript:alert(1)' }] }));
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_url_cld'), { ...baseSub, photos: [{ kind: 'url', url: 'https://res.cloudinary.com/demo/image/upload/x.jpg' }] }));
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_extra'),   { ...baseSub, photos: [{ kind: 'doc', id: 'ok_jpeg', url: 'javascript:alert(1)' }] }));
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_id_fmt'),  { ...baseSub, photos: [{ kind: 'doc', id: 'javascript:alert(1)' }] }));
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_type'),    { ...baseSub, photos: 'not-a-list' }));
+    const thirtyOne = Array.from({ length: 31 }, (_, i) => ({ kind: 'doc', id: 'p_' + i }));
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_31'),      { ...baseSub, photos: thirtyOne }));
+    const deepBad = Array.from({ length: 16 }, (_, i) => i === 15 ? { kind: 'url', url: 'https://example.com/x.jpg' } : { kind: 'doc', id: 'p_' + i });
+    await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_deep'),    { ...baseSub, photos: deepBad }));
+    await assertFails(updateDoc(doc(t1, 'taskSubs', 'sub1'),     { photos: [{ kind: 'url', url: 'javascript:alert(1)' }], status: 'submitted' }));
+    await assertFails(updateDoc(doc(t1, 'taskSubs', 'sub1'),     { status: 'approved' }));
+
+    // 5. 主管審核更新（不改 photos）允許，但主管也不得寫入 kind:'url'
+    await assertSucceeds(updateDoc(doc(admin, 'taskSubs', 'sub1'), { status: 'approved', reviewNote: 'OK', reviewedAt: 30 }));
+    await assertFails(updateDoc(doc(admin, 'taskSubs', 'sub1'),    { photos: [{ kind: 'url', url: 'javascript:alert(1)' }] }));
+
+    console.log('task-photo-rules OK');
+  } finally {
+    await env.cleanup();
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });

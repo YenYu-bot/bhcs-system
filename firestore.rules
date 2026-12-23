@@ -673,20 +673,67 @@ service cloud.firestore {
     match /schedule/{id}       { allow read: if isStaff(); allow write: if isAdmin(); }
     match /tasks/{id}          { allow read: if isStaff(); allow write: if isAdmin(); }
 
-    // 抽查繳交：老師只能新增／更新自己的；審核（status/reviewNote）與刪除限主管
+    // 抽查繳交：老師只能新增／更新自己的；審核（status/reviewNote）與刪除限主管；照片僅允許 Firestore doc 參照與 data:image/(jpeg|png|webp);base64
+    function validTaskPhotoData(d) {
+      return d.data is string
+        && d.data.size() > 0 && d.data.size() <= 950000
+        && d.data.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$');
+    }
+    function validTaskPhotoRef(p) {
+      return p.size() == 2 && (p.kind + ':' + p.id).matches('^doc:[A-Za-z0-9_-]{1,128}$');
+    }
+    function validTaskPhotoRange(a, n, b) {
+      return (n <= b || validTaskPhotoRef(a[b]))
+        && (n <= b + 1 || validTaskPhotoRef(a[b + 1]))
+        && (n <= b + 2 || validTaskPhotoRef(a[b + 2]))
+        && (n <= b + 3 || validTaskPhotoRef(a[b + 3]))
+        && (n <= b + 4 || validTaskPhotoRef(a[b + 4]))
+        && (n <= b + 5 || validTaskPhotoRef(a[b + 5]))
+        && (n <= b + 6 || validTaskPhotoRef(a[b + 6]))
+        && (n <= b + 7 || validTaskPhotoRef(a[b + 7]))
+        && (n <= b + 8 || validTaskPhotoRef(a[b + 8]))
+        && (n <= b + 9 || validTaskPhotoRef(a[b + 9]));
+    }
+    function validTaskPhoto0(a) {
+      return validTaskPhotoRef(a[0]) && validTaskPhotoRef(a[1]) && validTaskPhotoRef(a[2]) && validTaskPhotoRef(a[3]) && validTaskPhotoRef(a[4])
+        && validTaskPhotoRef(a[5]) && validTaskPhotoRef(a[6]) && validTaskPhotoRef(a[7]) && validTaskPhotoRef(a[8]) && validTaskPhotoRef(a[9]);
+    }
+    function validTaskPhoto1(a) {
+      return validTaskPhotoRef(a[10]) && validTaskPhotoRef(a[11]) && validTaskPhotoRef(a[12]) && validTaskPhotoRef(a[13]) && validTaskPhotoRef(a[14])
+        && validTaskPhotoRef(a[15]) && validTaskPhotoRef(a[16]) && validTaskPhotoRef(a[17]) && validTaskPhotoRef(a[18]) && validTaskPhotoRef(a[19]);
+    }
+    function validTaskPhoto2(a) {
+      return validTaskPhotoRef(a[20]) && validTaskPhotoRef(a[21]) && validTaskPhotoRef(a[22]) && validTaskPhotoRef(a[23]) && validTaskPhotoRef(a[24])
+        && validTaskPhotoRef(a[25]) && validTaskPhotoRef(a[26]) && validTaskPhotoRef(a[27]) && validTaskPhotoRef(a[28]) && validTaskPhotoRef(a[29]);
+    }
+    function validTaskSubPhotos(d) {
+      let a = d.get('photos', []);
+      return a is list && a.size() <= 30
+        && (a.size() >= 10 ? validTaskPhoto0(a) : validTaskPhotoRange(a, a.size(), 0))
+        && (a.size() <= 10 || (a.size() >= 20 ? validTaskPhoto1(a) : validTaskPhotoRange(a, a.size(), 10)))
+        && (a.size() <= 20 || (a.size() == 30 ? validTaskPhoto2(a) : validTaskPhotoRange(a, a.size(), 20)));
+    }
     match /taskSubs/{id} {
       allow read: if isStaff();
-      allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
-                      && request.resource.data.get('status', '') == 'submitted');
-      allow update: if isAdmin() || (isTeacher() && resource.data.teacherId == me()
-                      && request.resource.data.teacherId == me()
-                      && request.resource.data.get('status', '') == 'submitted');   // 老師不能自己標「已通過」
+      allow create: if validTaskSubPhotos(request.resource.data)
+                      && (isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
+                        && request.resource.data.get('status', '') == 'submitted'));
+      allow update: if (isAdmin() && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['photos'])
+                        || validTaskSubPhotos(request.resource.data)))
+                      || (isTeacher() && resource.data.teacherId == me()
+                        && request.resource.data.teacherId == me()
+                        && request.resource.data.get('status', '') == 'submitted'
+                        && validTaskSubPhotos(request.resource.data));   // 老師不能自己標「已通過」
       allow delete: if isAdmin();
     }
     match /taskPhotos/{id} {
       allow read: if isStaff();
-      allow create: if isAdmin() || (isTeacher() && request.resource.data.teacherId == me());
-      allow update, delete: if isAdmin();
+      allow create: if validTaskPhotoData(request.resource.data)
+                      && (isAdmin() || (isTeacher() && request.resource.data.teacherId == me()));
+      allow update: if isAdmin()
+                      && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['data'])
+                        || validTaskPhotoData(request.resource.data));
+      allow delete: if isAdmin();
     }
 
     // 學習觀察含學生資料，獨立於所有職員可讀的舊作業抽查。
