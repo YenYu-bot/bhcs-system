@@ -78,12 +78,13 @@ function authErrMsg(e) {
   if (/permission-denied/.test(c)) return '沒有權限（請確認 firestore.rules 已更新）';
   return e?.message || String(e);
 }
+const safeBeastKey = k => BEAST_MAP[k] ? k : BEASTS[0].key;
 // 受驚中用專屬受驚圖；該隻還沒有受驚圖時退回一般圖並加 CSS 灰階抖動（class fx）
 const img = (b, extra = '', scared = false) => {
-  const st = stageOf(b.realm), normal = imgSrc(b.beast, st), svg = imgFallback(b.beast, st);
-  const fallback = `this.onerror=function(){this.onerror=null;this.src='${svg}'};this.src='${normal}';this.classList.add('fx')`;
-  return `<div class="beast-art">${scared ? `<img class="beast-img" src="${imgScared(b.beast, st)}" onerror="${fallback}" alt="${esc(BEAST_MAP[b.beast]?.name || '')}" ${extra}>`
-    : `<img class="beast-img" src="${normal}" onerror="this.onerror=null;this.src='${svg}'" alt="${esc(BEAST_MAP[b.beast]?.name || '')}" ${extra}>`}</div>`;
+  const key = safeBeastKey(b.beast), st = stageOf(b.realm), normal = imgSrc(key, st), svg = imgFallback(key, st);
+  const alt = esc(BEAST_MAP[key]?.name || '');
+  return `<div class="beast-art">${scared ? `<img class="beast-img" src="${esc(imgScared(key, st))}" data-fallback-fx="${esc(normal)}" data-fallback-src="${esc(svg)}" alt="${alt}" ${extra}>`
+    : `<img class="beast-img" src="${esc(normal)}" data-fallback-src="${esc(svg)}" alt="${alt}" ${extra}>`}</div>`;
 };
 const beastLink = id => location.origin + location.pathname.replace(/beasts\.html$/, 'beast.html') + '?t=' + id;
 
@@ -245,11 +246,11 @@ function renderClassBar() {
   const used = csWeek(), budget = classBudget();
   const g = classState.goal || {}; const wk = weekKey();
   const gtext = g.weekKey === wk ? (g.text || '') : '';
-  const chips = [`<span class="chip click" onclick="toggleGoal()">🎯 ${gtext ? esc(gtext) + (g.doneWeek === wk ? ' ✅' : '') : '設定本週目標'}</span>`];
+  const chips = [`<span class="chip click" data-bact="toggleGoal">🎯 ${gtext ? esc(gtext) + (g.doneWeek === wk ? ' ✅' : '') : '設定本週目標'}</span>`];
   const fm = formationState();
-  chips.push(`<span class="chip click ${fm.fired ? 'good' : ''}" onclick="openFormation()">🛡 護山大陣 ${fm.pts}/${fm.goal}${fm.fired ? ' 已啟動' : ''}</span>`);
+  chips.push(`<span class="chip click ${fm.fired ? 'good' : ''}" data-bact="openFormation">🛡 護山大陣 ${fm.pts}/${fm.goal}${fm.fired ? ' 已啟動' : ''}</span>`);
   const qn = quietList().length;
-  if (qn) chips.push(`<span class="chip click quiet-chip" onclick="selQuiet()" title="點一下選取他們">🌱 ${qn} 人本週還沒加分</span>`);
+  if (qn) chips.push(`<span class="chip click quiet-chip" data-bact="selQuiet" title="點一下選取他們">🌱 ${qn} 人本週還沒加分</span>`);
   const oq = oqMine().length;
   if (!navigator.onLine || oq) chips.push(`<span class="chip bad">📴 ${navigator.onLine ? '' : '離線中'}${oq ? `${navigator.onLine ? '' : '・'}${oq} 筆待上傳` : ''}</span>`);
   chips.push(`<span class="chip">本週靈石額度 ${used}/${budget}${used >= budget ? '（已用完）' : ''}</span>`);
@@ -276,15 +277,15 @@ function favReasons() {
 }
 function cardHtml(b, name, pj = false) {
   const g = groupOf(normName(name)), gdot = g ? `<span class="grp g${g}">${g}</span>` : '';
-  if (!b) return `<div class="${pj ? 'pj-card' : 'beast-card'} unassigned" data-name="${esc(name)}" onclick="eggTap(this.dataset.name)">${gdot}<div class="beast-art egg">🥚</div><div class="beast-name">${esc(name)}</div><div class="beast-pet">${pj ? '' : '尚未選獸，點我選擇'}</div></div>`;
-  const info = BEAST_MAP[b.beast] || BEASTS[0], r = realmInfo(b.realm), nxt = nextRealm(b.realm);
+  if (!b) return `<div class="${pj ? 'pj-card' : 'beast-card'} unassigned" data-bact="eggTap" data-name="${esc(name)}">${gdot}<div class="beast-art egg">🥚</div><div class="beast-name">${esc(name)}</div><div class="beast-pet">${pj ? '' : '尚未選獸，點我選擇'}</div></div>`;
+  const info = BEAST_MAP[safeBeastKey(b.beast)], r = realmInfo(b.realm), nxt = nextRealm(b.realm);
   const pend = trialPending(b);
   const scared = scaredVisual() && !(b.items || {}).dingxin;
   const title = titleOf(b), stars = forgeStars(b.forge);
   const fav = favReasons()[0];
   const pick = seatEdit && seatPick === normName(name) ? 'seat-pick' : '';
   const quiet = !pj && !awardedThisWeek()[b.nameKey];   // 本週還沒在這班被加過分（只在老師畫面標）
-  return `<div class="${pj ? 'pj-card' : 'beast-card'} ${sel.has(b._id) ? 'sel' : ''} ${pick} ${quiet ? 'quiet' : ''} stage-${r.stage} ${scared ? 'scared' : ''} ${decoClasses(b)}" style="--c:${info.color}" data-id="${b._id}" onclick="cardTap('${b._id}')">
+  return `<div class="${pj ? 'pj-card' : 'beast-card'} ${sel.has(b._id) ? 'sel' : ''} ${pick} ${quiet ? 'quiet' : ''} stage-${r.stage} ${scared ? 'scared' : ''} ${decoClasses(b)}" style="--c:${info.color}" data-bact="cardTap" data-id="${esc(b._id)}">
     <span class="sel-mark">✓</span>${gdot}${quiet ? '<span class="quiet-tag" title="本週還沒在這班加過分">🌱</span>' : ''}${stars && !pj ? `<span class="forge-stars">${stars}</span>` : ''}${b.julingActive && !pj ? '<span class="mark2">聚靈</span>' : ''}
     ${img(b, '', scared)}${pj ? `<div class="beast-realm pj-realm ${pend ? 'trial' : ''}">${pend ? '⚡' : ''}${r.name}</div>` : ''}
     <div class="beast-name">${esc(b.name)}</div>
@@ -292,7 +293,7 @@ function cardHtml(b, name, pj = false) {
     <div class="beast-realm ${pend ? 'trial' : ''}">${pend ? '⚡ ' : ''}${r.name}</div>`}
     <div class="progress"><div class="progress-bar" style="width:${Math.round(progress(b.pts, b.realm) * 100)}%"></div></div>
     ${pj ? '' : `<div class="beast-foot"><span>${b.pts}${nxt ? '/' + nxt.pts : ''} 靈氣</span><span class="stone ${(b.stones || 0) < 0 ? 'debt' : ''}">💎 ${stoneText(b.stones)}</span></div>
-    ${fav ? `<button class="quick-plus" onclick="event.stopPropagation();quickAward('${b._id}')" title="${esc(fav.label)}">+${fav.pts}</button>` : ''}`}
+    ${fav ? `<button class="quick-plus" data-bact="quickAward" data-id="${esc(b._id)}" title="${esc(fav.label)}">+${fav.pts}</button>` : ''}`}
   </div>`;
 }
 // 畫面上的排列：有座位表就照座位（空位留白），否則照名單
@@ -312,7 +313,7 @@ function layout() {
   return out.map((x, i) => x || { empty: true, seat: i });
 }
 function slotHtml(x, pj) {
-  if (x.empty) return `<div class="seat-empty ${seatEdit ? 'edit' : ''} ${seatEdit && seatPick === '#' + x.seat ? 'seat-pick' : ''}" ${seatEdit ? `onclick="seatTap('#${x.seat}')"` : ''}></div>`;
+  if (x.empty) return `<div class="seat-empty ${seatEdit ? 'edit' : ''} ${seatEdit && seatPick === '#' + x.seat ? 'seat-pick' : ''}" ${seatEdit ? `data-bact="seatTap" data-seat="#${x.seat}"` : ''}></div>`;
   return cardHtml(beasts[normName(x.name)], x.name, pj);
 }
 function renderGrid() {
@@ -355,9 +356,9 @@ function animateDiff(scope) {
     if (b.realm > p.realm) {
       sEvo++;
       el.classList.add('evolve'); setTimeout(() => el.classList.remove('evolve'), 1700);
-      const info = BEAST_MAP[b.beast], r = realmInfo(b.realm);
+      const info = BEAST_MAP[safeBeastKey(b.beast)], r = realmInfo(b.realm);
       const skillIdx = [2, 4, 7, 10].indexOf(b.realm);
-      banner(`${esc(b.name)} 突破 · ${r.name}`, skillIdx >= 0 ? `習得「${info.skills[skillIdx]}」` : (b.realm === 12 ? `本命神通「${info.ultimate}」` : r.unlock), info.color);
+      banner(`${b.name} 突破 · ${r.name}`, skillIdx >= 0 ? `習得「${info.skills[skillIdx]}」` : (b.realm === 12 ? `本命神通「${info.ultimate}」` : r.unlock), info.color);
     }
   }
   if (!pj) { if (sEvo) sfx('evolve'); else if (sUp) sfx('up'); }
@@ -370,9 +371,9 @@ function cardFx(el, kind, b) {
   if (kind === 'down') {
     const im = el.querySelector('.beast-img');
     if (im && !el.classList.contains('scared')) {
-      const orig = im.getAttribute('src'), st = stageOf(b.realm);
+      const orig = im.getAttribute('src'), st = stageOf(b.realm), key = safeBeastKey(b.beast);
       im.onerror = () => { im.onerror = null; im.src = orig; im.classList.add('fx'); };
-      im.src = imgScared(b.beast, st);
+      im.src = imgScared(key, st);
       setTimeout(() => { if (im.isConnected) { im.onerror = null; im.src = orig; im.classList.remove('fx'); } }, 1600);
     }
     const sw = document.createElement('div'); sw.className = 'fx-sweat'; sw.textContent = '💧'; el.appendChild(sw); setTimeout(() => sw.remove(), 1600);
@@ -404,19 +405,19 @@ function flushSpot() {
   let i = 0; const next = () => { if (revision !== viewRevision) return; if (i >= evs.length) { spotBusy = false; return; } spotBusy = true; showSpot(evs[i++]); setTimeout(next, 2300); }; next();
 }
 function showSpot({ b, dp, ds, reason }) {
-  const info = BEAST_MAP[b.beast] || BEASTS[0], st = stageOf(b.realm);
+  const key = safeBeastKey(b.beast), info = BEAST_MAP[key], st = stageOf(b.realm);
   const kind = dp < 0 || (ds < 0 && !dp) ? 'down' : dp > 0 ? 'up' : 'stone';
-  const src = kind === 'down' ? imgScared(b.beast, st) : imgSrc(b.beast, st);
+  const src = kind === 'down' ? imgScared(key, st) : imgSrc(key, st);
   const delta = dp ? `${dp > 0 ? '+' : ''}${dp} 靈氣` : `${ds > 0 ? '+' : ''}${ds} 💎`;
   const sp = $('pjSpot'); sp.className = 'pj-spot ' + kind; sp.style.setProperty('--c', info.color);
-  $('pjSpotCard').innerHTML = `<img src="${src}" onerror="this.onerror=null;this.src='${imgSrc(b.beast, st)}'" alt=""><div class="sp-name">${esc(b.name)}</div><div class="sp-delta">${delta}</div>${reason ? `<div class="sp-reason">${esc(reason)}</div>` : ''}`;
+  $('pjSpotCard').innerHTML = `<img src="${esc(src)}" data-fallback-src="${esc(imgSrc(key, st))}" alt=""><div class="sp-name">${esc(b.name)}</div><div class="sp-delta">${delta}</div>${reason ? `<div class="sp-reason">${esc(reason)}</div>` : ''}`;
   void sp.offsetWidth; sp.classList.add('show');
   setTimeout(() => sp.classList.remove('show'), 2000);
 }
 let _bannerT = null;
 function banner(main, sub, color) {
   if (!projectorOn) return;
-  const b = $('pjBanner'); b.innerHTML = `${main}<small>${sub || ''}</small>`; b.style.setProperty('--c', color || '#fff');
+  const b = $('pjBanner'); b.innerHTML = `${esc(main)}<small>${esc(sub || '')}</small>`; b.style.setProperty('--c', color || '#fff');
   b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
   clearTimeout(_bannerT); _bannerT = setTimeout(() => b.classList.remove('show'), 2500);
 }
@@ -428,8 +429,8 @@ let pickFor = null;   // { name } 或 { beastId, mode:'free'|'xisui'|'reset' }
 window.openPick = function (name) { pickFor = { name }; $('pickTitle').textContent = `${name} · 選擇本命靈獸`; $('pickSub').textContent = '入學時選定；結丹（第 3 境）前可免費換一次。'; renderPick(); $('pickModal').classList.add('show'); };
 window.closePick = function () { $('pickModal').classList.remove('show'); pickFor = null; };
 function renderPick() {
-  $('pickGrid').innerHTML = BEASTS.map(b => `<div class="pick-card" style="--c:${b.color}" onclick="pickBeast('${b.key}')">
-    <img src="${imgSrc(b.key, 1)}" onerror="this.onerror=null;this.src='${imgFallback(b.key, 1)}'" alt="${b.name}">
+  $('pickGrid').innerHTML = BEASTS.map(b => `<div class="pick-card" style="--c:${b.color}" data-bact="pickBeast" data-key="${esc(b.key)}">
+    <img src="${esc(imgSrc(b.key, 1))}" data-fallback-src="${esc(imgFallback(b.key, 1))}" alt="${esc(b.name)}">
     <div class="pk-name">${b.name}</div><div class="pk-attr">${b.attr} · ${b.talent}</div><div class="pk-fit">${b.fit}</div></div>`).join('');
 }
 window.pickBeast = async function (key) {
@@ -611,15 +612,15 @@ function decoHtml(b) {
   return DECO_CATS.map(c => `<div class="deco-cat"><div class="deco-cat-title">${c.name}<span>${c.desc}</span></div><div class="deco-row">${DECO.filter(d => d.cat === c.key).map(d => {
     const has = owned.includes(d.id), on = equip[c.key] === d.id, price = decoPrice(d.id);
     const sw = c.key === 'title' ? '' : `<span class="sw" style="background:${SWATCH[d.id] || '#888'}"></span>`;
-    return has ? `<button class="deco-chip owned ${on ? 'on' : ''}" onclick="equipDeco('${id}','${c.key}','${on ? '' : d.id}')">${sw}${esc(d.name)} ${on ? '✓ 裝備中' : '・裝備'}</button>`
-      : `<button class="deco-chip" ${(b.stones || 0) < price ? 'disabled' : ''} onclick="buyDeco('${id}','${d.id}')">${sw}${esc(d.name)} <span class="pr">💎${price}</span></button>`;
+    return has ? `<button class="deco-chip owned ${on ? 'on' : ''}" data-bact="equipDeco" data-id="${esc(id)}" data-cat="${esc(c.key)}" data-deco="${esc(on ? '' : d.id)}">${sw}${esc(d.name)} ${on ? '✓ 裝備中' : '・裝備'}</button>`
+      : `<button class="deco-chip" ${(b.stones || 0) < price ? 'disabled' : ''} data-bact="buyDeco" data-id="${esc(id)}" data-deco="${esc(d.id)}">${sw}${esc(d.name)} <span class="pr">💎${price}</span></button>`;
   }).join('')}</div></div>`).join('');
 }
 function forgeHtml(b) {
   const lv = b.forge || 0, cost = forgeCost(lv);
   return `<div class="forge-box"><div style="flex:1"><div class="si-name">🔨 鍛體 Lv.${lv}/${FORGE_MAX} ${forgeStars(lv) ? `<span style="color:var(--gold)">${forgeStars(lv)}</span>` : ''}</div>
     <div class="si-desc">每級多一顆星；5 級閃光、10 級「極」。純展示，不影響靈氣。</div></div>
-    ${lv >= FORGE_MAX ? '<span class="si-own">已滿級</span>' : `<span class="si-price">💎 ${cost}</span><button class="btn btn-teal btn-sm" ${(b.stones || 0) < cost ? 'disabled' : ''} onclick="forgeUp('${b._id}')">鍛體</button>`}</div>`;
+    ${lv >= FORGE_MAX ? '<span class="si-own">已滿級</span>' : `<span class="si-price">💎 ${cost}</span><button class="btn btn-teal btn-sm" ${(b.stones || 0) < cost ? 'disabled' : ''} data-bact="forgeUp" data-id="${esc(b._id)}">鍛體</button>`}</div>`;
 }
 window.buyDeco = async function (beastId, decoId) {
   const d = DECO_MAP[decoId]; if (!d) return; const price = decoPrice(decoId);
@@ -752,7 +753,7 @@ window.smTab = function (t) { stTab = t; renderStudent(true); };
 function curBeast() { return Object.values(beasts).find(b => b._id === openBeastId); }
 function renderStudent(full = true) {
   const b = curBeast(); if (!b) return;
-  const info = BEAST_MAP[b.beast], r = realmInfo(b.realm), nxt = nextRealm(b.realm), mult = multiplier(b.courseCount, cfg);
+  const info = BEAST_MAP[safeBeastKey(b.beast)], r = realmInfo(b.realm), nxt = nextRealm(b.realm), mult = multiplier(b.courseCount, cfg);
   $('smImg').innerHTML = img(b, '', scaredVisual() && !(b.items || {}).dingxin);
   $('smName').textContent = `${b.name}${b.petName ? '・' + b.petName : ''}`;
   $('smRealm').textContent = `第 ${b.realm} 境 ${r.name} · ${STAGE_NAMES[r.stage]}${info.name} · ${info.attr}`;
@@ -767,44 +768,44 @@ function renderStudent(full = true) {
   const id = b._id;
   if (!full && (stTab === 'award' || stTab === 'penalty') && $('st-' + stTab).innerHTML) return;   // 快照更新時不要蓋掉老師正在打的字
   if (stTab === 'award') {
-    $('st-award').innerHTML = `<div class="reason-grid">${cfg.reasons.map(x => `<button class="reason-btn" onclick="award('${id}',${x.pts},'${esc(x.label)}')"><span>${esc(x.label)}</span><b>+${x.pts}</b></button>`).join('')}</div>
-      <div class="custom-row"><input class="field-input" id="awReason" placeholder="自訂原因"><input class="field-input" id="awPts" type="number" min="1" max="10" value="1"><button class="btn btn-teal btn-sm" onclick="award('${id}',+document.getElementById('awPts').value,document.getElementById('awReason').value.trim())">加分</button></div>
+    $('st-award').innerHTML = `<div class="reason-grid">${cfg.reasons.map((x, i) => `<button class="reason-btn" data-bact="awardReason" data-id="${esc(id)}" data-idx="${i}"><span>${esc(x.label)}</span><b>+${x.pts}</b></button>`).join('')}</div>
+      <div class="custom-row"><input class="field-input" id="awReason" placeholder="自訂原因"><input class="field-input" id="awPts" type="number" min="1" max="10" value="1"><button class="btn btn-teal btn-sm" data-bact="awardCustom" data-id="${esc(id)}">加分</button></div>
       ${scaredNow() && !(b.items || {}).dingxin ? '<div class="hint">😨 全班受驚中：加分減半（無條件進位）。</div>' : ''}${b.julingActive ? '<div class="hint">✨ 聚靈丹生效中：下一次加分 ×2。</div>' : ''}`;
   } else if (stTab === 'penalty') {
     $('st-penalty').innerHTML = `<div class="hint" style="margin:0 0 10px">靈氣最多扣到目前境界門檻（${r.pts}），不會跌境；單次最多扣 ${cfg.caps.penaltyPtsMax} 靈氣、${cfg.caps.penaltyStonesMax} 靈石；靈石不夠會變成欠債（最多欠 ${cfg.caps.debtMax ?? 50}），之後賺到的先還。原因必填，當天可撤銷。</div>
       <div class="custom-row"><select class="select-input" id="pnKind" style="width:110px;flex:none"><option value="pts">扣靈氣</option><option value="stones">扣靈石</option></select>
         <select class="select-input" id="pnReason">${cfg.penaltyReasons.map(x => `<option>${esc(x)}</option>`).join('')}<option value="__c">自訂…</option></select>
         <input class="field-input" id="pnCustom" placeholder="自訂原因" style="display:none"></div>
-      <div class="reason-grid" style="margin-top:10px">${[1, 3, 5].map(n => `<button class="reason-btn neg" onclick="doPenalty('${id}',${n})"><span>扣 ${n}</span><b>−${n}</b></button>`).join('')}
-        <div class="custom-row" style="margin:0"><input class="field-input" id="pnN" type="number" min="1" placeholder="自訂數量"><button class="btn btn-primary btn-sm" onclick="doPenalty('${id}',+document.getElementById('pnN').value)">扣</button></div></div>`;
+      <div class="reason-grid" style="margin-top:10px">${[1, 3, 5].map(n => `<button class="reason-btn neg" data-bact="doPenalty" data-id="${esc(id)}" data-n="${n}"><span>扣 ${n}</span><b>−${n}</b></button>`).join('')}
+        <div class="custom-row" style="margin:0"><input class="field-input" id="pnN" type="number" min="1" placeholder="自訂數量"><button class="btn btn-primary btn-sm" data-bact="doPenaltyCustom" data-id="${esc(id)}">扣</button></div></div>`;
     $('pnReason').onchange = () => { $('pnCustom').style.display = $('pnReason').value === '__c' ? '' : 'none'; };
   } else if (stTab === 'trial') {
     const pend = trialPending(b), cd = trialCooldownLeft(b, cfg);
     const nt = nxt && nxt.trial ? nxt : null;
     $('st-trial').innerHTML = !nt ? `<div class="trial-box">下一境 ${nxt ? nxt.name : '—'} 不需試煉，靈氣達門檻自動突破。</div>` :
       `<div class="trial-box"><div class="tb-title">⚡ ${nt.name} 突破試煉（第 ${nt.lv} 境）</div><div class="hint" style="margin:0 0 10px">${esc(TRIAL_HINTS[nt.lv] || '')}<br>標準僅供參考，由老師核定。</div>
-       ${!pend ? `<div>靈氣 ${b.pts}/${nt.pts}，尚未達門檻。</div>` : cd > 0 ? `<div>上次未通過，冷卻剩 ${Math.ceil(cd / 86400000)} 天。${(b.items || {}).pojing ? `<button class="btn btn-purple btn-sm" onclick="usePojing('${id}')">用破境丹當場重試（剩 ${b.items.pojing}）</button>` : ''}</div>` :
-       `<div style="display:flex;gap:10px"><button class="btn btn-teal" onclick="trial('${id}',true)">✅ 通過</button><button class="btn btn-ghost" onclick="trial('${id}',false)">❌ 未通過</button></div>`}</div>`;
+       ${!pend ? `<div>靈氣 ${b.pts}/${nt.pts}，尚未達門檻。</div>` : cd > 0 ? `<div>上次未通過，冷卻剩 ${Math.ceil(cd / 86400000)} 天。${(b.items || {}).pojing ? `<button class="btn btn-purple btn-sm" data-bact="usePojing" data-id="${esc(id)}">用破境丹當場重試（剩 ${b.items.pojing}）</button>` : ''}</div>` :
+       `<div style="display:flex;gap:10px"><button class="btn btn-teal" data-bact="trial" data-id="${esc(id)}" data-pass="1">✅ 通過</button><button class="btn btn-ghost" data-bact="trial" data-id="${esc(id)}" data-pass="0">❌ 未通過</button></div>`}</div>`;
   } else if (stTab === 'shop') {
     const own = k => { const s = SHOP_MAP[k]; if (s.kind === 'item') return (b.items || {})[k] ? `持有 ${b.items[k]}` : ''; if (k === 'juling') return b.julingActive ? '生效中' : ''; return ''; };
     const price = k => (cfg.shopPrice || {})[k] ?? SHOP_MAP[k].price;
     $('st-shop').innerHTML = `<div class="hint" style="margin:0 0 10px">購買只在補習班由老師操作；學生可在 QR 頁的衣櫃自己換已擁有的裝扮。持有上限 ${capHoldStones(b.courseCount, cfg)} 靈石。</div>
-      <div class="shop-list">${SHOP.map(s => `<div class="shop-item"><div style="flex:1"><div class="si-name">${s.name}</div><div class="si-desc">${s.desc}</div></div><span class="si-own">${own(s.key)}</span><span class="si-price">💎 ${price(s.key)}</span><button class="btn btn-teal btn-sm" ${(b.stones || 0) < price(s.key) ? 'disabled' : ''} onclick="buy('${id}','${s.key}')">買</button></div>`).join('')}
-      ${cfg.realReward.map((rw, i) => `<div class="shop-item"><div style="flex:1"><div class="si-name">🎁 ${esc(rw.label)}</div><div class="si-desc">現實獎勵，由發放老師兌現</div></div><span class="si-price">💎 ${rw.price}</span><button class="btn btn-purple btn-sm" ${(b.stones || 0) < rw.price ? 'disabled' : ''} onclick="buyReal('${id}',${i})">兌換</button></div>`).join('')}</div>
-      <div class="custom-row" style="margin-top:14px">${!b.swapUsed && b.realm <= cfg.swapFreeMaxRealm ? `<button class="btn btn-ghost btn-sm" onclick="startSwap('${id}','free')">🔁 免費換獸（保留進度，限一次）</button>` : ''}<button class="btn btn-ghost btn-sm" onclick="startSwap('${id}','reset')">♻️ 重新開始換獸（歸零）</button></div>
+      <div class="shop-list">${SHOP.map(s => `<div class="shop-item"><div style="flex:1"><div class="si-name">${s.name}</div><div class="si-desc">${s.desc}</div></div><span class="si-own">${own(s.key)}</span><span class="si-price">💎 ${price(s.key)}</span><button class="btn btn-teal btn-sm" ${(b.stones || 0) < price(s.key) ? 'disabled' : ''} data-bact="buy" data-id="${esc(id)}" data-key="${esc(s.key)}">買</button></div>`).join('')}
+      ${cfg.realReward.map((rw, i) => `<div class="shop-item"><div style="flex:1"><div class="si-name">🎁 ${esc(rw.label)}</div><div class="si-desc">現實獎勵，由發放老師兌現</div></div><span class="si-price">💎 ${rw.price}</span><button class="btn btn-purple btn-sm" ${(b.stones || 0) < rw.price ? 'disabled' : ''} data-bact="buyReal" data-id="${esc(id)}" data-idx="${i}">兌換</button></div>`).join('')}</div>
+      <div class="custom-row" style="margin-top:14px">${!b.swapUsed && b.realm <= cfg.swapFreeMaxRealm ? `<button class="btn btn-ghost btn-sm" data-bact="startSwap" data-id="${esc(id)}" data-mode="free">🔁 免費換獸（保留進度，限一次）</button>` : ''}<button class="btn btn-ghost btn-sm" data-bact="startSwap" data-id="${esc(id)}" data-mode="reset">♻️ 重新開始換獸（歸零）</button></div>
       ${forgeHtml(b)}${decoHtml(b)}`;
   } else if (stTab === 'log') {
     const today = dayKey();
     $('st-log').innerHTML = `<div class="log-list">${openLogs.map(l => {
       const canUndo = !l.undone && dayKey(l.ts) === today && ['pts', 'penalty', 'stones', 'goal'].includes(l.type) && (me.isAdmin || l.by === me.id);
       const d = l.delta ? `<span class="lg-d ${l.delta > 0 ? 'pos' : 'neg'}">${l.delta > 0 ? '+' : ''}${l.delta}</span>` : l.stones ? `<span class="lg-d stone">${l.stones > 0 ? '+' : ''}${l.stones}💎</span>` : '<span class="lg-d">·</span>';
-      return `<div class="log-row ${l.undone ? 'undone' : ''}">${d}<span class="lg-r">${esc(l.reason)}<br><span class="lg-t">${esc(l.byName || '')}${l.className ? ' · ' + esc(l.className) : ''}</span></span><span class="lg-t">${fmtTs(l.ts)}</span>${canUndo ? `<button class="btn btn-ghost btn-sm" onclick="undoLog('${id}','${l._id}')">撤銷</button>` : ''}</div>`;
+      return `<div class="log-row ${l.undone ? 'undone' : ''}">${d}<span class="lg-r">${esc(l.reason)}<br><span class="lg-t">${esc(l.byName || '')}${l.className ? ' · ' + esc(l.className) : ''}</span></span><span class="lg-t">${fmtTs(l.ts)}</span>${canUndo ? `<button class="btn btn-ghost btn-sm" data-bact="undoLog" data-id="${esc(id)}" data-log-id="${esc(l._id)}">撤銷</button>` : ''}</div>`;
     }).join('') || '<div class="empty">還沒有紀錄</div>'}</div>
-      ${me.isAdmin ? `<div class="trial-box" style="margin-top:14px;border-color:rgba(255,107,107,.4)"><div class="tb-title" style="color:var(--red)">🗑 刪除這隻靈獸（主管）</div><div class="hint" style="margin:0 0 8px">用於測試後還原：刪掉靈獸、所有紀錄，並扣回班級本週靈石額度、月報表與任務已發放標記。學生會回到「尚未選獸」，舊 QR 連結失效。</div><button class="btn btn-primary btn-sm" onclick="resetBeast('${id}')">刪除並還原</button></div>
-      <div class="trial-box" style="margin-top:10px"><div class="tb-title">🔗 改綁姓名（主管）</div><div class="hint" style="margin:0 0 8px">班表上的名字打錯或學生改名時用：靈獸、境界、靈石、紀錄全部保留，只換綁定的姓名。</div><button class="btn btn-ghost btn-sm" onclick="relinkBeast('${id}')">改綁到其他姓名</button></div>` : ''}`;
+      ${me.isAdmin ? `<div class="trial-box" style="margin-top:14px;border-color:rgba(255,107,107,.4)"><div class="tb-title" style="color:var(--red)">🗑 刪除這隻靈獸（主管）</div><div class="hint" style="margin:0 0 8px">用於測試後還原：刪掉靈獸、所有紀錄，並扣回班級本週靈石額度、月報表與任務已發放標記。學生會回到「尚未選獸」，舊 QR 連結失效。</div><button class="btn btn-primary btn-sm" data-bact="resetBeast" data-id="${esc(id)}">刪除並還原</button></div>
+      <div class="trial-box" style="margin-top:10px"><div class="tb-title">🔗 改綁姓名（主管）</div><div class="hint" style="margin:0 0 8px">班表上的名字打錯或學生改名時用：靈獸、境界、靈石、紀錄全部保留，只換綁定的姓名。</div><button class="btn btn-ghost btn-sm" data-bact="relinkBeast" data-id="${esc(id)}">改綁到其他姓名</button></div>` : ''}`;
   } else if (stTab === 'qr') {
     const link = beastLink(id);
-    $('st-qr').innerHTML = `<div class="qr-box">${qrSvg(link, 220)}<div class="qr-link">${esc(link)}</div><div class="hint">貼在聯絡簿；掃描只能看靈獸、靈石與紀錄，不能操作。</div><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('${link}').then(()=>showToast('已複製連結'))">複製連結</button></div>`;
+    $('st-qr').innerHTML = `<div class="qr-box">${qrSvg(link, 220)}<div class="qr-link">${esc(link)}</div><div class="hint">貼在聯絡簿；掃描只能看靈獸、靈石與紀錄，不能操作。</div><button class="btn btn-ghost btn-sm" data-bact="copyLink" data-link="${esc(link)}">複製連結</button></div>`;
   }
 }
 window.showToast = showToast;
@@ -815,14 +816,14 @@ window.exportQRs = function () {
   for (const nm of names) {
     const b = beasts[normName(nm)];
     if (!b) { miss.push(nm); continue; }
-    const info = BEAST_MAP[b.beast] || BEASTS[0], r = realmInfo(b.realm), link = beastLink(b._id);
-    const pic = new URL(imgSrc(b.beast, r.stage), location.href).href;
-    cards.push(`<div class="qs-card"><div class="top"><img src="${pic}" onerror="this.style.display='none'"><div><div class="n">${esc(nm)}</div><div class="b">${esc(b.petName || info.name)} · ${esc(r.name)}</div></div></div>${qrSvg(link, 150)}<div class="h">掃描查看我的靈獸</div></div>`);
+    const key = safeBeastKey(b.beast), info = BEAST_MAP[key], r = realmInfo(b.realm), link = beastLink(b._id);
+    const pic = new URL(imgSrc(key, r.stage), location.href).href;
+    cards.push(`<div class="qs-card"><div class="top"><img src="${esc(pic)}" data-hide-on-err="1"><div><div class="n">${esc(nm)}</div><div class="b">${esc(b.petName || info.name)} · ${esc(r.name)}</div></div></div>${qrSvg(link, 150)}<div class="h">掃描查看我的靈獸</div></div>`);
   }
   if (!cards.length) { showToast('這班還沒有學生選靈獸，沒有 QR 可匯出', 'error'); return; }
   let el = $('qrSheet');
   if (!el) { el = document.createElement('div'); el.id = 'qrSheet'; document.body.appendChild(el); }
-  el.innerHTML = `<div class="qs-bar"><button class="btn btn-primary" onclick="print()">🖨 列印 / 存成 PDF</button><button class="btn btn-ghost" onclick="document.body.classList.remove('qr-printing')">✕ 關閉</button><span>${esc(cls.name)}：共 ${cards.length} 張${miss.length ? `；尚未選靈獸（沒有 QR）：${miss.map(esc).join('、')}` : ''}</span></div>
+  el.innerHTML = `<div class="qs-bar"><button class="btn btn-primary" data-bact="printQRs">🖨 列印 / 存成 PDF</button><button class="btn btn-ghost" data-bact="closeQRs">✕ 關閉</button><span>${esc(cls.name)}：共 ${cards.length} 張${miss.length ? `；尚未選靈獸（沒有 QR）：${miss.map(esc).join('、')}` : ''}</span></div>
     <h1>百宏靈獸 · ${esc(cls.name)}</h1><div class="qs-grid">${cards.join('')}</div>`;
   document.body.classList.add('qr-printing'); window.scrollTo(0, 0);
 };
@@ -880,7 +881,7 @@ window.showTab = function (t) {
 window.taskScopeChanged = function () { $('taskStudentPick').style.display = $('taskScope').value === 'students' ? '' : 'none'; };
 function renderTaskPick() {
   if (!cls) return;
-  $('taskStudentPick').innerHTML = (cls.students || []).map(n => `<label><input type="checkbox" value="${esc(n)}" style="display:none" onchange="this.parentNode.classList.toggle('on',this.checked)">${esc(n)}</label>`).join('');
+  $('taskStudentPick').innerHTML = (cls.students || []).map(n => `<label><input type="checkbox" value="${esc(n)}" style="display:none" data-bchg="pickToggle">${esc(n)}</label>`).join('');
   $('taskHint').textContent = `單一任務最多 ${cfg.caps.taskMax} 靈石；每人每週最多入帳 ${cfg.caps.weekStones}×倍率；本班本週總額 ${classBudget()}。`;
 }
 window.createTask = async function () {
@@ -905,10 +906,10 @@ function renderTasks() {
     const k = awardedKey(t);
     const done = n => { const a = (t.awarded || {})[normName(n)] || []; return a.includes(k); };
     const left = targets.filter(n => !done(n));
-    return `<div class="task-card"><div class="task-head"><div class="task-title">${esc(t.title)}</div><span class="task-stones">💎 ${t.stones}</span><span class="task-meta">${{ once: '一次性', daily: '每日', weekly: '每週' }[t.kind]} · ${t.scope === 'students' ? `${t.students.length} 人` : '全班'}${t.deadline ? ' · 期限 ' + t.deadline : ''} · ${esc(t.teacherName)}</span>
-      ${(me.isAdmin || t.teacherId === me.id) ? `<button class="btn btn-ghost btn-sm" onclick="deleteTask('${t._id}')">刪除</button>` : ''}</div>
-      <div class="pick-list" style="margin-top:8px">${targets.map(n => `<label class="${done(n) ? 'done' : ''}"><input type="checkbox" value="${esc(n)}" style="display:none" ${done(n) ? 'disabled' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)">${esc(n)}${done(n) ? ' ✓' : ''}</label>`).join('')}</div>
-      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="this.closest('.task-card').querySelectorAll('input:not(:disabled)').forEach(i=>{i.checked=true;i.parentNode.classList.add('on')})">全選未發</button><button class="btn btn-teal btn-sm" onclick="awardTask('${t._id}',this.closest('.task-card'))">發放靈石給勾選的學生</button><span class="task-meta" style="align-self:center">未發 ${left.length} 人</span></div></div>`;
+    return `<div class="task-card"><div class="task-head"><div class="task-title">${esc(t.title)}</div><span class="task-stones">💎 ${t.stones}</span><span class="task-meta">${{ once: '一次性', daily: '每日', weekly: '每週' }[t.kind]} · ${t.scope === 'students' ? `${t.students.length} 人` : '全班'}${t.deadline ? ' · 期限 ' + esc(t.deadline) : ''} · ${esc(t.teacherName)}</span>
+      ${(me.isAdmin || t.teacherId === me.id) ? `<button class="btn btn-ghost btn-sm" data-bact="deleteTask" data-id="${esc(t._id)}">刪除</button>` : ''}</div>
+      <div class="pick-list" style="margin-top:8px">${targets.map(n => `<label class="${done(n) ? 'done' : ''}"><input type="checkbox" value="${esc(n)}" style="display:none" ${done(n) ? 'disabled' : ''} data-bchg="pickToggle">${esc(n)}${done(n) ? ' ✓' : ''}</label>`).join('')}</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-ghost btn-sm" data-bact="taskSelectAll">全選未發</button><button class="btn btn-teal btn-sm" data-bact="awardTask" data-id="${esc(t._id)}">發放靈石給勾選的學生</button><span class="task-meta" style="align-self:center">未發 ${left.length} 人</span></div></div>`;
   }).join('') || '<div class="empty">這個班還沒有任務</div>';
 }
 window.awardTask = async function (taskId, card) {
@@ -1089,7 +1090,7 @@ function setMeter(pct, ratio) {
   if (!sw.paused) setFace(ratio >= 1 ? 'loud' : ratio >= .8 ? 'noisy' : 'quiet');
 }
 function flash(kind, main, sub) {
-  const f = $('stFlash'); f.className = 'st-flash ' + kind; f.innerHTML = `<img src="assets/beasts/steward-mood-${kind === 'angry' ? 5 : 4}.png" alt="">${main}<small>${sub}</small>`; void f.offsetWidth; f.classList.add('show');
+  const f = $('stFlash'); f.className = 'st-flash ' + kind; f.innerHTML = `<img src="assets/beasts/steward-mood-${kind === 'angry' ? 5 : 4}.png" alt="">${esc(main)}<small>${esc(sub || '')}</small>`; void f.offsetWidth; f.classList.add('show');
   banner(main, sub, kind === 'angry' ? '#ff6b6b' : '#f6c343');
 }
 
@@ -1104,7 +1105,7 @@ function wheelSegs() {
 }
 function renderWheelRows() {
   $('wheelRows').innerHTML = `<div class="wheel-row"><span class="wr-l">項目</span><span class="wr-l">扣靈石</span><span class="wr-l">比重</span><span></span></div>` + wheelSegs().map(x =>
-    `<div class="wheel-row"><input data-k="label" value="${esc(x.label)}" maxlength="14" onchange="wheelSave()"><input data-k="stones" type="number" min="0" value="${x.stones}" onchange="wheelSave()"><input data-k="weight" type="number" min="0" step="1" value="${x.weight}" onchange="wheelSave()"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove();wheelSave()">✕</button></div>`).join('');
+    `<div class="wheel-row"><input data-k="label" value="${esc(x.label)}" maxlength="14" data-bchg="wheelSave"><input data-k="stones" type="number" min="0" value="${x.stones}" data-bchg="wheelSave"><input data-k="weight" type="number" min="0" step="1" value="${x.weight}" data-bchg="wheelSave"><button class="btn btn-ghost btn-sm" data-bact="removeWheelRow">✕</button></div>`).join('');
 }
 window.wheelSave = function () {
   if (!cls) return;
@@ -1112,7 +1113,7 @@ window.wheelSave = function () {
   if (rows.length < 2) { showToast('轉盤至少要 2 格', 'error'); return; }
   try { const v = JSON.parse(localStorage.getItem('beast.st.' + cls._id) || '{}'); v.wheel = rows; localStorage.setItem('beast.st.' + cls._id, JSON.stringify(v)); } catch (e) { }
 };
-window.wheelAddRow = function () { $('wheelRows').insertAdjacentHTML('beforeend', `<div class="wheel-row"><input data-k="label" placeholder="例：全班朗讀一遍" maxlength="14" onchange="wheelSave()"><input data-k="stones" type="number" min="0" value="0" onchange="wheelSave()"><input data-k="weight" type="number" min="0" value="1" onchange="wheelSave()"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove();wheelSave()">✕</button></div>`); };
+window.wheelAddRow = function () { $('wheelRows').insertAdjacentHTML('beforeend', `<div class="wheel-row"><input data-k="label" placeholder="例：全班朗讀一遍" maxlength="14" data-bchg="wheelSave"><input data-k="stones" type="number" min="0" value="0" data-bchg="wheelSave"><input data-k="weight" type="number" min="0" value="1" data-bchg="wheelSave"><button class="btn btn-ghost btn-sm" data-bact="removeWheelRow">✕</button></div>`); };
 window.wheelReset = function () { if (!cls) return; try { const v = JSON.parse(localStorage.getItem('beast.st.' + cls._id) || '{}'); delete v.wheel; localStorage.setItem('beast.st.' + cls._id, JSON.stringify(v)); } catch (e) { } renderWheelRows(); };
 function drawWheel(segs) {
   const n = segs.length, R = 100, a = 2 * Math.PI / n;
@@ -1212,10 +1213,10 @@ function renderTimers() {
   const box = $('stTimers'); if (!box) return;
   const all = timersState(), now = Date.now();
   if (box.childElementCount !== TIMER_N) box.innerHTML = all.map((t, i) => `<div class="tm-card" id="tm${i}">
-      <input class="tm-label" value="${esc(t.label)}" maxlength="10" onchange="tmLabel(${i},this.value)" title="點一下改名稱">
+      <input class="tm-label" value="${esc(t.label)}" maxlength="10" data-bchg="tmLabel" data-idx="${i}" title="點一下改名稱">
       <div class="tm-time">00:00</div><div class="tm-bar"><div></div></div>
-      <div class="tm-quick">${[5, 10, 15, 20].map(m => `<button onclick="tmSet(${i},${m})">${m} 分</button>`).join('')}</div>
-      <div class="tm-ctrl"><button onclick="tmAdd(${i},-1)" title="少 1 分鐘">-1</button><button class="tm-go" onclick="tmToggle(${i})">▶ 開始</button><button onclick="tmAdd(${i},1)" title="多 1 分鐘">+1</button><button onclick="tmReset(${i})">↺</button></div></div>`).join('');
+      <div class="tm-quick">${[5, 10, 15, 20].map(m => `<button data-bact="tmSet" data-idx="${i}" data-min="${m}">${m} 分</button>`).join('')}</div>
+      <div class="tm-ctrl"><button data-bact="tmAdd" data-idx="${i}" data-min="-1" title="少 1 分鐘">-1</button><button class="tm-go" data-bact="tmToggle" data-idx="${i}">▶ 開始</button><button data-bact="tmAdd" data-idx="${i}" data-min="1" title="多 1 分鐘">+1</button><button data-bact="tmReset" data-idx="${i}">↺</button></div></div>`).join('');
   all.forEach((t, i) => {
     const el = $('tm' + i), left = tmLeft(t, now), running = !!t.endAt && left > 0, done = !!t.endAt && left === 0;
     el.className = 'tm-card' + (done ? ' done' : running ? (left <= 60 ? ' run last' : ' run') : '');
@@ -1306,9 +1307,9 @@ function renderProjector() {
 // 主管：設定、報表；名人堂
 // ══════════════════════════════════════════════════════════════
 function renderConfig() {
-  const row = (list, i, kind) => kind === 'reasons' ? `<div class="cfg-row"><input class="field-input" value="${esc(list[i].label)}" data-k="label"><input class="field-input" type="number" value="${list[i].pts}" data-k="pts"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove()">✕</button></div>`
-    : kind === 'realReward' ? `<div class="cfg-row"><input class="field-input" value="${esc(list[i].label)}" data-k="label"><input class="field-input" type="number" value="${list[i].price}" data-k="price"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove()">✕</button></div>`
-    : `<div class="cfg-row"><input class="field-input" value="${esc(list[i])}" data-k="label"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove()">✕</button></div>`;
+  const row = (list, i, kind) => kind === 'reasons' ? `<div class="cfg-row"><input class="field-input" value="${esc(list[i].label)}" data-k="label"><input class="field-input" type="number" value="${list[i].pts}" data-k="pts"><button class="btn btn-ghost btn-sm" data-bact="removeRow">✕</button></div>`
+    : kind === 'realReward' ? `<div class="cfg-row"><input class="field-input" value="${esc(list[i].label)}" data-k="label"><input class="field-input" type="number" value="${list[i].price}" data-k="price"><button class="btn btn-ghost btn-sm" data-bact="removeRow">✕</button></div>`
+    : `<div class="cfg-row"><input class="field-input" value="${esc(list[i])}" data-k="label"><button class="btn btn-ghost btn-sm" data-bact="removeRow">✕</button></div>`;
   $('cfgReasons').innerHTML = cfg.reasons.map((_, i) => row(cfg.reasons, i, 'reasons')).join('');
   $('cfgPenalty').innerHTML = cfg.penaltyReasons.map((_, i) => row(cfg.penaltyReasons, i, 'penaltyReasons')).join('');
   $('cfgReal').innerHTML = cfg.realReward.map((_, i) => row(cfg.realReward, i, 'realReward')).join('');
@@ -1325,7 +1326,7 @@ function renderConfig() {
 }
 window.cfgAddRow = function (kind) {
   const el = $({ reasons: 'cfgReasons', penaltyReasons: 'cfgPenalty', realReward: 'cfgReal' }[kind]);
-  el.insertAdjacentHTML('beforeend', kind === 'penaltyReasons' ? `<div class="cfg-row"><input class="field-input" data-k="label" placeholder="原因"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove()">✕</button></div>` : `<div class="cfg-row"><input class="field-input" data-k="label" placeholder="名稱"><input class="field-input" type="number" data-k="${kind === 'reasons' ? 'pts' : 'price'}" placeholder="數"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove()">✕</button></div>`);
+  el.insertAdjacentHTML('beforeend', kind === 'penaltyReasons' ? `<div class="cfg-row"><input class="field-input" data-k="label" placeholder="原因"><button class="btn btn-ghost btn-sm" data-bact="removeRow">✕</button></div>` : `<div class="cfg-row"><input class="field-input" data-k="label" placeholder="名稱"><input class="field-input" type="number" data-k="${kind === 'reasons' ? 'pts' : 'price'}" placeholder="數"><button class="btn btn-ghost btn-sm" data-bact="removeRow">✕</button></div>`);
 };
 window.saveConfig = async function () {
   const rows = (id, f) => [...$(id).querySelectorAll('.cfg-row')].map(r => f(k => r.querySelector(`[data-k="${k}"]`)?.value)).filter(Boolean);
@@ -1377,7 +1378,10 @@ async function loadHall() {
   const snap = await getDocs(query(collection(db, 'beasts'), where('hall', '==', true))).catch(() => null);
   if (revision !== viewRevision) return;
   const list = (snap?.docs || []).map(d => ({ _id: d.id, ...d.data() }));
-  $('hallGrid').innerHTML = list.length ? list.map(b => `<div class="beast-card stage-4 ${decoClasses(b)}" style="--c:${BEAST_MAP[b.beast]?.color}">${img(b)}<div class="beast-name">${esc(b.name)}</div><div class="beast-pet">${esc(b.petName || BEAST_MAP[b.beast]?.name)} · ${BEAST_MAP[b.beast]?.ultimate}</div><div class="beast-realm trial">大羅金仙</div></div>`).join('') : '<div class="empty">尚無人登頂</div>';
+  $('hallGrid').innerHTML = list.length ? list.map(b => {
+    const info = BEAST_MAP[safeBeastKey(b.beast)];
+    return `<div class="beast-card stage-4 ${decoClasses(b)}" style="--c:${info.color}">${img(b)}<div class="beast-name">${esc(b.name)}</div><div class="beast-pet">${esc(b.petName || info.name)} · ${info.ultimate}</div><div class="beast-realm trial">大羅金仙</div></div>`;
+  }).join('') : '<div class="empty">尚無人登頂</div>';
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1400,15 +1404,15 @@ function renderActBar() {
   const who = list.length === 1 ? esc(list[0].name) : `${list.length} 人`;
   const keepPen = $('actPenReason')?.value, keepKind = $('actPenKind')?.value;
   const favs = favReasons().map(x => x.label);
-  const btn = (x) => `<button class="act-btn up" onclick="actAward(${cfg.reasons.indexOf(x)})"><span>${esc(x.label)}</span><b>+${x.pts}</b></button>`;
+  const btn = (x) => `<button class="act-btn up" data-bact="actAward" data-idx="${cfg.reasons.indexOf(x)}"><span>${esc(x.label)}</span><b>+${x.pts}</b></button>`;
   bar.innerHTML = `<div class="act-row"><span class="act-who">✓ ${who}</span>
       ${favReasons().map(btn).join('')}
-      <button class="btn btn-ghost btn-sm" onclick="toggleActMore()">${actMore ? '收起 ▴' : '更多 ▾'}</button>
-      <span style="flex:1"></span>${list.length === 1 ? '<button class="btn btn-ghost btn-sm" onclick="selDetail()">📋 詳細／商店</button>' : ''}<button class="btn btn-ghost btn-sm" onclick="selClear()">取消</button></div>
-    ${actMore ? `<div class="act-row act-more">${cfg.reasons.map((x, i) => `<span class="act-fav"><button class="act-btn up" onclick="actAward(${i})"><span>${esc(x.label)}</span><b>+${x.pts}</b></button><button class="star ${favs.includes(x.label) ? 'on' : ''}" onclick="toggleFav(${i})" title="設為常用（最多 4 個）">${favs.includes(x.label) ? '★' : '☆'}</button></span>`).join('')}</div>` : ''}
+      <button class="btn btn-ghost btn-sm" data-bact="toggleActMore">${actMore ? '收起 ▴' : '更多 ▾'}</button>
+      <span style="flex:1"></span>${list.length === 1 ? '<button class="btn btn-ghost btn-sm" data-bact="selDetail">📋 詳細／商店</button>' : ''}<button class="btn btn-ghost btn-sm" data-bact="selClear">取消</button></div>
+    ${actMore ? `<div class="act-row act-more">${cfg.reasons.map((x, i) => `<span class="act-fav"><button class="act-btn up" data-bact="actAward" data-idx="${i}"><span>${esc(x.label)}</span><b>+${x.pts}</b></button><button class="star ${favs.includes(x.label) ? 'on' : ''}" data-bact="toggleFav" data-idx="${i}" title="設為常用（最多 4 個）">${favs.includes(x.label) ? '★' : '☆'}</button></span>`).join('')}</div>` : ''}
     <div class="act-row"><select class="select-input" id="actPenKind"><option value="pts">扣靈氣</option><option value="stones">扣靈石</option></select>
       <select class="select-input" id="actPenReason">${cfg.penaltyReasons.map(x => `<option>${esc(x)}</option>`).join('')}</select>
-      ${[1, 2, 3].map(n => `<button class="act-btn neg" onclick="actPenalty(${n})"><span>扣</span><b>−${n}</b></button>`).join('')}
+      ${[1, 2, 3].map(n => `<button class="act-btn neg" data-bact="actPenalty" data-n="${n}"><span>扣</span><b>−${n}</b></button>`).join('')}
       <span class="act-note">扣分只會顯示在老師這邊，不會在上課畫面上演出</span></div>`;
   if (keepPen) $('actPenReason').value = keepPen; if (keepKind) $('actPenKind').value = keepKind;
   bar.classList.add('show');
@@ -1487,7 +1491,7 @@ function countdownChips(max = 9) { return activeCountdowns().slice(0, max).map(c
 window.openCountdown = function () { if (!cls) return; renderCdList(); $('cdOv').classList.add('show'); };
 function renderCdList() {
   const list = (classState.countdowns || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-  $('cdList').innerHTML = list.map(c => { const d = daysTo(c.date); return `<div class="cd-row"><span>${esc(c.label)}<br><small style="color:var(--muted)">${c.date}・${d < 0 ? '已過' : d === 0 ? '今天' : `還有 ${d} 天`}</small></span><button class="btn btn-ghost btn-sm" onclick="delCountdown('${c.id}')">刪除</button></div>`; }).join('') || '<div class="empty">還沒有倒數日</div>';
+  $('cdList').innerHTML = list.map(c => { const d = daysTo(c.date); return `<div class="cd-row"><span>${esc(c.label)}<br><small style="color:var(--muted)">${esc(c.date)}・${d < 0 ? '已過' : d === 0 ? '今天' : `還有 ${d} 天`}</small></span><button class="btn btn-ghost btn-sm" data-bact="delCountdown" data-id="${esc(c.id)}">刪除</button></div>`; }).join('') || '<div class="empty">還沒有倒數日</div>';
 }
 async function saveCountdowns(list) { await setDoc(doc(db, 'beastClass', cls._id), { countdowns: list, updatedAt: Date.now() }, { merge: true }); classState.countdowns = list; renderCdList(); renderClassBar(); }
 window.addCountdown = async function () {
@@ -1506,10 +1510,10 @@ function drawNames() { return (cls?.students || []).slice(); }
 window.drawResetPool = function () { drawPool = drawNames(); drawPick = null; $('drawAward').style.display = 'none'; setDrawStage(null, '準備好了嗎？'); };
 window.openDraw = function () { if (!cls) { showToast('請先選班級', 'error'); return; } if (!drawPool) drawPool = drawNames(); setDrawStage(null, '準備好了嗎？'); $('drawAward').style.display = 'none'; $('drawOv').classList.add('show'); };
 function setDrawStage(name, label, state = '') {
-  const b = name ? beasts[normName(name)] : null, info = b ? (BEAST_MAP[b.beast] || BEASTS[0]) : null;
+  const b = name ? beasts[normName(name)] : null, key = b ? safeBeastKey(b.beast) : null, info = key ? BEAST_MAP[key] : null;
   const st = $('drawStage'); st.className = 'draw-stage ' + state; st.style.setProperty('--c', info ? info.color : '#56ccb2');
   const left = $('drawNoRepeat').checked ? `剩 ${drawPool.length} / ${drawNames().length} 人可抽` : `共 ${drawNames().length} 人`;
-  st.innerHTML = `${b ? `<img src="${imgSrc(b.beast, stageOf(b.realm))}" onerror="this.onerror=null;this.src='${imgFallback(b.beast, stageOf(b.realm))}'" alt="">` : `<div class="dr-egg">${name ? '🥚' : '🎲'}</div>`}
+  st.innerHTML = `${b ? `<img src="${esc(imgSrc(key, stageOf(b.realm)))}" data-fallback-src="${esc(imgFallback(key, stageOf(b.realm)))}" alt="">` : `<div class="dr-egg">${name ? '🥚' : '🎲'}</div>`}
     <div class="dr-name">${esc(name || label)}</div><div class="dr-sub">${b && state === 'landed' ? `${esc(b.petName || info.name)}・${realmInfo(b.realm).name}` : left}</div>`;
 }
 window.doDraw = function () {
@@ -1665,7 +1669,7 @@ window.redeemGift = async function () {
   hideLoading(); showToast(`🎁 ${ok} 人收到靈石${part ? `（${part} 人達上限只拿到部分）` : ''}`);
 };
 window.cfgAddGift = function (g = {}) {
-  $('cfgGifts').insertAdjacentHTML('beforeend', `<div class="cfg-row"><input class="field-input" data-k="code" placeholder="代碼，例 XMAS2026" value="${esc(g.code || '')}"><input class="field-input" type="number" data-k="stones" placeholder="靈石" value="${g.stones ?? ''}" style="max-width:90px"><input class="field-input" type="date" data-k="until" value="${esc(g.until || '')}" style="max-width:160px" title="期限（含當天）"><input class="field-input" data-k="note" placeholder="說明（選填）" value="${esc(g.note || '')}"><button class="btn btn-ghost btn-sm" onclick="this.parentNode.remove()">✕</button></div>`);
+  $('cfgGifts').insertAdjacentHTML('beforeend', `<div class="cfg-row"><input class="field-input" data-k="code" placeholder="代碼，例 XMAS2026" value="${esc(g.code || '')}"><input class="field-input" type="number" data-k="stones" placeholder="靈石" value="${g.stones ?? ''}" style="max-width:90px"><input class="field-input" type="date" data-k="until" value="${esc(g.until || '')}" style="max-width:160px" title="期限（含當天）"><input class="field-input" data-k="note" placeholder="說明（選填）" value="${esc(g.note || '')}"><button class="btn btn-ghost btn-sm" data-bact="removeRow">✕</button></div>`);
 };
 
 // ══════════════════════════════════════════════════════════════
@@ -1740,9 +1744,9 @@ function renderSeatBar() {
   bar.style.display = '';
   $('seatBtn').textContent = '✕ 不存離開';
   bar.innerHTML = `<b>🪑 排座位</b><span>點一位，再點另一位（或空位）就會交換</span>
-    <span>欄 <button class="btn btn-ghost btn-sm" onclick="seatResize(-1,0)">−</button> ${seatsDraft.cols} <button class="btn btn-ghost btn-sm" onclick="seatResize(1,0)">＋</button></span>
-    <span>排 <button class="btn btn-ghost btn-sm" onclick="seatResize(0,-1)">−</button> ${seatsDraft.rows} <button class="btn btn-ghost btn-sm" onclick="seatResize(0,1)">＋</button></span>
-    <span style="flex:1"></span>${classState.seats ? '<button class="btn btn-ghost btn-sm" onclick="seatClear()">取消座位表</button>' : ''}<button class="btn btn-teal btn-sm" onclick="seatSave()">💾 儲存</button>`;
+    <span>欄 <button class="btn btn-ghost btn-sm" data-bact="seatResize" data-dc="-1" data-dr="0">−</button> ${seatsDraft.cols} <button class="btn btn-ghost btn-sm" data-bact="seatResize" data-dc="1" data-dr="0">＋</button></span>
+    <span>排 <button class="btn btn-ghost btn-sm" data-bact="seatResize" data-dc="0" data-dr="-1">−</button> ${seatsDraft.rows} <button class="btn btn-ghost btn-sm" data-bact="seatResize" data-dc="0" data-dr="1">＋</button></span>
+    <span style="flex:1"></span>${classState.seats ? '<button class="btn btn-ghost btn-sm" data-bact="seatClear">取消座位表</button>' : ''}<button class="btn btn-teal btn-sm" data-bact="seatSave">💾 儲存</button>`;
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1751,7 +1755,7 @@ function renderSeatBar() {
 const GROUP_N = 6;
 window.openGroups = function () {
   if (!cls) return;
-  $('grpList').innerHTML = (cls.students || []).map(n => { const k = normName(n), g = groupOf(k); return `<div class="grp-row"><span>${esc(n)}</span>${[0, 1, 2, 3, 4, 5, 6].map(i => `<button class="grp-pick ${i ? 'g' + i : ''} ${g === i ? 'on' : ''}" onclick="setGroup('${esc(k)}',${i})">${i || '—'}</button>`).join('')}</div>`; }).join('');
+  $('grpList').innerHTML = (cls.students || []).map(n => { const k = normName(n), g = groupOf(k); return `<div class="grp-row"><span>${esc(n)}</span>${[0, 1, 2, 3, 4, 5, 6].map(i => `<button class="grp-pick ${i ? 'g' + i : ''} ${g === i ? 'on' : ''}" data-bact="setGroup" data-key="${esc(k)}" data-grp="${i}">${i || '—'}</button>`).join('')}</div>`; }).join('');
   $('grpOv').classList.add('show');
 };
 window.setGroup = async function (k, g) {
@@ -1762,7 +1766,7 @@ window.setGroup = async function (k, g) {
 function renderGroupBtns() {
   const box = $('grpBtns'); if (!box || !cls) return;
   const gs = [...new Set(Object.values(classState.groups || {}))].sort();
-  box.innerHTML = gs.map(g => `<button class="btn btn-ghost btn-sm grp-sel g${g}" onclick="selGroup(${g})">第 ${g} 組</button>`).join('');
+  box.innerHTML = gs.map(g => `<button class="btn btn-ghost btn-sm grp-sel g${g}" data-bact="selGroup" data-grp="${g}">第 ${g} 組</button>`).join('');
 }
 window.selGroup = function (g) {
   const ids = (cls.students || []).filter(n => groupOf(normName(n)) === g).map(n => beasts[normName(n)]?._id).filter(Boolean);
@@ -1802,7 +1806,7 @@ window.saveFormation = async function () {
 // 全螢幕大橫幅（不論有沒有開上課畫面都顯示）
 let _bigT = null;
 function bigBanner(main, sub, color) {
-  const b = $('bigBanner'); b.innerHTML = `${main}<small>${esc(sub || '')}</small>`; b.style.setProperty('--c', color || '#fff');
+  const b = $('bigBanner'); b.innerHTML = `${esc(main)}<small>${esc(sub || '')}</small>`; b.style.setProperty('--c', color || '#fff');
   b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); clearTimeout(_bigT); _bigT = setTimeout(() => b.classList.remove('show'), 4200);
 }
 
@@ -1817,12 +1821,15 @@ function renderRail() {
   const mine = sw.on;   // 這台裝置正在聽
   $('railSteward').innerHTML = `<div class="rail-t">🔔 護山管家</div><div class="rs-row"><img src="assets/beasts/steward-mood-${mood}.png" alt=""><div><div class="rs-txt">${txt}</div>
     ${mine ? `<div class="rs-meter"><div id="railMeter"></div></div>` : ''}</div></div>
-    <div class="rs-btns"><button class="btn btn-ghost btn-sm" onclick="toggleSteward()">${mine ? '關閉' : st.on ? '在這台開啟' : '開啟'}</button>${mine ? `<button class="btn btn-ghost btn-sm" onclick="pauseSteward()">${sw.paused ? '▶ 繼續' : '☕ 暫停'}</button>` : ''}<button class="btn btn-ghost btn-sm" onclick="resetStrikes()">🔄 歸零</button></div>`;
+    <div class="rs-btns"><button class="btn btn-ghost btn-sm" data-bact="toggleSteward">${mine ? '關閉' : st.on ? '在這台開啟' : '開啟'}</button>${mine ? `<button class="btn btn-ghost btn-sm" data-bact="pauseSteward">${sw.paused ? '▶ 繼續' : '☕ 暫停'}</button>` : ''}<button class="btn btn-ghost btn-sm" data-bact="resetStrikes">🔄 歸零</button></div>`;
   // 本週之星（靈氣最多）、進步最多（比上週多最多）
   const rows = (cls.students || []).map(n => beasts[normName(n)]).filter(Boolean).map(b => ({ b, ...weekStats(b) }));
   const top = rows.filter(r => r.cur > 0).sort((a, b) => b.cur - a.cur).slice(0, 3);
   const up = rows.map(r => ({ ...r, d: r.cur - r.prev })).filter(r => r.d > 0 && r.prev > 0).sort((a, b) => b.d - a.d).slice(0, 3);
-  const li = (r, v) => `<div class="star-row"><img src="${imgSrc(r.b.beast, stageOf(r.b.realm))}" onerror="this.onerror=null;this.src='${imgFallback(r.b.beast, stageOf(r.b.realm))}'" alt=""><span>${esc(r.b.name)}</span><b>${v}</b></div>`;
+  const li = (r, v) => {
+    const key = safeBeastKey(r.b.beast), stg = stageOf(r.b.realm);
+    return `<div class="star-row"><img src="${esc(imgSrc(key, stg))}" data-fallback-src="${esc(imgFallback(key, stg))}" alt=""><span>${esc(r.b.name)}</span><b>${v}</b></div>`;
+  };
   $('railStars').innerHTML = `<div class="rail-t">⭐ 本週之星</div>${top.map((r, i) => li(r, `${['🥇', '🥈', '🥉'][i]} +${r.cur}`)).join('') || '<div class="rail-empty">本週還沒有人加分</div>'}
     <div class="rail-t" style="margin-top:10px">📈 進步最多</div>${up.map(r => li(r, `比上週 +${r.d}`)).join('') || '<div class="rail-empty">要有上週的紀錄才比得出來</div>'}`;
 }
@@ -1869,7 +1876,7 @@ window.openReport = async function () {
     out.push({ n, text });
   }
   window.__rep = out;
-  $('repList').innerHTML = out.map((x, i) => `<div class="rep-item"><textarea class="field-input" id="rep${i}" rows="4">${esc(x.text)}</textarea><button class="btn btn-ghost btn-sm" onclick="copyRep(${i})">📋 複製</button></div>`).join('') || '<div class="empty">這班還沒有靈獸</div>';
+  $('repList').innerHTML = out.map((x, i) => `<div class="rep-item"><textarea class="field-input" id="rep${i}" rows="4">${esc(x.text)}</textarea><button class="btn btn-ghost btn-sm" data-bact="copyRep" data-idx="${i}">📋 複製</button></div>`).join('') || '<div class="empty">這班還沒有靈獸</div>';
 };
 window.copyRep = function (i) { const t = $('rep' + i).value; navigator.clipboard?.writeText(t).then(() => showToast('已複製，貼到 LINE 給家長')).catch(() => { $('rep' + i).select(); document.execCommand('copy'); showToast('已複製'); }); };
 window.copyRepAll = function () { const t = (window.__rep || []).map((_, i) => $('rep' + i).value).join('\n\n'); navigator.clipboard?.writeText(t).then(() => showToast('全部已複製')).catch(() => showToast('複製失敗，請逐一複製', 'error')); };
@@ -1927,7 +1934,7 @@ function offlineQueue(op, quiet) {
   const q = oqLoad(); q.push({ ...op, classId: cls._id, at: Date.now(), by: me.id }); oqSave(q);
   // 畫面先給回饋（加分照樣跳；扣分只在老師畫面）
   for (const sc of ['#beastGrid', '#pjGrid']) {
-    const el = document.querySelector(`${sc} [data-id="${op.id}"]`); if (!el) continue;
+    const el = [...document.querySelectorAll(`${sc} [data-id]`)].find(x => x.dataset.id === op.id); if (!el) continue;
     if (op.k === 'award') { cardFx(el, 'up', Object.values(beasts).find(b => b._id === op.id) || {}); float(el, `+${op.pts} ⏳`, '', '離線暫存'); }
     else if (sc === '#beastGrid') float(el, `−${op.n} ⏳`, 'neg', '離線暫存');
   }
@@ -1955,3 +1962,99 @@ async function oqFlush() {
 window.addEventListener('online', () => { renderClassBar(); setTimeout(oqFlush, 800); });
 window.addEventListener('offline', () => { renderClassBar(); showToast('📴 網路斷了：加扣分會先存在這台裝置', 'error'); });
 setInterval(oqFlush, 20000);
+
+// ══════════════════════════════════════════════════════════════
+// 動態產生 UI 的事件委派（避免內聯 onclick / onchange / onerror 拼接風險）
+// ══════════════════════════════════════════════════════════════
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-bact]');
+  if (!el || el.disabled) return;
+  const act = el.dataset.bact;
+  switch (act) {
+    case 'toggleGoal': window.toggleGoal(); break;
+    case 'openFormation': window.openFormation(); break;
+    case 'selQuiet': window.selQuiet(); break;
+    case 'eggTap': window.eggTap(el.dataset.name); break;
+    case 'cardTap': window.cardTap(el.dataset.id); break;
+    case 'quickAward': e.stopPropagation(); window.quickAward(el.dataset.id); break;
+    case 'seatTap': window.seatTap(el.dataset.seat); break;
+    case 'pickBeast': window.pickBeast(el.dataset.key); break;
+    case 'equipDeco': window.equipDeco(el.dataset.id, el.dataset.cat, el.dataset.deco || ''); break;
+    case 'buyDeco': window.buyDeco(el.dataset.id, el.dataset.deco); break;
+    case 'forgeUp': window.forgeUp(el.dataset.id); break;
+    case 'awardReason': {
+      const r = cfg.reasons[+el.dataset.idx];
+      if (r) window.award(el.dataset.id, r.pts, r.label);
+      break;
+    }
+    case 'awardCustom': window.award(el.dataset.id, +$('awPts').value, $('awReason').value.trim()); break;
+    case 'doPenalty': window.doPenalty(el.dataset.id, +el.dataset.n); break;
+    case 'doPenaltyCustom': window.doPenalty(el.dataset.id, +$('pnN').value); break;
+    case 'usePojing': window.usePojing(el.dataset.id); break;
+    case 'trial': window.trial(el.dataset.id, el.dataset.pass === '1'); break;
+    case 'buy': window.buy(el.dataset.id, el.dataset.key); break;
+    case 'buyReal': window.buyReal(el.dataset.id, +el.dataset.idx); break;
+    case 'startSwap': window.startSwap(el.dataset.id, el.dataset.mode); break;
+    case 'undoLog': window.undoLog(el.dataset.id, el.dataset.logId); break;
+    case 'resetBeast': window.resetBeast(el.dataset.id); break;
+    case 'relinkBeast': window.relinkBeast(el.dataset.id); break;
+    case 'copyLink':
+      navigator.clipboard?.writeText(el.dataset.link || '').then(() => showToast('已複製連結')).catch(() => showToast('複製失敗', 'error'));
+      break;
+    case 'printQRs': window.print(); break;
+    case 'closeQRs': document.body.classList.remove('qr-printing'); break;
+    case 'deleteTask': window.deleteTask(el.dataset.id); break;
+    case 'taskSelectAll':
+      el.closest('.task-card')?.querySelectorAll('input:not(:disabled)').forEach(i => { i.checked = true; i.parentNode.classList.add('on'); });
+      break;
+    case 'awardTask': window.awardTask(el.dataset.id, el.closest('.task-card')); break;
+    case 'removeWheelRow': el.parentNode?.remove(); window.wheelSave(); break;
+    case 'tmSet': window.tmSet(+el.dataset.idx, +el.dataset.min); break;
+    case 'tmAdd': window.tmAdd(+el.dataset.idx, +el.dataset.min); break;
+    case 'tmToggle': window.tmToggle(+el.dataset.idx); break;
+    case 'tmReset': window.tmReset(+el.dataset.idx); break;
+    case 'removeRow': el.parentNode?.remove(); break;
+    case 'actAward': window.actAward(+el.dataset.idx); break;
+    case 'toggleActMore': window.toggleActMore(); break;
+    case 'selDetail': window.selDetail(); break;
+    case 'selClear': window.selClear(); break;
+    case 'toggleFav': window.toggleFav(+el.dataset.idx); break;
+    case 'actPenalty': window.actPenalty(+el.dataset.n); break;
+    case 'delCountdown': window.delCountdown(el.dataset.id); break;
+    case 'seatResize': window.seatResize(+el.dataset.dc, +el.dataset.dr); break;
+    case 'seatClear': window.seatClear(); break;
+    case 'seatSave': window.seatSave(); break;
+    case 'setGroup': window.setGroup(el.dataset.key, +el.dataset.grp); break;
+    case 'selGroup': window.selGroup(+el.dataset.grp); break;
+    case 'toggleSteward': window.toggleSteward(); break;
+    case 'pauseSteward': window.pauseSteward(); break;
+    case 'resetStrikes': window.resetStrikes(); break;
+    case 'copyRep': window.copyRep(+el.dataset.idx); break;
+  }
+});
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-bchg]');
+  if (!el) return;
+  switch (el.dataset.bchg) {
+    case 'pickToggle': el.parentNode?.classList.toggle('on', el.checked); break;
+    case 'wheelSave': window.wheelSave(); break;
+    case 'tmLabel': window.tmLabel(+el.dataset.idx, el.value); break;
+  }
+});
+document.addEventListener('error', e => {
+  const im = e.target;
+  if (!(im instanceof HTMLImageElement)) return;
+  if (im.dataset.hideOnErr) { delete im.dataset.hideOnErr; im.style.display = 'none'; return; }
+  if (im.dataset.fallbackFx) {
+    const next = im.dataset.fallbackFx;
+    delete im.dataset.fallbackFx;
+    im.classList.add('fx');
+    im.src = next;
+    return;
+  }
+  if (im.dataset.fallbackSrc) {
+    const next = im.dataset.fallbackSrc;
+    delete im.dataset.fallbackSrc;
+    im.src = next;
+  }
+}, true);

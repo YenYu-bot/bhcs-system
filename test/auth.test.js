@@ -17,13 +17,22 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   includes(await toast(), '備援主管帳號已建立');
   eq(Object.values((await t.store()).admins).map(a => a.email), ['boss@example.com'], 'admins doc');
 
-  // 老師登入 → 提醒（不強迫）
+  // 舊系統搬遷 UI 與函式已移除
+  eq(await page.locator('#migLog').count(), 0, 'legacy migration log removed');
+  eq(await page.evaluate(() => typeof window.runMigration), 'undefined', 'runMigration removed');
+
+  // 老師登入 → 提醒（不強迫，保留稍後再說、無不再提醒）
   await t.logout();
   await page.fill('#loginUser', 'bhcst0091'); await page.fill('#loginPass', '123456');
   await page.click('#loginPage button:has-text("登入")'); await page.waitForTimeout(400);
   ok(await visible('#forcePassModal'), 'reminder shown');
+  eq(await page.locator('#forcePassModal button:has-text("不再提醒")').count(), 0, 'no permanent dismiss button');
+  eq(await page.locator('#forcePassModal button:has-text("稍後再說")').count(), 1, 'later button kept');
   await page.click('text=稍後再說'); await page.waitForTimeout(200);
   ok(!(await visible('#forcePassModal')) && await visible('#appPage'), 'dismissed, page usable');
+  eq(Object.values((await t.store()).teachers)[0].mustChangePassword, true, 'mustChangePassword remains true after later');
+  await page.evaluate(() => window.dismissPasswordReminder(true)); await page.waitForTimeout(100);
+  eq(Object.values((await t.store()).teachers)[0].mustChangePassword, true, 'dismissPasswordReminder never clears flag');
   ok(await visible('#staffLeaveEntry'), 'staff leave link shown in teacher view');
   const leaveLink=page.locator('#staffLeaveEntry');
   eq(await leaveLink.getAttribute('href'), 'https://bhcs-leave.web.app/', 'fixed destination without credentials or query');
@@ -43,6 +52,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await t.logout();
   await page.fill('#loginUser', 'bhcst0091'); await page.fill('#loginPass', '123456');
   await page.click('#loginPage button:has-text("登入")'); await page.waitForTimeout(400);
+  ok(await visible('#forcePassModal'), 'reminder shown again on next login');
   await page.fill('#forcePass1', 'mynewpass9'); await page.fill('#forcePass2', 'mynewpass9'); await page.click('text=設定新密碼'); await page.waitForTimeout(400);
   includes(await toast(), '密碼已更新');
   eq(Object.values((await t.store()).teachers)[0].mustChangePassword, false, 'flag cleared');

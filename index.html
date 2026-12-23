@@ -389,8 +389,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261223-photo-cap30"></script>
-<script type="module" src="js/contacts.js?v=20261223-photo-cap30"></script>
+<script type="module" src="js/app.js?v=20261223-pr-b"></script>
+<script type="module" src="js/contacts.js?v=20261223-pr-b"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -458,8 +458,7 @@
     <input class="field-input" type="password" id="forcePass1" placeholder="新密碼（至少 6 碼）" style="margin-bottom:10px" autocomplete="new-password">
     <input class="field-input" type="password" id="forcePass2" placeholder="再輸入一次" style="margin-bottom:12px" autocomplete="new-password" onkeydown="if(event.key==='Enter')submitForcePassword()">
     <div class="modal-actions">
-      <button class="btn btn-ghost" style="flex:1" onclick="dismissPasswordReminder(false)">稍後再說</button>
-      <button class="btn btn-ghost" style="flex:1" onclick="dismissPasswordReminder(true)">不再提醒</button>
+      <button class="btn btn-ghost" style="flex:1" onclick="dismissPasswordReminder()">稍後再說</button>
       <button class="btn btn-teal" style="flex:1;padding:10px" onclick="submitForcePassword()">設定新密碼</button>
     </div>
   </div>
@@ -1073,24 +1072,6 @@
         <div id="backupAdminList" style="margin-top:10px"></div>
       </div>
 
-      <!-- Migration from legacy project -->
-      <div style="background:var(--surface);border:1px solid rgba(168,85,247,.3);border-left:3px solid var(--purple);border-radius:var(--radius);padding:18px;margin-top:24px;">
-        <div style="font-size:15px;font-weight:700;color:var(--purple);margin-bottom:6px;">🔁 從舊系統搬遷資料</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.6">
-          從舊專案 <b>bhcs-journal</b> 把老師帳號、班級、日誌、課表、停課、任務與封存全部複製過來（文件 ID 保持不變）。
-          舊帳號不會帶密碼，所有搬過來的老師會使用下方設定的初始密碼，登入後請自行按「改密碼」。可重複執行，已存在的老師帳號會跳過。
-        </div>
-        <div class="form-grid">
-          <div><label class="field-label">老師初始密碼</label><input class="form-input" type="text" id="migInitPass" placeholder="至少6碼，例：bhcs2026"></div>
-          <div style="display:flex;flex-direction:column;gap:8px;justify-content:flex-end;font-size:13px">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="migTeachers" checked style="accent-color:var(--purple)"> 老師帳號</label>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="migData" checked style="accent-color:var(--purple)"> 班級／日誌／課表／停課／任務／封存</label>
-          </div>
-        </div>
-        <button class="btn btn-purple" style="margin-top:14px;padding:10px 24px;" onclick="runMigration()">🔁 開始搬遷</button>
-        <pre id="migLog" style="display:none;margin-top:12px;background:var(--surface3);border-radius:10px;padding:12px;font-size:12px;max-height:260px;overflow:auto;white-space:pre-wrap;color:var(--muted)"></pre>
-      </div>
-
       <!-- Danger zone -->
       <div style="background:var(--surface);border:1px solid rgba(255,209,102,.3);border-left:3px solid var(--yellow);border-radius:var(--radius);padding:18px;margin-top:24px;">
         <div style="font-size:15px;font-weight:700;color:var(--yellow);margin-bottom:6px;">📦 資料封存</div>
@@ -1101,6 +1082,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261223-photo-cap30"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261223-pr-b"></script>
 </body>
 </html>

@@ -14,8 +14,6 @@
    - Firestore Database → 規則：把 [`firestore.rules`](firestore.rules) 全文貼上 → 發布。
 2. **GitHub Pages**：repo Settings → Pages → Source 選 `main` / root → 等網址生效（`https://yenyu-bot.github.io/bhcs-system/`）。
 3. 開啟網站 → 登入頁下方「首次使用？建立主管帳號」→ 設定主管密碼（帳號固定 `admin`）。
-4. 主管登入 → ⚙️ 帳號管理 → 「🔁 從舊系統搬遷資料」→ 填老師初始密碼 → 開始搬遷。
-   搬完後舊專案 `bhcs-journal` 的規則請改成全鎖（`allow read, write: if false;`）。
 
 ## 帳號制度
 
@@ -26,7 +24,7 @@
 | `logins/{userId}` | `{ authEmail, uid }`，登入前查帳號用，規則只開單筆 get |
 | `admins/{uid}` | 備援主管帳號（真實 Email 建立），可在登入頁直接用 Email 登入、忘記密碼可收重設信 |
 
-- 老師／主管登入後可按「🔑 改密碼」。主管新增／重設／搬遷的老師帳號登入時會「提醒」改密碼（`teachers.mustChangePassword`，不強迫，可稍後再說或不再提醒）；帳號管理有「提醒全部老師改密碼」。
+- 老師／主管登入後可按「🔑 改密碼」。主管新增／重設的老師帳號登入時會「提醒」改密碼（`teachers.mustChangePassword`，不強迫，可按「稍後再說」，改完密碼後即不再提醒）；帳號管理有「提醒全部老師改密碼」。
 - 主管密碼忘了：用備援主管帳號（帳號管理 → 備援主管帳號）登入，或登入頁「忘記密碼？」寄重設信到該 Email。主要帳號 `admin@bhcs.local` 收不到信。
 - 主管「重設密碼」會為該老師換一個新的 Auth 使用者（前端無法改別人的密碼）；舊登入因失去 `teachers` 文件而失效。想清掉舊使用者可到 Firebase 主控台 Authentication 刪除。
 - 刪除老師只刪 `teachers` / `logins` 文件，Auth 使用者同樣失效。
@@ -108,7 +106,6 @@ node test/contacts-admin.test.js                          # 單一檔
 - `journal`：班級、填日誌、歷史、停課申請、主管所有日誌
 - `contacts-teacher` / `contacts-admin`：電訪表老師端與主管端全部流程
 - `period`：電訪週期與跨年
-- `migration`：舊系統搬遷
 - `pdf-import`：真實點名表 PDF，需要把 PDF 放到 `test/fixtures/roster.pdf`（含個資，已 gitignore）；沒有會自動略過。連不到 CDN 的環境可設 `PDFJS_DIR=<pdfjs-dist/build>` 用本機 pdf.js。
 
 **GitHub Actions 有兩套自動檢查**：Browser tests 跑瀏覽器回歸並檢查靜態資源版本；Firestore 規則工作使用 Emulator 和合成資料。測試通過不會自動發布 Firebase 規則。
