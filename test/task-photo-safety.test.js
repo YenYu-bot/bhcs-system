@@ -16,7 +16,7 @@ const { launch } = require('./helpers');
 
     await t.setupAdmin();
     await t.addTeacher('合成老師甲', 'photo_t1');
-    await t.seed(([jpeg, png, webp]) => {
+    await page.evaluate(([jpeg, png, webp]) => {
       window.__store.tasks = {
         t1: { title: '抽查照片安全測試', desc: '合成任務', status: 'open', minPhotos: 1, assignees: ['photo_t1'], createdAt: 1000 }
       };
