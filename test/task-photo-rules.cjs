@@ -52,6 +52,8 @@ const { doc, setDoc, updateDoc } = require('firebase/firestore');
       photos: [{ kind: 'doc', id: 'ok_jpeg' }, { kind: 'doc', id: 'ok_png' }],
       status: 'submitted', updatedAt: 20
     }));
+    const twentyNine = Array.from({ length: 29 }, (_, i) => ({ kind: 'doc', id: 'n_' + i }));
+    await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_29'), { ...baseSub, photos: twentyNine }));
     const thirty = Array.from({ length: 30 }, (_, i) => ({ kind: 'doc', id: 'p_' + i }));
     await assertSucceeds(setDoc(doc(t1, 'taskSubs', 'sub_30'), { ...baseSub, photos: thirty }));
     const twenty = Array.from({ length: 20 }, (_, i) => ({ kind: 'doc', id: 'q_' + i }));

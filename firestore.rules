@@ -680,31 +680,38 @@ service cloud.firestore {
         && d.data.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$');
     }
     function validTaskPhotoRef(p) {
-      return p is map && p.size() == 2
-        && p.get('kind', '') == 'doc'
-        && p.get('id', '').matches('^[A-Za-z0-9_-]{1,128}$');
+      return p.size() == 2 && (p.kind + ':' + p.id).matches('^doc:[A-Za-z0-9_-]{1,128}$');
     }
-    function validTaskPhotoList(arr, n) {
-      return n <= 30
-        && (n <= 0  || validTaskPhotoRef(arr[0]))  && (n <= 1  || validTaskPhotoRef(arr[1]))
-        && (n <= 2  || validTaskPhotoRef(arr[2]))  && (n <= 3  || validTaskPhotoRef(arr[3]))
-        && (n <= 4  || validTaskPhotoRef(arr[4]))  && (n <= 5  || validTaskPhotoRef(arr[5]))
-        && (n <= 6  || validTaskPhotoRef(arr[6]))  && (n <= 7  || validTaskPhotoRef(arr[7]))
-        && (n <= 8  || validTaskPhotoRef(arr[8]))  && (n <= 9  || validTaskPhotoRef(arr[9]))
-        && (n <= 10 || validTaskPhotoRef(arr[10])) && (n <= 11 || validTaskPhotoRef(arr[11]))
-        && (n <= 12 || validTaskPhotoRef(arr[12])) && (n <= 13 || validTaskPhotoRef(arr[13]))
-        && (n <= 14 || validTaskPhotoRef(arr[14])) && (n <= 15 || validTaskPhotoRef(arr[15]))
-        && (n <= 16 || validTaskPhotoRef(arr[16])) && (n <= 17 || validTaskPhotoRef(arr[17]))
-        && (n <= 18 || validTaskPhotoRef(arr[18])) && (n <= 19 || validTaskPhotoRef(arr[19]))
-        && (n <= 20 || validTaskPhotoRef(arr[20])) && (n <= 21 || validTaskPhotoRef(arr[21]))
-        && (n <= 22 || validTaskPhotoRef(arr[22])) && (n <= 23 || validTaskPhotoRef(arr[23]))
-        && (n <= 24 || validTaskPhotoRef(arr[24])) && (n <= 25 || validTaskPhotoRef(arr[25]))
-        && (n <= 26 || validTaskPhotoRef(arr[26])) && (n <= 27 || validTaskPhotoRef(arr[27]))
-        && (n <= 28 || validTaskPhotoRef(arr[28])) && (n <= 29 || validTaskPhotoRef(arr[29]));
+    function validTaskPhotoRange(a, n, b) {
+      return (n <= b || validTaskPhotoRef(a[b]))
+        && (n <= b + 1 || validTaskPhotoRef(a[b + 1]))
+        && (n <= b + 2 || validTaskPhotoRef(a[b + 2]))
+        && (n <= b + 3 || validTaskPhotoRef(a[b + 3]))
+        && (n <= b + 4 || validTaskPhotoRef(a[b + 4]))
+        && (n <= b + 5 || validTaskPhotoRef(a[b + 5]))
+        && (n <= b + 6 || validTaskPhotoRef(a[b + 6]))
+        && (n <= b + 7 || validTaskPhotoRef(a[b + 7]))
+        && (n <= b + 8 || validTaskPhotoRef(a[b + 8]))
+        && (n <= b + 9 || validTaskPhotoRef(a[b + 9]));
+    }
+    function validTaskPhoto0(a) {
+      return validTaskPhotoRef(a[0]) && validTaskPhotoRef(a[1]) && validTaskPhotoRef(a[2]) && validTaskPhotoRef(a[3]) && validTaskPhotoRef(a[4])
+        && validTaskPhotoRef(a[5]) && validTaskPhotoRef(a[6]) && validTaskPhotoRef(a[7]) && validTaskPhotoRef(a[8]) && validTaskPhotoRef(a[9]);
+    }
+    function validTaskPhoto1(a) {
+      return validTaskPhotoRef(a[10]) && validTaskPhotoRef(a[11]) && validTaskPhotoRef(a[12]) && validTaskPhotoRef(a[13]) && validTaskPhotoRef(a[14])
+        && validTaskPhotoRef(a[15]) && validTaskPhotoRef(a[16]) && validTaskPhotoRef(a[17]) && validTaskPhotoRef(a[18]) && validTaskPhotoRef(a[19]);
+    }
+    function validTaskPhoto2(a) {
+      return validTaskPhotoRef(a[20]) && validTaskPhotoRef(a[21]) && validTaskPhotoRef(a[22]) && validTaskPhotoRef(a[23]) && validTaskPhotoRef(a[24])
+        && validTaskPhotoRef(a[25]) && validTaskPhotoRef(a[26]) && validTaskPhotoRef(a[27]) && validTaskPhotoRef(a[28]) && validTaskPhotoRef(a[29]);
     }
     function validTaskSubPhotos(d) {
-      let arr = d.get('photos', []);
-      return arr is list && validTaskPhotoList(arr, arr.size());
+      let a = d.get('photos', []);
+      return a is list && a.size() <= 30
+        && (a.size() >= 10 ? validTaskPhoto0(a) : validTaskPhotoRange(a, a.size(), 0))
+        && (a.size() <= 10 || (a.size() >= 20 ? validTaskPhoto1(a) : validTaskPhotoRange(a, a.size(), 10)))
+        && (a.size() <= 20 || (a.size() == 30 ? validTaskPhoto2(a) : validTaskPhotoRange(a, a.size(), 20)));
     }
     match /taskSubs/{id} {
       allow read: if isStaff();
