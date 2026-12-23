@@ -4572,17 +4572,21 @@ function compressImage(file, maxEdge = PHOTO_MAX_EDGE, quality = PHOTO_QUALITY) 
   });
 }
 
+const SAFE_TASK_PHOTO_DATA_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+
+function safeTaskPhotoSrc(p) {
+  if (!p || p.kind !== 'doc' || typeof p.id !== 'string' || !p.id) return '';
+  const raw = taskPhotoCache[p.id];
+  return typeof raw === 'string' && SAFE_TASK_PHOTO_DATA_RE.test(raw) ? raw : '';
+}
+
 // ── 工具：上傳單張照片，回傳 photo ref ──
 async function uploadPhoto(dataUrl, meta) {
+  if (typeof dataUrl !== 'string' || !SAFE_TASK_PHOTO_DATA_RE.test(dataUrl)) {
+    throw new Error('照片格式不符');
+  }
   if (PHOTO_BACKEND === 'cloudinary') {
-    if (!CLOUDINARY_CLOUD || !CLOUDINARY_PRESET) throw new Error('尚未設定 Cloudinary');
-    const fd = new FormData();
-    fd.append('file', dataUrl);
-    fd.append('upload_preset', CLOUDINARY_PRESET);
-    const r = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/image/upload`, { method:'POST', body:fd });
-    const j = await r.json();
-    if (!j.secure_url) throw new Error(j.error?.message || '雲端上傳失敗');
-    return { kind:'url', url:j.secure_url };
+    throw new Error('不支援外部照片來源');
   }
   const ref = await addDoc(collection(db, 'taskPhotos'), { ...meta, data:dataUrl, createdAt:Date.now() });
   taskPhotoCache[ref.id] = dataUrl;
@@ -4591,9 +4595,7 @@ async function uploadPhoto(dataUrl, meta) {
 
 // ── 工具：取得照片可顯示的 src ──
 async function resolvePhotoSrc(p) {
-  if (p.kind === 'url') return p.url;
-  if (taskPhotoCache[p.id]) return taskPhotoCache[p.id];
-  return null;   // 需由 loadTaskPhotos() 批次載入
+  return safeTaskPhotoSrc(p) || null;   // 僅允許 Firestore doc 的 data:image/(jpeg|png|webp);base64,...；kind:'url' 一律拒絕
 }
 
 async function loadTaskPhotos(taskId) {
@@ -4790,10 +4792,9 @@ window.renderTeacherTasks = async function() {
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;padding-bottom:8px">
             ${(s.photos||[]).map(p => {
-              const src = p.kind==='url' ? p.url : (taskPhotoCache[p.id]||'');
-              const key = p.kind==='url' ? p.url : p.id;
+              const src = safeTaskPhotoSrc(p);
               return src
-                ? `<img src="${esc(src)}" ${journalAction('click','openPhotoView',p.kind,key)} style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:zoom-in">`
+                ? `<img src="${esc(src)}" ${journalAction('click','openPhotoView','doc',p.id)} style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:zoom-in">`
                 : '';
             }).join('')}
           </div>${s.reviewNote ? `<div style="font-size:12px;color:var(--red);padding-bottom:6px">主管備註：${esc(s.reviewNote)}</div>` : ''}`;
@@ -5292,10 +5293,9 @@ function renderTaskDetail(t, allSubs, box) {
         ${s.note ? `<div style="font-size:13px;color:var(--muted);margin-bottom:10px">備註：${esc(s.note)}</div>` : ''}
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
           ${(s.photos||[]).map(p => {
-            const src = p.kind==='url' ? p.url : (taskPhotoCache[p.id]||'');
-            const key = p.kind==='url' ? p.url : p.id;
+            const src = safeTaskPhotoSrc(p);
             return src
-              ? `<img src="${esc(src)}" ${journalAction('click','openPhotoView',p.kind,key)} title="點擊放大" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in">`
+              ? `<img src="${esc(src)}" ${journalAction('click','openPhotoView','doc',p.id)} title="點擊放大" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in">`
               : `<div style="width:96px;height:96px;border-radius:8px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)">載入失敗</div>`;
           }).join('') || '<span style="font-size:12px;color:var(--muted)">無照片</span>'}
         </div>
@@ -5871,8 +5871,16 @@ window.deleteClosure = async function(id) {
 };
 
 window.openPhotoView = function(kind, key) {
-  const src = kind === 'url' ? key : (taskPhotoCache[key] || '');
-  if (!src) { showToast('照片尚未載入完成，請稍候再試', 'error'); return; }
+  if (kind !== 'doc' || typeof key !== 'string' || !key) {
+    showToast('不支援的照片來源，已阻擋開啟', 'error');
+    return;
+  }
+  const raw = taskPhotoCache[key] || '';
+  if (!raw) { showToast('照片尚未載入完成，請稍候再試', 'error'); return; }
+  if (!SAFE_TASK_PHOTO_DATA_RE.test(raw)) {
+    showToast('照片格式不符，已阻擋開啟', 'error');
+    return;
+  }
 
   let ov = document.getElementById('photoLightbox');
   if (!ov) {
@@ -5884,19 +5892,34 @@ window.openPhotoView = function(kind, key) {
     document.body.appendChild(ov);
   }
 
-  ov.innerHTML = `
-    <img src="${esc(src)}" style="max-width:100%;max-height:84vh;object-fit:contain;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,.6);cursor:default">
-    <button onclick="closePhotoView()" aria-label="關閉"
-      style="position:absolute;top:18px;right:22px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer;line-height:1;">✕</button>
-    <a href="${esc(src)}" download="作業抽查.jpg"
-      style="position:absolute;bottom:24px;left:50%;transform:translateX(-50%);background:rgba(255,255,255,.15);color:#fff;text-decoration:none;border-radius:20px;padding:9px 22px;font-size:13px;font-weight:700;">⬇️ 下載原圖</a>`;
+  const img = document.createElement('img');
+  img.src = raw;
+  img.alt = '作業抽查照片';
+  img.style.cssText = 'max-width:100%;max-height:84vh;object-fit:contain;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,.6);cursor:default';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', '關閉');
+  closeBtn.textContent = '✕';
+  closeBtn.style.cssText = 'position:absolute;top:18px;right:22px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer;line-height:1;';
+  closeBtn.addEventListener('click', closePhotoView);
+
+  const extMatch = raw.match(/^data:image\/(jpeg|png|webp);base64,/);
+  const ext = extMatch && extMatch[1] === 'png' ? 'png' : (extMatch && extMatch[1] === 'webp' ? 'webp' : 'jpg');
+  const dl = document.createElement('a');
+  dl.href = raw;
+  dl.download = '作業抽查.' + ext;
+  dl.textContent = '⬇️ 下載原圖';
+  dl.style.cssText = 'position:absolute;bottom:24px;left:50%;transform:translateX(-50%);background:rgba(255,255,255,.15);color:#fff;text-decoration:none;border-radius:20px;padding:9px 22px;font-size:13px;font-weight:700;';
+
+  ov.replaceChildren(img, closeBtn, dl);
   ov.style.display = 'flex';
   document.body.style.overflow = 'hidden';
 };
 
 window.closePhotoView = function() {
   const ov = document.getElementById('photoLightbox');
-  if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
+  if (ov) { ov.style.display = 'none'; ov.replaceChildren(); }
   document.body.style.overflow = '';
 };
 
