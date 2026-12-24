@@ -16,7 +16,7 @@ const {launch} = require('./helpers');
       };
       window.__store.entries={
         modern:{date:'2026-12-14',classId:'mainClass',className:'國一社',teacherId:A,teacherName:'合成老師舊名',students:['甲','乙','丙','丁','戊'],
-          attendance:{甲:'leave',乙:'absent',丙:'late',丁:'sick',戊:'present'},homework:{甲:'missing',乙:'missing',丙:'partial',丁:'good'}},
+          attendance:{甲:'leave',乙:'absent',丙:'late',丁:'sick',戊:'present'},homework:{甲:'missing',乙:'missing',丙:'partial',丁:'missing'}},
         old:{date:'2026-12-13',classId:'mainClass',className:'國一社會',teacherId:A,teacherName:'合成老師現名',students:['甲','乙'],attendance:{甲:false,乙:true},homework:{甲:false,乙:true}},
         other:{date:'2026-12-13',classId:'otherClass',className:'國一社',teacherId:B,teacherName:'另一位合成老師',students:['他班生'],attendance:{他班生:true},homework:{他班生:'good'}},
         noId:{date:'2026-12-12',className:'國一社',teacherId:A,teacherName:'合成老師現名',students:['舊資料生'],attendance:{舊資料生:true}}
