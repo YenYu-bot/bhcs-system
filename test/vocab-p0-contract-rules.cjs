@@ -17,8 +17,8 @@ const bump=k=>{ counts[section]=counts[section]||{allow:0,deny:0}; counts[sectio
 // REPORT_ALL=1：不在第一個失敗就停，列出每一個和預期不一樣的（給舊規則看缺陷用）
 const REPORT=!!process.env.REPORT_ALL, misses=[];
 const fail=msg=>{ if(REPORT){ misses.push(msg); return; } throw Error(msg); };
-const ok=async (p,label)=>{ try{ await assertSucceeds(p); bump('allow'); }catch(e){ fail(`[${section}] expected ALLOW: ${label} — ${e.message.split('\n')[0]}`); } };
-const no=async (p,label)=>{ try{ await assertFails(p); bump('deny'); }catch(e){ fail(`[${section}] expected DENY: ${label} — ${e.message.split('\n')[0]}`); } };
+const ok=async (p,label)=>{ if(process.env.DEBUG_LABELS) console.log('>> '+label); try{ await assertSucceeds(p); bump('allow'); }catch(e){ fail(`[${section}] expected ALLOW: ${label} — ${e.message.split('\n')[0]}`); } };
+const no=async (p,label)=>{ if(process.env.DEBUG_LABELS) console.log('>> '+label); try{ await assertFails(p); bump('deny'); }catch(e){ fail(`[${section}] expected DENY: ${label} — ${e.message.split('\n')[0]}`); } };
 const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}] ${label}: got ${JSON.stringify(a)}`); } };
 
 (async()=>{
@@ -102,14 +102,17 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     await no(updateDoc(T(t1,'taskAB0001'),{...edit,version:3}),'改任務 version 跳號');
     await no(updateDoc(T(t1,'taskAB0001'),{...edit,repeat:'once'}),'改任務的重複方式');
     await no(updateDoc(T(t1,'taskAB0001'),{...edit,startDate:d1}),'已經開始的任務改開始日');
-    const rev=(t,date,w,prev,o={})=>({...run(t,'taskAB0001',date,w),createdBy:'bhcst0001',revisions:{['v'+prev]:{by:'bhcst0001',at:serverTimestamp(),wasCancelled:false}},...o});
-    const editBatch=(db,runs)=>{ const b=writeBatch(db); b.update(T(db,'taskAB0001'),edit); for(const [id,d] of runs) b.set(RUN(db,id),d); return b.commit(); };
+    // 修訂＝update：spec 換成新的一版、revisions 加一筆（其他欄位不動）
+    const rev=(t,date,w,prev,o={})=>({spec:specOf(t,w),revisions:{['v'+prev]:{by:'bhcst0001',at:serverTimestamp(),wasCancelled:false}},...o});
+    const editBatch=(db,runs)=>{ const b=writeBatch(db); b.update(T(db,'taskAB0001'),edit); for(const [id,d] of runs) b.update(RUN(db,id),d); return b.commit(); };
     await no(editBatch(t1,[[rT,rev(tB,today,wb,1)]]),'改任務時修訂「今天」的實例（已經有人開始）');
     await no(editBatch(t1,[[rY,rev(tB,d1,wb,1)]]),'改任務時修訂「昨天」的實例（逾期待補）');
     await no(editBatch(t1,[[rTm,rev(tB,tomorrow,wb,1,{revisions:{}})]]),'修訂明天的實例但沒有修訂紀錄');
     await no(editBatch(t1,[[rTm,{...rev(tB,tomorrow,wb,1),spec:specOf(tA,wa)}]]),'修訂明天的實例但 spec 還是舊版');
     await no(editBatch(t1,[[rTm,rev(tB,tomorrow,[...wb,'w_cA_cat'],1)]]),'修訂後的字比新的每日字數多');
-    await no(editBatch(t2,[[rTm,rev(tB,tomorrow,wb,1,{createdBy:'bhcst0001'})]]),'乙班老師修訂');
+    await no(editBatch(t2,[[rTm,rev(tB,tomorrow,wb,1,{revisions:{v1:{by:'bhcst0002',at:serverTimestamp(),wasCancelled:false}}})]]),'乙班老師修訂');
+    await no(editBatch(t1,[[rTm,rev(tB,tomorrow,wb,1,{dueDate:day(9)})]]),'修訂時改了日期');
+    await no(editBatch(t1,[[rTm,rev(tB,tomorrow,wb,1,{revisions:{v1:{by:'bhcst0001',at:new Date(),wasCancelled:false}}})]]),'修訂紀錄的時間用裝置的');
     await ok(editBatch(t1,[[rTm,rev(tB,tomorrow,wb,1)],['taskAB0001_'+d2f,rev(tB,d2f,wb,1)]]),'改成 B 單元：任務 v2＋明天、後天的實例修訂成 v2（留 v1 的修訂紀錄）');
     let rToday=await peek('vm_task_runs',rT), rTom=await peek('vm_task_runs',rTm);
     eq([rToday?.spec?.taskVersion,rToday?.spec?.scope?.unitIds,rToday?.spec?.dailyCount,rToday?.spec?.pass?.minAccuracy],[1,['uA'],3,80],'today keeps A');
@@ -132,7 +135,7 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     // 取消過的又用到（改任務 v3）：用修訂恢復，修訂紀錄記 wasCancelled
     const tC={...tB,version:3};
     await ok((()=>{ const b=writeBatch(t1); b.update(T(t1,'taskAB0001'),{version:3,updatedAt:serverTimestamp()});
-      b.set(RUN(t1,'taskAB0001_'+d3f),{...run(tC,'taskAB0001',d3f,wb),revisions:{v1:{by:'bhcst0001',at:serverTimestamp(),wasCancelled:true}}}); return b.commit(); })(),'改任務 v3：恢復取消過的實例（修訂紀錄 wasCancelled）');
+      b.update(RUN(t1,'taskAB0001_'+d3f),{spec:specOf(tC,wb),revisions:{v1:{by:'bhcst0001',at:serverTimestamp(),wasCancelled:true}},cancelled:deleteField()}); return b.commit(); })(),'改任務 v3：恢復取消過的實例（修訂紀錄 wasCancelled）');
     // 今天的實例續做：照 v1 批改（錯題要在 v1 的字裡；門檻 80：首次答對率 60 → 沒達標）
     const started=(await peek('vm_task_progress',rT+'_bhcs00001'))?.startedAt??null;
     const done=(o={})=>({status:'done',startedAt:started,completedAt:serverTimestamp(),firstTryRate:60,wrongIds:['w_cA_cat','w_cA_bat'],late:false,passed:false,fullyDone:false,updatedAt:serverTimestamp(),...o});
@@ -189,7 +192,7 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     await no(updateDoc(P(s1,pid),{fullyDoneAt:serverTimestamp(),updatedAt:serverTimestamp()}),'重設全部完成時間');
     await no(updateDoc(P(t1,pid),{corrected:['w_cA_cat','w_cA_bat','w_cA_hat'],updatedAt:serverTimestamp()}),'老師替學生改訂正');
     const p2=await peek('vm_task_progress',pid);
-    eq([p2?.corrected,p2?.wrongIds,p2?.firstTryRate,p2?.fullyDone,p2?.passed],[['w_cA_cat','w_cA_bat'],['w_cA_cat','w_cA_bat'],60,true,false]);
+    eq([p2?.corrected,p2?.wrongIds,p2?.firstTryRate,p2?.fullyDone,p2?.passed],[['w_cA_cat','w_cA_bat'],['w_cA_cat','w_cA_bat'],60,true,false],'progress after corrections');
     // 完成那一次：要求訂正又有錯題 → fullyDone 一定是 false；不能在完成那一次就帶訂正
     const r5='taskAB0001_'+today;
     await ok(setDoc(P(s5,r5+'_bhcs00005'),prog(r5,'bhcs00005',{status:'inProgress',startedAt:serverTimestamp()})),'bhcs00005 開始');
@@ -307,7 +310,7 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     await no(confirm(t1,L1,{by:'bhcst0001',add:60}),'確認時多加');
     await ok(confirm(t1,L1,{by:'bhcst0001'}),'甲班老師確認一次 → 已確認 30');
     const ov=(await peek('vm_reward_totals','bhcs00001'))||{}, rk1=(await peek('vm_rank','bhcs00001'))||{};
-    eq(rk1.score+ov.total,230,'200 → 230'); eq(rk1.rewardTotal,30);
+    eq(rk1.score+ov.total,230,'200 → 230'); eq(rk1.rewardTotal,30,'rank rewardTotal');
     eq((await peek('vm_users','bhcs00001'))?.score,200,'legacy score not recalculated');
     await no(confirm(t1,L1,{by:'bhcst0001'}),'同一筆確認兩次');
     await no(reject(t1,L1,'bhcst0001'),'駁回已確認的');
@@ -342,7 +345,7 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     const a3A='bhcs00003_a0000000000000031', a3B='bhcs00003_a0000000000000032';
     await ok(setDoc(AT(s3,a3A),att('bhcs00003')),'跨班生甲班證據');
     await ok(setDoc(AT(s3,a3B),att('bhcs00003',{classId:B,courseId:'cB'})),'跨班生乙班證據');
-    await ok(setDoc(L(s3,lid('bhcs00003','L1','c30')),entry('bhcs00003','L1','c30',a3A)),'跨班生甲班待確認');
+    await ok(setDoc(L(s3,lid('bhcs00003','L1','c30')),entry('bhcs00003','L1','c30',a3A,{settingsVersion:2})),'跨班生甲班待確認（甲班 L1 現在是第 2 版）');
     await ok(setDoc(L(s3,lid('bhcs00003','L1','c30',B)),{...entry('bhcs00003','L1','c30',a3B),classId:B}),'跨班生乙班待確認');
     await ok(confirm(t1,lid('bhcs00003','L1','c30'),{by:'bhcst0001'}),'甲班老師確認甲班的');
     await no(confirm(t1,lid('bhcs00003','L1','c30',B),{by:'bhcst0001'}),'甲班老師確認跨班生乙班的');
@@ -358,7 +361,7 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     await no(getDoc(TOT(s1,'bhcs00003')),'同班別人讀總覽'); await no(getDoc(TOT(s1,'bhcs00003_'+A)),'同班別人讀明細');
     await ok(getDoc(TOT(admin,'bhcs00003')),'主管讀總覽'); await ok(getDoc(TOT(admin,'bhcs00003_'+A)),'主管讀明細');
     const ovs=(await peek('vm_reward_totals','bhcs00003'))||{};
-    eq(Object.keys(ovs).sort(),['lastLedgerId','studentId','total','updatedAt'],'overview has no per-class breakdown'); eq(ovs.total,60);
+    eq(Object.keys(ovs).sort(),['lastLedgerId','studentId','total','updatedAt'],'overview has no per-class breakdown'); eq(ovs.total,60,'overview total');
     await ok(getDocs(query(collection(t1,'vm_reward_totals'),where('classId','==',A))),'甲班老師查自己班的明細');
     await no(getDocs(query(collection(t2,'vm_reward_totals'),where('classId','==',A))),'乙班老師查甲班的明細');
     await no(getDocs(query(collection(tE,'vm_reward_totals'),where('classId','==',A))),'未分班老師查明細');

@@ -5,7 +5,7 @@
 const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,writeBatch,runTransaction,serverTimestamp}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,writeBatch,runTransaction,serverTimestamp,increment}=require('firebase/firestore');
 const day=offset=>new Date(Date.now()+(8+24*offset)*3600000).toISOString().slice(0,10);   // 台灣日期
 
 let allows=0, denies=0;
@@ -46,11 +46,15 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     // ── 1. 老師任務 vm_tasks ──
     const task=(o={})=>({classId:A,audience:['*'],scope:{type:'unit',courseId:'cA',unitIds:['u1']},lessonId:'L1',dailyCount:10,
       activities:[{id:'listen',count:10},{id:'spell',count:5}],pass:{minAccuracy:80},startDate:d2,dueDate:tomorrow,
-      requireCorrection:true,reward:true,repeat:'daily',createdBy:'bhcst0001',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...o});
+      requireCorrection:true,reward:true,repeat:'daily',version:1,createdBy:'bhcst0001',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...o});
     const T=(db,id)=>doc(db,'vm_tasks',id), RUN=(db,id)=>doc(db,'vm_task_runs',id), P=(db,id)=>doc(db,'vm_task_progress',id);
-    const run=(taskId,date,o={})=>({taskId,classId:A,date,dueDate:date,audience:['*'],createdBy:'bhcst0001',createdAt:serverTimestamp(),...o});
+    // platform-14：實例建立時凍結任務的那一版（spec，含這一天的字）；TK 記住每個任務現在的內容
+    const TK={}, reg=(id,t)=>(TK[id]=t,t);
+    const specOf=t=>({taskVersion:t.version,scope:t.scope,...(t.lessonId!==undefined?{lessonId:t.lessonId}:{}),dailyCount:t.dailyCount,wordIds:['w1','w2','w3'],
+      activities:t.activities,pass:t.pass,requireCorrection:t.requireCorrection,reward:t.reward});
+    const run=(taskId,date,o={})=>({taskId,classId:A,date,dueDate:date,audience:['*'],createdBy:'bhcst0001',createdAt:serverTimestamp(),spec:specOf(TK[taskId]||task()),...o});
     // 建任務：同一批建好整段日期的每日實例（d2、d1、today、tomorrow）
-    const createDaily=(db,id,t,dates,ro={})=>{ const b=writeBatch(db); b.set(T(db,id),t); for(const d of dates) b.set(RUN(db,id+'_'+d),run(id,d,{audience:t.audience,createdBy:t.createdBy,classId:t.classId,...ro})); return b.commit(); };
+    const createDaily=(db,id,t,dates,ro={})=>{ reg(id,t); const b=writeBatch(db); b.set(T(db,id),t); for(const d of dates) b.set(RUN(db,id+'_'+d),run(id,d,{audience:t.audience,createdBy:t.createdBy,classId:t.classId,...ro})); return b.commit(); };
     await ok(createDaily(t1,'taskDaily1',task(),[d2,d1,today,tomorrow]),'甲班老師建每日任務＋4 天的實例');
     await no(setDoc(T(t2,'taskX0001'),task({createdBy:'bhcst0002'})),'乙班老師替甲班建任務');
     await no(setDoc(T(tE,'taskX0002'),task({createdBy:'bhcst0008'})),'沒分班的老師建任務');
@@ -76,10 +80,12 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await ok(setDoc(T(t1,'taskTwoU1'),task({scope:{type:'unit',courseId:'cA',unitIds:['u1','u2']}})),'一個任務指定兩個單元');
     await ok(setDoc(T(t1,'taskWords1'),task({scope:{type:'words',courseId:'cA',wordIds:['w1','w2']}})),'指定部分單字（不限單元）');
     await no(setDoc(T(t1,'taskX0015'),task({extra:1})),'多出欄位');
-    await ok(setDoc(T(t1,'taskNoRew1'),task({reward:false,lessonId:'L1'})),'不計獎勵的任務');
-    await ok(updateDoc(T(t1,'taskDaily1'),{dueDate:day(3),updatedAt:serverTimestamp()}),'老師延長截止日');
-    await no(updateDoc(T(t1,'taskDaily1'),{classId:B,updatedAt:serverTimestamp()}),'老師把任務改到別班');
-    await no(updateDoc(T(t1,'taskDaily1'),{createdBy:'admin',updatedAt:serverTimestamp()}),'改建立者');
+    await ok(setDoc(T(t1,'taskNoRew1'),reg('taskNoRew1',task({reward:false,lessonId:'L1'}))),'不計獎勵的任務');
+    await no(updateDoc(T(t1,'taskDaily1'),{dueDate:day(3),updatedAt:serverTimestamp()}),'老師改任務但 version 沒加');
+    await ok(updateDoc(T(t1,'taskDaily1'),{dueDate:day(3),version:2,updatedAt:serverTimestamp()}),'老師延長截止日（第 2 版）');
+    reg('taskDaily1',{...TK.taskDaily1,dueDate:day(3),version:2});
+    await no(updateDoc(T(t1,'taskDaily1'),{classId:B,version:3,updatedAt:serverTimestamp()}),'老師把任務改到別班');
+    await no(updateDoc(T(t1,'taskDaily1'),{createdBy:'admin',version:3,updatedAt:serverTimestamp()}),'改建立者');
     await no(updateDoc(T(t2,'taskDaily1'),{dailyCount:5,updatedAt:serverTimestamp()}),'乙班老師改甲班任務');
     await no(updateDoc(T(s1,'taskDaily1'),{dailyCount:5,updatedAt:serverTimestamp()}),'學生改任務');
     await no(deleteDoc(T(t1,'taskNoRew1')),'老師刪任務（逾期補做要歸原任務）');
@@ -124,7 +130,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     // 單次任務：只有開始日一個實例，截止日照任務
     const once=task({repeat:'once',startDate:d3,dueDate:d1});
     await no(createDaily(t1,'taskOnce01',once,[d3,d2]),'單次任務建兩個實例');
-    await ok((()=>{ const b=writeBatch(t1); b.set(T(t1,'taskOnce01'),once); b.set(RUN(t1,'taskOnce01_'+d3),run('taskOnce01',d3,{dueDate:d1})); return b.commit(); })(),'單次任務＋一個實例（截止日＝任務截止日）');
+    await ok((()=>{ reg('taskOnce01',once); const b=writeBatch(t1); b.set(T(t1,'taskOnce01'),once); b.set(RUN(t1,'taskOnce01_'+d3),run('taskOnce01',d3,{dueDate:d1})); return b.commit(); })(),'單次任務＋一個實例（截止日＝任務截止日）');
     await ok(getDoc(RUN(s1,'taskDaily1_'+today)),'學生讀給自己的實例');
     await no(getDoc(RUN(s2,'taskDaily1_'+today)),'別班學生讀實例');
     await no(getDoc(RUN(s1,'taskOnly5_'+today)),'沒被指定的學生讀實例');
@@ -133,8 +139,8 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
 
     // ── 3. 任務進度 vm_task_progress ──
     const runT='taskDaily1_'+today, runY='taskDaily1_'+d1, runTomorrow='taskDaily1_'+tomorrow;
-    const prog=(runId,sid,o={})=>({runId,taskId:runId.split('_')[0],classId:A,studentId:sid,status:'notStarted',updatedAt:serverTimestamp(),...o});
-    const done=(o={})=>({status:'done',startedAt:serverTimestamp(),completedAt:serverTimestamp(),firstTryRate:80,wrongIds:['w3'],late:false,updatedAt:serverTimestamp(),...o});
+    const prog=(runId,sid,o={})=>({runId,taskId:runId.split('_')[0],classId:A,studentId:sid,status:'notStarted',taskVersion:runId.startsWith('taskDaily1_')&&runId>='taskDaily1_'+day(2)?2:1,updatedAt:serverTimestamp(),...o});
+    const done=(o={})=>({status:'done',startedAt:serverTimestamp(),completedAt:serverTimestamp(),firstTryRate:80,wrongIds:['w3'],late:false,passed:true,fullyDone:false,updatedAt:serverTimestamp(),...o});   // 要訂正、錯 w3 → 測驗完成、任務還沒全部完成
     await ok(setDoc(P(s1,runT+'_bhcs00001'),prog(runT,'bhcs00001')),'學生建今天的進度（未開始）');
     await ok(updateDoc(P(s1,runT+'_bhcs00001'),{status:'inProgress',startedAt:serverTimestamp(),updatedAt:serverTimestamp()}),'開始作答');
     const started=(await peek('vm_task_progress',runT+'_bhcs00001')).startedAt;
@@ -148,7 +154,8 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(updateDoc(P(s1,runT+'_bhcs00001'),{wrongIds:[],updatedAt:serverTimestamp()}),'完成後改錯題');
     await no(updateDoc(P(s1,runT+'_bhcs00001'),{status:'inProgress',updatedAt:serverTimestamp()}),'完成後改回進行中');
     await no(updateDoc(P(s1,runT+'_bhcs00001'),{completedAt:serverTimestamp(),updatedAt:serverTimestamp()}),'完成後重設完成時間');
-    await ok(updateDoc(P(s1,runT+'_bhcs00001'),{corrected:['w3'],updatedAt:serverTimestamp()}),'完成後記錄訂正');
+    await no(updateDoc(P(s1,runT+'_bhcs00001'),{corrected:['w3'],updatedAt:serverTimestamp()}),'訂正完錯題卻沒標任務全部完成');
+    await ok(updateDoc(P(s1,runT+'_bhcs00001'),{corrected:['w3'],fullyDone:true,fullyDoneAt:serverTimestamp(),updatedAt:serverTimestamp()}),'完成後記錄訂正（任務全部完成）');
     const p1=await peek('vm_task_progress',runT+'_bhcs00001');
     assert.equal(p1.firstTryRate,80); assert.deepEqual(p1.wrongIds,['w3']); assert.equal(p1.late,false);
     // 逾期補做：昨天的實例今天才做 → 記在昨天的實例、late＝true
@@ -182,7 +189,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
 
     // ── 4. 每課獎勵設定 vm_reward_settings（現行＋版本副本）──
     const S=(db,id)=>doc(db,'vm_reward_settings',id);
-    const setting=(o={})=>({classId:A,lessonId:'L1',version:1,enabled:true,cap:50,conditions:{pass:{points:30,rule:'首次通關',minAccuracy:80},perfect:{points:20,rule:'全對',minAccuracy:100}},updatedBy:'bhcst0001',updatedAt:serverTimestamp(),...o});
+    const setting=(o={})=>({classId:A,lessonId:'L1',version:1,enabled:true,cap:50,conditions:{pass:{points:30,rule:'首次通關',minAccuracy:80},perfect:{points:20,rule:'加碼（8 成）',minAccuracy:80}},updatedBy:'bhcst0001',updatedAt:serverTimestamp(),...o});
     const saveSetting=(db,v,{copy=true,copyOverride={}}={})=>{ const b=writeBatch(db); b.set(S(db,v.classId+'_'+v.lessonId),v); if(copy) b.set(S(db,v.classId+'_'+v.lessonId+'_v'+v.version),{...v,...copyOverride}); return b.commit(); };
     await no(saveSetting(t1,setting(),{copy:false}),'建設定但沒有版本副本');
     await no(saveSetting(t1,setting(),{copyOverride:{cap:500}}),'版本副本內容不一樣');
@@ -200,7 +207,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(setDoc(S(t1,A+'_L1_v1'),setting({cap:500})),'改版本副本');
     await no(saveSetting(t1,setting({cap:40,conditions:{pass:{points:30,rule:'x',minAccuracy:0}}}),{copy:true}),'改設定但版本號沒加');
     await no(saveSetting(t1,setting({version:4})),'改設定跳版本號');
-    await ok(saveSetting(t1,setting({version:2,cap:50,conditions:{pass:{points:30,rule:'首次通關',minAccuracy:80},perfect:{points:20,rule:'全對',minAccuracy:100},speed:{points:5,rule:'限時',minAccuracy:0}}})),'改設定（第 2 版＋副本）');
+    await ok(saveSetting(t1,setting({version:2,cap:50,conditions:{pass:{points:30,rule:'首次通關',minAccuracy:80},perfect:{points:20,rule:'加碼（8 成）',minAccuracy:80},speed:{points:5,rule:'限時',minAccuracy:0}}})),'改設定（第 2 版＋副本）');
     assert.equal((await peek('vm_reward_settings',A+'_L1_v1')).conditions.speed,undefined,'version 1 copy kept unchanged');
     await no(deleteDoc(S(t1,A+'_L1_v1')),'刪版本副本');
     await no(deleteDoc(S(admin,A+'_L1')),'主管刪設定（不刪，留歷史）');
@@ -216,7 +223,15 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     // ── 5. 獎勵帳本 vm_reward_ledger＋已確認累計 vm_reward_totals ──
     const L=(db,id)=>doc(db,'vm_reward_ledger',id), TOT=(db,id)=>doc(db,'vm_reward_totals',id);
     const lid=(sid,lesson,cond)=>sid+'_'+A+'_'+lesson+'_'+cond;
-    const entry=(sid,lesson,cond,o={})=>({studentId:sid,classId:A,lessonId:lesson,conditionId:cond,source:'practice',sourceRef:'practice',settingsVersion:2,amount:30,status:'pending',createdAt:serverTimestamp(),...o});
+    // platform-14：自主練習要有作答證據（vm_practice_attempts）；usedRefs＝[sourceRef]
+    const AT=(db,id)=>doc(db,'vm_practice_attempts',id);
+    const att=(sid,lesson,rate=90)=>({studentId:sid,classId:A,courseId:'cA',unitIds:['u1'],lessonId:lesson,activityId:'listen',questionCount:10,firstTryRate:rate,wrongIds:[],submittedAt:serverTimestamp()});
+    const ev1='bhcs00001_a0000000000000001', ev3='bhcs00001_a0000000000000003', ev5='bhcs00005_a0000000000000005';
+    await ok(setDoc(AT(s1,ev1),att('bhcs00001','L1')),'bhcs00001 L1 作答證據');
+    await ok(setDoc(AT(s1,ev3),att('bhcs00001','L3')),'bhcs00001 L3 作答證據');
+    await ok(setDoc(AT(s5,ev5),att('bhcs00005','L1')),'bhcs00005 L1 作答證據');
+    const evOf=(sid,lesson)=>sid==='bhcs00005'?ev5:lesson==='L3'?ev3:ev1;
+    const entry=(sid,lesson,cond,o={})=>{ const e={studentId:sid,classId:A,lessonId:lesson,conditionId:cond,source:'practice',sourceRef:evOf(sid,lesson),settingsVersion:2,amount:30,status:'pending',createdAt:serverTimestamp(),...o}; return {...e,usedRefs:o.usedRefs||[e.sourceRef]}; };
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass',{amount:40})),'金額比設定多');
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass',{settingsVersion:1})),'用舊版本領');
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass',{status:'confirmed'})),'學生自己建已確認');
@@ -226,6 +241,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(setDoc(L(s1,lid('bhcs00001','L2','pass')),entry('bhcs00001','L2','pass',{settingsVersion:1})),'沒啟用的課');
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')+'x'),entry('bhcs00001','L1','pass')),'id 和欄位對不上');
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass',{source:'practice',sourceRef:runT+'_bhcs00001'})),'自主練習的來源寫成任務進度');
+    await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass',{sourceRef:'practice'})),'自主練習沒有作答證據（舊的 practice）');
     await ok(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass')),'自主練習首次通關 → 待確認 30');
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass',{source:'task',sourceRef:runT+'_bhcs00001'})),'同一個條件再用任務成果領（雙重領取）');
     await no(setDoc(L(s1,lid('bhcs00001','L1','pass')),entry('bhcs00001','L1','pass')),'同一筆再送一次');
@@ -244,12 +260,17 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await ok(setDoc(L(s5,'bhcs00005_'+A+'_L1_pass'),entry('bhcs00005','L1','pass',{source:'task',sourceRef:'taskOnly5_'+today+'_bhcs00005'})),'bhcs00005 用任務成果領 pass');
     await no(setDoc(L(s5,'bhcs00005_'+A+'_L1_pass'),entry('bhcs00005','L1','pass')),'bhcs00005 再用自主練習領同一個條件');
     // 確認：老師把 pending 改成 confirmed，同一次加到累計
+    // platform-14：確認＝同一批寫帳本、這一班的明細 {學號}_{班級}、總覽 {學號}（沒有排名摘要就不寫）；開關 rewardConfirm 要開
     const confirm=(db,id,{add=null,by='bhcst0001',touchTotals=true,status='confirmed'}={})=>runTransaction(db,async tx=>{
-      const e=(await tx.get(L(db,id))).data(), t=await tx.get(TOT(db,e.studentId));
-      const old=t.exists()?t.data():{total:0,byLesson:{}}, key=e.classId+'_'+e.lessonId, amt=add??e.amount;
+      const e=(await tx.get(L(db,id))).data(), ct=TOT(db,e.studentId+'_'+e.classId), t=await tx.get(ct);
+      const old=t.exists()?t.data():{total:0,byLesson:{}}, amt=add??e.amount;
       tx.update(L(db,id),{status,confirmedBy:by,confirmedAt:serverTimestamp()});
-      if(touchTotals) tx.set(TOT(db,e.studentId),{studentId:e.studentId,total:(old.total||0)+amt,byLesson:{...(old.byLesson||{}),[key]:((old.byLesson||{})[key]||0)+amt},lastLedgerId:id,updatedAt:serverTimestamp()});
+      if(touchTotals){
+        tx.set(ct,{studentId:e.studentId,classId:e.classId,total:(old.total||0)+amt,byLesson:{...(old.byLesson||{}),[e.lessonId]:((old.byLesson||{})[e.lessonId]||0)+amt},lastLedgerId:id,updatedAt:serverTimestamp()});
+        tx.set(TOT(db,e.studentId),{studentId:e.studentId,total:increment(amt),lastLedgerId:id,updatedAt:serverTimestamp()},{merge:true});
+      }
     });
+    await seed(db=>setDoc(doc(db,'vm_settings','class_progress_rollout'),{rewardConfirm:true}));
     const pass1=lid('bhcs00001','L1','pass'), perf1=lid('bhcs00001','L1','perfect');
     await no(confirm(s1,pass1,{by:'bhcs00001'}),'學生自己確認');
     await no(confirm(t2,pass1,{by:'bhcst0002'}),'乙班老師確認甲班帳本');
@@ -262,14 +283,14 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(updateDoc(L(t1,pass1),{status:'pending'}),'改回待確認');
     await no(updateDoc(L(t1,pass1),{amount:0}),'老師改金額（回扣）');
     await no(deleteDoc(L(admin,pass1)),'主管刪帳本');
-    let tot=await peek('vm_reward_totals','bhcs00001');
-    assert.equal(tot.total,30); assert.equal(tot.byLesson[A+'_L1'],30);
-    await no(setDoc(TOT(t1,'bhcs00001'),{...tot,total:999,updatedAt:serverTimestamp()}),'老師直接改累計');
-    await no(setDoc(TOT(s1,'bhcs00001'),{...tot,total:0,updatedAt:serverTimestamp()}),'學生把累計歸零');
+    let tot=await peek('vm_reward_totals','bhcs00001_'+A);
+    assert.equal(tot.total,30); assert.equal(tot.byLesson.L1,30); assert.equal((await peek('vm_reward_totals','bhcs00001')).total,30);
+    await no(setDoc(TOT(t1,'bhcs00001_'+A),{...tot,total:999,updatedAt:serverTimestamp()}),'老師直接改累計');
+    await no(setDoc(TOT(s1,'bhcs00001'),{studentId:'bhcs00001',total:0,lastLedgerId:'x',updatedAt:serverTimestamp()}),'學生把累計歸零');
     await no(deleteDoc(TOT(admin,'bhcs00001')),'刪累計');
     await ok(confirm(t1,perf1),'確認任務成果 20（累計 50＝上限）');
-    tot=await peek('vm_reward_totals','bhcs00001');
-    assert.equal(tot.total,50); assert.equal(tot.byLesson[A+'_L1'],50);
+    tot=await peek('vm_reward_totals','bhcs00001_'+A);
+    assert.equal(tot.total,50); assert.equal(tot.byLesson.L1,50);
     // 上限：L3 上限 30、兩個條件各 20 → 第二筆確認會超過上限
     await ok(setDoc(L(s1,lid('bhcs00001','L3','a')),entry('bhcs00001','L3','a',{settingsVersion:1,amount:20})),'L3 a 待確認');
     await ok(setDoc(L(s1,lid('bhcs00001','L3','b')),entry('bhcs00001','L3','b',{settingsVersion:1,amount:20})),'L3 b 待確認');
@@ -277,8 +298,8 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(confirm(t1,lid('bhcs00001','L3','b')),'確認 L3 b 會超過上限 30');
     // 老師調低設定（第 3 版）：已確認的不回扣
     await ok(saveSetting(t1,setting({version:3,cap:10,conditions:{pass:{points:10,rule:'首次通關',minAccuracy:80}}})),'老師把 L1 上限調低到 10（第 3 版）');
-    tot=await peek('vm_reward_totals','bhcs00001');
-    assert.equal(tot.total,70); assert.equal(tot.byLesson[A+'_L1'],50,'confirmed points are not clawed back');
+    tot=await peek('vm_reward_totals','bhcs00001_'+A);
+    assert.equal(tot.total,70); assert.equal(tot.byLesson.L1,50,'confirmed points are not clawed back'); assert.equal((await peek('vm_reward_totals','bhcs00001')).total,70);
     assert.equal((await peek('vm_reward_ledger',pass1)).status,'confirmed');
     await ok(confirm(admin,'bhcs00005_'+A+'_L1_pass',{by:'admin'}),'主管確認 bhcs00005 的 30');
     // 讀取
@@ -290,8 +311,9 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(getDocs(collection(t1,'vm_reward_ledger')),'老師列出全部帳本');
     await ok(getDoc(TOT(s1,'bhcs00001')),'學生讀自己的累計');
     await no(getDoc(TOT(s5,'bhcs00001')),'學生讀別人的累計');
-    await ok(getDoc(TOT(t1,'bhcs00001')),'老師讀自己班學生的累計');
-    await no(getDoc(TOT(t2,'bhcs00001')),'別班老師讀累計');
+    await no(getDoc(TOT(t1,'bhcs00001')),'老師讀學生的總覽（platform-14：只有本人、主管）');
+    await ok(getDoc(TOT(t1,'bhcs00001_'+A)),'老師讀自己班學生這一班的累計');
+    await no(getDoc(TOT(t2,'bhcs00001_'+A)),'別班老師讀累計');
     await no(getDocs(collection(t1,'vm_reward_totals')),'老師列出全部累計');
 
     // ── 6. 讀不存在的文件（transaction 先讀後寫）：只回答「沒有」，誰能問照文件 id ──
