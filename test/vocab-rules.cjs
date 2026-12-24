@@ -38,6 +38,15 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     // 學生：自己的對應、帳號、學習紀錄
     await assertSucceeds(getDoc(doc(stuA,'vm_uids','uidA')));
     await assertFails(getDoc(doc(stuA,'vm_uids','uidB')));
+    // The supervisor may read exact UID mappings (including an absent new UID)
+    // inside a reset transaction; teachers/guests/other students still cannot.
+    await assertSucceeds(getDoc(doc(admin,'vm_uids','uidA')));
+    await assertSucceeds(getDoc(doc(admin,'vm_uids','notYetMapped')));
+    await assertFails(getDoc(doc(teacher,'vm_uids','uidA')));
+    await assertFails(getDoc(doc(teacher,'vm_uids','notYetMapped')));
+    await assertFails(getDoc(doc(guest,'vm_uids','uidA')));
+    await assertFails(getDoc(doc(stuA,'vm_uids','notYetMapped')));
+
     await assertSucceeds(getDoc(doc(stuA,'vm_accounts','bhcs00001')));
     await assertFails(getDoc(doc(stuA,'vm_accounts','bhcs00002')));
     await assertFails(getDocs(collection(stuA,'vm_accounts')));
@@ -226,6 +235,19 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(getDoc(doc(cloud,'vm_accounts','bhcs00001')));
     await assertSucceeds(setDoc(doc(cloud,'vm_users','bhcs0033'),{score:0,known:{}}));
     await assertFails(updateDoc(doc(cloud,'vm_accounts','bhcs0033'),{classes:['高中-高三']}));
+    // Four-document reset preserves the stable student number. Old Auth is
+    // still present but its mapping is gone; only the new UID can use records.
+    const resetCloud=as('uidCloudReset','bhcs0033.rtest@stu.bhcs.local');
+    const reset=writeBatch(admin);
+    reset.update(doc(admin,'vm_accounts','bhcs0033'),{uid:'uidCloudReset',authEmail:'bhcs0033.rtest@stu.bhcs.local',mustChangePassword:true});
+    reset.set(doc(admin,'logins','bhcs0033'),{uid:'uidCloudReset',authEmail:'bhcs0033.rtest@stu.bhcs.local'});
+    reset.set(doc(admin,'vm_uids','uidCloudReset'),{accountId:'bhcs0033',role:'student'});
+    reset.delete(doc(admin,'vm_uids','uidCloud'));
+    await assertSucceeds(reset.commit());
+    await assertFails(getDoc(doc(cloud,'vm_users','bhcs0033')));
+    await assertFails(updateDoc(doc(cloud,'vm_users','bhcs0033'),{score:99}));
+    await assertSucceeds(getDoc(doc(resetCloud,'vm_users','bhcs0033')));
+    await assertFails(getDoc(doc(resetCloud,'vm_users','bhcs00001')));
     // 其他長度不算學號：老師不能用三位數或六位數建立學生
     await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs033'),acct()));
     await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs000004'),acct()));
