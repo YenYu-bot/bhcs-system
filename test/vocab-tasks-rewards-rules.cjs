@@ -44,7 +44,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     });
 
     // ── 1. 老師任務 vm_tasks ──
-    const task=(o={})=>({classId:A,audience:['*'],scope:{type:'unit',courseId:'cA',unitId:'u1'},lessonId:'L1',dailyCount:10,
+    const task=(o={})=>({classId:A,audience:['*'],scope:{type:'unit',courseId:'cA',unitIds:['u1']},lessonId:'L1',dailyCount:10,
       activities:[{id:'listen',count:10},{id:'spell',count:5}],pass:{minAccuracy:80},startDate:d2,dueDate:tomorrow,
       requireCorrection:true,reward:true,repeat:'daily',createdBy:'bhcst0001',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...o});
     const T=(db,id)=>doc(db,'vm_tasks',id), RUN=(db,id)=>doc(db,'vm_task_runs',id), P=(db,id)=>doc(db,'vm_task_progress',id);
@@ -66,7 +66,15 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(setDoc(T(t1,'taskX0012'),task({activities:Array.from({length:11},(_,i)=>({id:'a'+i,count:1}))})),'活動 11 個');
     await no(setDoc(T(t1,'task_bad01'),task()),'任務 id 有底線');
     await no(setDoc(T(t1,'taskX0013'),task({audience:['*','bhcs00001']})),'audience 混了整班和指定學生');
-    await no(setDoc(T(t1,'taskX0014'),task({scope:{type:'words',courseId:'cA',unitId:'u1'}})),'指定單字但沒有 wordIds');
+    await no(setDoc(T(t1,'taskX0014'),task({scope:{type:'words',courseId:'cA',unitIds:['u1']}})),'指定單字但沒有 wordIds');
+    await no(setDoc(T(t1,'taskX0016'),task({scope:{type:'unit',courseId:'cA'}})),'指定單元但沒有 unitIds');
+    await no(setDoc(T(t1,'taskX0017'),task({scope:{type:'unit',courseId:'cA',unitIds:[]}})),'unitIds 是空的');
+    await no(setDoc(T(t1,'taskX0018'),task({scope:{type:'unit',courseId:'cA',unitIds:['u1','u1']}})),'unitIds 重複');
+    await no(setDoc(T(t1,'taskX0019'),task({scope:{type:'unit',courseId:'cA',unitIds:Array.from({length:51},(_,i)=>'u'+i)}})),'unitIds 51 個');
+    await no(setDoc(T(t1,'taskX0020'),task({scope:{type:'course',courseId:'cA',unitIds:['u1']}})),'整門課程又帶 unitIds');
+    await no(setDoc(T(t1,'taskX0021'),task({scope:{type:'unit',courseId:'cA',unitId:'u1'}})),'舊的 unitId（單數）');
+    await ok(setDoc(T(t1,'taskTwoU1'),task({scope:{type:'unit',courseId:'cA',unitIds:['u1','u2']}})),'一個任務指定兩個單元');
+    await ok(setDoc(T(t1,'taskWords1'),task({scope:{type:'words',courseId:'cA',wordIds:['w1','w2']}})),'指定部分單字（不限單元）');
     await no(setDoc(T(t1,'taskX0015'),task({extra:1})),'多出欄位');
     await ok(setDoc(T(t1,'taskNoRew1'),task({reward:false,lessonId:'L1'})),'不計獎勵的任務');
     await ok(updateDoc(T(t1,'taskDaily1'),{dueDate:day(3),updatedAt:serverTimestamp()}),'老師延長截止日');
@@ -174,7 +182,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
 
     // ── 4. 每課獎勵設定 vm_reward_settings（現行＋版本副本）──
     const S=(db,id)=>doc(db,'vm_reward_settings',id);
-    const setting=(o={})=>({classId:A,lessonId:'L1',version:1,enabled:true,cap:50,conditions:{pass:{points:30,rule:'首次通關'},perfect:{points:20,rule:'全對'}},updatedBy:'bhcst0001',updatedAt:serverTimestamp(),...o});
+    const setting=(o={})=>({classId:A,lessonId:'L1',version:1,enabled:true,cap:50,conditions:{pass:{points:30,rule:'首次通關',minAccuracy:80},perfect:{points:20,rule:'全對',minAccuracy:100}},updatedBy:'bhcst0001',updatedAt:serverTimestamp(),...o});
     const saveSetting=(db,v,{copy=true,copyOverride={}}={})=>{ const b=writeBatch(db); b.set(S(db,v.classId+'_'+v.lessonId),v); if(copy) b.set(S(db,v.classId+'_'+v.lessonId+'_v'+v.version),{...v,...copyOverride}); return b.commit(); };
     await no(saveSetting(t1,setting(),{copy:false}),'建設定但沒有版本副本');
     await no(saveSetting(t1,setting(),{copyOverride:{cap:500}}),'版本副本內容不一樣');
@@ -182,19 +190,22 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(saveSetting(t2,setting({updatedBy:'bhcst0002'})),'乙班老師設定甲班');
     await no(saveSetting(s1,setting({updatedBy:'bhcs00001'})),'學生設定');
     await no(saveSetting(t1,setting({cap:20})),'條件點數超過上限');
-    await no(saveSetting(t1,setting({cap:1001,conditions:{pass:{points:30,rule:'x'}}})),'上限 1001');
-    await no(saveSetting(t1,setting({conditions:Object.fromEntries([1,2,3,4,5,6].map(i=>['c'+i,{points:1,rule:'x'}]))})),'6 個條件');
+    await no(saveSetting(t1,setting({cap:1001,conditions:{pass:{points:30,rule:'x',minAccuracy:0}}})),'上限 1001');
+    await no(saveSetting(t1,setting({conditions:{pass:{points:30,rule:'x'}}})),'條件沒有 minAccuracy');
+    await no(saveSetting(t1,setting({conditions:{pass:{points:30,rule:'x',minAccuracy:101}}})),'minAccuracy 101');
+    await no(saveSetting(t1,setting({conditions:{pass:{points:30,rule:'x',minAccuracy:0.8}}})),'minAccuracy 寫成小數');
+    await no(saveSetting(t1,setting({conditions:Object.fromEntries([1,2,3,4,5,6].map(i=>['c'+i,{points:1,rule:'x',minAccuracy:0}]))})),'6 個條件');
     await no(saveSetting(t1,setting({lessonId:'v1'})),'課 id 長得像版本號');
     await ok(saveSetting(t1,setting()),'甲班老師建 L1 獎勵設定（第 1 版＋副本）');
     await no(setDoc(S(t1,A+'_L1_v1'),setting({cap:500})),'改版本副本');
-    await no(saveSetting(t1,setting({cap:40,conditions:{pass:{points:30,rule:'x'}}}),{copy:true}),'改設定但版本號沒加');
+    await no(saveSetting(t1,setting({cap:40,conditions:{pass:{points:30,rule:'x',minAccuracy:0}}}),{copy:true}),'改設定但版本號沒加');
     await no(saveSetting(t1,setting({version:4})),'改設定跳版本號');
-    await ok(saveSetting(t1,setting({version:2,cap:50,conditions:{pass:{points:30,rule:'首次通關'},perfect:{points:20,rule:'全對'},speed:{points:5,rule:'限時'}}})),'改設定（第 2 版＋副本）');
+    await ok(saveSetting(t1,setting({version:2,cap:50,conditions:{pass:{points:30,rule:'首次通關',minAccuracy:80},perfect:{points:20,rule:'全對',minAccuracy:100},speed:{points:5,rule:'限時',minAccuracy:0}}})),'改設定（第 2 版＋副本）');
     assert.equal((await peek('vm_reward_settings',A+'_L1_v1')).conditions.speed,undefined,'version 1 copy kept unchanged');
     await no(deleteDoc(S(t1,A+'_L1_v1')),'刪版本副本');
     await no(deleteDoc(S(admin,A+'_L1')),'主管刪設定（不刪，留歷史）');
     await ok(saveSetting(t1,setting({lessonId:'L2',enabled:false})),'L2 設定（沒啟用）');
-    await ok(saveSetting(t1,setting({lessonId:'L3',cap:30,conditions:{a:{points:20,rule:'x'},b:{points:20,rule:'y'}}})),'L3 設定（上限 30、兩個條件各 20）');
+    await ok(saveSetting(t1,setting({lessonId:'L3',cap:30,conditions:{a:{points:20,rule:'x',minAccuracy:0},b:{points:20,rule:'y',minAccuracy:0}}})),'L3 設定（上限 30、兩個條件各 20）');
     await ok(getDoc(S(s1,A+'_L1')),'甲班學生讀獎勵設定');
     await ok(getDoc(S(s1,A+'_L1_v1')),'甲班學生讀舊版本');
     await no(getDoc(S(s2,A+'_L1')),'乙班學生讀甲班設定');
@@ -265,7 +276,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await ok(confirm(t1,lid('bhcs00001','L3','a')),'確認 L3 a（20）');
     await no(confirm(t1,lid('bhcs00001','L3','b')),'確認 L3 b 會超過上限 30');
     // 老師調低設定（第 3 版）：已確認的不回扣
-    await ok(saveSetting(t1,setting({version:3,cap:10,conditions:{pass:{points:10,rule:'首次通關'}}})),'老師把 L1 上限調低到 10（第 3 版）');
+    await ok(saveSetting(t1,setting({version:3,cap:10,conditions:{pass:{points:10,rule:'首次通關',minAccuracy:80}}})),'老師把 L1 上限調低到 10（第 3 版）');
     tot=await peek('vm_reward_totals','bhcs00001');
     assert.equal(tot.total,70); assert.equal(tot.byLesson[A+'_L1'],50,'confirmed points are not clawed back');
     assert.equal((await peek('vm_reward_ledger',pass1)).status,'confirmed');
@@ -282,6 +293,21 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await ok(getDoc(TOT(t1,'bhcs00001')),'老師讀自己班學生的累計');
     await no(getDoc(TOT(t2,'bhcs00001')),'別班老師讀累計');
     await no(getDocs(collection(t1,'vm_reward_totals')),'老師列出全部累計');
+
+    // ── 6. 讀不存在的文件（transaction 先讀後寫）：只回答「沒有」，誰能問照文件 id ──
+    await ok(getDoc(T(t1,'taskNope0001')),'有班的老師讀不存在的任務');
+    await no(getDoc(T(tE,'taskNope0001')),'沒分班的老師讀不存在的任務');
+    await no(getDoc(T(s1,'taskNope0001')),'學生讀不存在的任務');
+    await ok(getDoc(RUN(t1,'taskDaily1_'+day(20))),'老師讀還沒建的實例');
+    await ok(getDoc(RUN(s1,'taskDaily1_'+day(20))),'學生讀還沒建的實例（回「沒有」）');
+    await ok(getDoc(P(s1,'taskDaily1_'+day(2)+'_bhcs00001')),'學生讀自己還沒有的進度');
+    await no(getDoc(P(s1,'taskDaily1_'+day(2)+'_bhcs00005')),'學生讀別人還沒有的進度');
+    await ok(getDoc(P(t1,'taskDaily1_'+day(2)+'_bhcs00005')),'老師讀還沒有的進度');
+    await ok(getDoc(S(s2,B+'_L9')),'學生讀還沒設定的課');
+    await ok(getDoc(L(s2,'bhcs00002_'+B+'_L1_pass')),'學生讀自己還沒有的帳本');
+    await no(getDoc(L(s2,'bhcs00001_'+B+'_L1_pass')),'學生讀別人還沒有的帳本');
+    await no(getDoc(L(tE,'bhcs00001_'+A+'_L9_pass')),'沒分班的老師讀不存在的帳本');
+    await no(getDocs(collection(t1,'vm_reward_settings')),'老師列出全部設定（列出照舊要帶班級）');
 
     console.log(`PASS vocab tasks & rewards: ${allows} allowed, ${denies} denied (task settings, one run per Taiwan day, progress transitions + late flag, versioned reward settings, pending→confirmed once with totals, cap, no clawback, task/practice double-claim blocked).`);
   }finally{ await env.cleanup(); }

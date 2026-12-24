@@ -1500,8 +1500,17 @@ service cloud.firestore {
     function vmForMe(d) { return vmInMyClass(d.classId) && d.audience.hasAny(['*', vmMe()]); }
     function vmShortId(s, max) { return s is string && s.matches('^[A-Za-z0-9-]{1,' + string(max) + '}$'); }
 
+    // 讀不存在的文件（transaction 先讀後寫、資料層要分辨「還沒有」和「不准讀」）：只回答「沒有這份」，不洩漏內容。
+    //   owner：從文件 id 拆出來的學號（只有那個學生能問）；'*'＝任何學生；''＝學生不能問。有班的老師、主管都能問。
+    function vmNoDoc(owner) {
+      return resource == null && (isAdmin() || vmClassTeacher()
+        || (owner != '' && isVmStudent() && (owner == '*' || owner == vmMe())));
+    }
+    function vmIdPart(id, i) { return id.split('_')[i]; }
+    function vmIdLast(id) { let p = id.split('_'); return p[p.size() - 1]; }
+
     // vm_tasks/{taskId}：老師任務設定。taskId 8–64 碼（英數、-）。
-    //   classId、audience、scope{type: course|unit|words, courseId, unitId?, wordIds?}、lessonId（計獎勵時必填）、
+    //   classId、audience、scope{type: course|unit|words, courseId, unitIds?（1–50 個單元）, wordIds?（1–300 個字）}、lessonId（計獎勵時必填）、
     //   dailyCount 1–30、activities[{id, count 1–50}]（1–10 個）、pass{minAccuracy 0–100, needAllRequired?}、
     //   startDate ≤ dueDate、requireCorrection、reward、repeat daily|once、createdBy＝老師帳號、createdAt（建立時伺服器時間）、updatedAt＝伺服器時間。
     //   只有那一班的老師、主管能建、改；班級、建立者、建立時間不能改；不能刪（逾期補做要歸原任務），主管例外。
@@ -1517,9 +1526,12 @@ service cloud.firestore {
       return id.matches('^[A-Za-z0-9-]{8,64}$')
         && v.keys().hasOnly(fields) && v.keys().hasAll(fields.removeAll(['lessonId']))
         && v.classId is string && vmAudienceOk(v.audience)
-        && s is map && s.keys().hasOnly(['type','courseId','unitId','wordIds']) && s.type in ['course','unit','words']
+        && s is map && s.keys().hasOnly(['type','courseId','unitIds','wordIds']) && s.type in ['course','unit','words']
         && s.courseId is string && v.classId in vmCourseClasses(vmCourseNow(s.courseId))
-        && (s.type == 'course' || (s.unitId is string && s.unitId.size() >= 1 && s.unitId.size() <= 128))
+        // 2026-12-24 和 VocabMaster 資料契約對齊：一個任務可以指定好幾個單元（例：第 38、40 堂一起），所以是 unitIds 清單
+        && (s.type != 'unit' || 'unitIds' in s) && (s.type != 'course' || !('unitIds' in s))
+        && (!('unitIds' in s) || (s.unitIds is list && s.unitIds.size() >= 1 && s.unitIds.size() <= 50
+          && s.unitIds.toSet().size() == s.unitIds.size()))
         && (s.type != 'words' || (s.wordIds is list && s.wordIds.size() >= 1 && s.wordIds.size() <= 300))
         && (s.type == 'words' || !('wordIds' in s))
         && v.dailyCount is int && v.dailyCount >= 1 && v.dailyCount <= 30
@@ -1539,7 +1551,8 @@ service cloud.firestore {
         && v.updatedAt == request.time;
     }
     match /vm_tasks/{taskId} {
-      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
+      allow get: if vmNoDoc('') || isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
+      allow list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
       allow create: if vmStaffOf(request.resource.data.get('classId', null)) && vmValidTask(taskId)
         && request.resource.data.createdBy == (isAdmin() ? 'admin' : me())
         && request.resource.data.createdAt == request.time;
@@ -1566,7 +1579,8 @@ service cloud.firestore {
         && v.createdBy == (isAdmin() ? 'admin' : me()) && v.createdAt == request.time;
     }
     match /vm_task_runs/{runId} {
-      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
+      allow get: if vmNoDoc('*') || isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
+      allow list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
       allow create: if vmStaffOf(request.resource.data.get('classId', null)) && vmValidRun(runId);
       allow update: if false;
       allow delete: if isAdmin();
@@ -1600,7 +1614,7 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['corrected','updatedAt']);
     }
     match /vm_task_progress/{id} {
-      allow get: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
+      allow get: if vmNoDoc(vmIdLast(id)) || isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
       allow list: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
       allow create: if vmProgressBase(id);
       allow update: if vmProgressBase(id)
@@ -1610,7 +1624,7 @@ service cloud.firestore {
     }
 
     // vm_reward_settings/{班級}_{課}：每課獎勵設定的現行版本；vm_reward_settings/{班級}_{課}_v{n}：第 n 版的凍結副本（建立後誰都不能改、不能刪）。
-    //   欄位 classId、lessonId、version、enabled、cap（每課上限 0–1000）、conditions{條件id: {points 0–cap, rule ≤ 60 字}}（1–5 個）、updatedBy、updatedAt。
+    //   欄位 classId、lessonId、version、enabled、cap（每課上限 0–1000）、conditions{條件id: {points 0–cap, rule ≤ 60 字, minAccuracy 0–100}}（1–5 個）、updatedBy、updatedAt。
     //   第一次建 version＝1；每次修改 version＋1，而且同一批要建好內容一模一樣的 _v{新版本}（舊版本副本都留著，帳本用版本號查上限）。
     //   只有那一班的老師、主管能改；該班學生讀得到（畫面顯示可得／已得／剩餘）。改設定不回頭扣已確認的點數（帳本、累計值都不能減）。
     function vmRewardBody(v) {
@@ -1623,9 +1637,13 @@ service cloud.firestore {
         && cs is map && cs.size() >= 1 && cs.size() <= 5
         && cs.keys().join(' ').matches('^[A-Za-z0-9-]{1,32}( [A-Za-z0-9-]{1,32})*$');
     }
+    // minAccuracy（0–100）：這個條件要的首次答對率（2026-12-24 和 VocabMaster 資料契約對齊：學生端照這個判斷能不能領；
+    //   規則只擋形狀，答對率是不是真的要等伺服器批改，所以一律待確認、老師確認才算）
     function vmRewardCondOk(c, cap) {
-      return c is map && c.keys().hasOnly(['points','rule']) && c.points is int && c.points >= 0 && c.points <= cap
-        && c.rule is string && c.rule.size() <= 60;
+      return c is map && c.keys().hasOnly(['points','rule','minAccuracy']) && c.keys().hasAll(['points','rule','minAccuracy'])
+        && c.points is int && c.points >= 0 && c.points <= cap
+        && c.rule is string && c.rule.size() <= 60
+        && c.minAccuracy is int && c.minAccuracy >= 0 && c.minAccuracy <= 100;
     }
     function vmRewardVersionPath(classId, lessonId, n) {
       return /databases/$(db)/documents/vm_reward_settings/$(classId + '_' + lessonId + '_v' + string(n));
@@ -1651,7 +1669,8 @@ service cloud.firestore {
       return vmRewardBody(v) && id == v.classId + '_' + v.lessonId + '_v' + string(v.version) && cur == v;
     }
     match /vm_reward_settings/{id} {
-      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmInMyClass(resource.data.classId);
+      allow get: if vmNoDoc('*') || isAdmin() || vmTeacherOf(resource.data.classId) || vmInMyClass(resource.data.classId);
+      allow list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmInMyClass(resource.data.classId);
       allow create: if vmStaffOf(request.resource.data.get('classId', null))
         && (id.matches('^.+_v[0-9]+$') && !exists(/databases/$(db)/documents/vm_reward_settings/$(id))
           ? vmRewardVersionWrite(id) : vmRewardSettingsWrite(id));
@@ -1705,7 +1724,8 @@ service cloud.firestore {
         && now.byLesson.get(key, 0) <= cap;
     }
     match /vm_reward_ledger/{id} {
-      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
+      allow get: if vmNoDoc(vmIdPart(id, 0)) || isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
+      allow list: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
       allow create: if vmLedgerCreate(id);
       allow update: if vmStaffOf(resource.data.classId) && vmLedgerConfirm(id);
       allow delete: if false;
