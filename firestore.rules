@@ -1806,7 +1806,7 @@ service cloud.firestore {
     //     source task：sourceRef＝自己 done 的任務進度（firstTryRate ≥ 條件的 minAccuracy、同一班），看那個實例的 spec：reward＝true、lessonId＝這一課。
     //   駁回（那一班的老師或主管）：pending → rejected，rejectedBy、rejectedAt（伺服器時間）、rejectReason（1–200 字）。
     //   重送（學生）：rejected → pending，用新的證據（sourceRef 不在 usedRefs 裡，usedRefs 在後面加）；被駁回的那一次整筆搬進 history
-    //     （{source, sourceRef, settingsVersion, amount, rejectedBy, rejectedAt, rejectReason}，最多 20 筆，只增不減），
+    //     （{source, sourceRef, settingsVersion, amount, rejectedBy, rejectedAt（毫秒）, rejectReason}，最多 20 筆，只增不減），
     //     金額、版本照現行設定重算，resubmittedAt＝伺服器時間，createdAt 不變，駁回欄位拿掉。已確認的不能重送。
     //   確認（那一班的老師或主管、vm_settings/class_progress_rollout.rewardConfirm＝true 才行，預設關＝試跑不寫正式新積分）：
     //     pending → confirmed 一次（之後永遠不變），同一次寫入：這一班的明細 vm_reward_totals/{學號}_{班級}（total、byLesson[課] 各加 amount，
@@ -1846,7 +1846,7 @@ service cloud.firestore {
       let b = resource.data;
       let all = vmLedgerFields().concat(['history','resubmittedAt']);
       let h = b.get('history', []).concat([{'source': b.source, 'sourceRef': b.sourceRef, 'settingsVersion': b.settingsVersion, 'amount': b.amount,
-        'rejectedBy': b.rejectedBy, 'rejectedAt': b.rejectedAt, 'rejectReason': b.rejectReason}]);
+        'rejectedBy': b.rejectedBy, 'rejectedAt': b.rejectedAt.toMillis(), 'rejectReason': b.rejectReason}]);
       return b.status == 'rejected' && v.keys().hasOnly(all) && v.keys().hasAll(all)
         && vmLedgerBody(v, id)
         && v.studentId == b.studentId && v.classId == b.classId && v.lessonId == b.lessonId && v.conditionId == b.conditionId

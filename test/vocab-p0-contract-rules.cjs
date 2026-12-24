@@ -277,7 +277,7 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     await no(updateDoc(L(t1,L6),{status:'rejected',rejectedBy:'bhcst0001',rejectedAt:new Date(),rejectReason:'x'}),'駁回時間用裝置的');
     await ok(reject(t1,L6,'bhcst0001'),'甲班老師駁回（理由、操作者、時間）');
     const e6=(await peek('vm_reward_ledger',L6))||{};
-    const hist=[{source:'practice',sourceRef:a6,settingsVersion:1,amount:30,rejectedBy:'bhcst0001',rejectedAt:e6.rejectedAt??null,rejectReason:'錯題太多，請重新練習'}];
+    const hist=[{source:'practice',sourceRef:a6,settingsVersion:1,amount:30,rejectedBy:'bhcst0001',rejectedAt:e6.rejectedAt?e6.rejectedAt.toMillis():null,rejectReason:'錯題太多，請重新練習'}];   // 歷史裡的駁回時間存毫秒（陣列裡不能放伺服器時間）
     const resub=(ref,o={})=>({...entry('bhcs00001','L6','c30',ref),createdAt:e6.createdAt??null,usedRefs:[a6,ref],history:hist,resubmittedAt:serverTimestamp(),...o});
     await no(setDoc(L(s1,L6),resub(a6,{usedRefs:[a6,a6]})),'重送同一份證據');
     await no(setDoc(L(s1,L6),resub(a6b,{history:[]})),'重送沒有留駁回歷史');
