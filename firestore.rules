@@ -1621,10 +1621,33 @@ service cloud.firestore {
     //           取消過的也是這樣恢復（cancelled 拿掉、wasCancelled＝true）。
     //     取消：只加 cancelled{by, at, reason: outOfRange|teacher}，其他欄位不動；取消過的不能再取消，也不能寫進度。
     function vmRunWho() { return isAdmin() ? 'admin' : me(); }
+    // 教材內容指紋：客戶端確認實際文字一致；規則驗格式和課程字包成員，不聲稱能驗證 SHA 或答案。
+    // 先相容沒有指紋的舊實例；新程式與資料移轉驗證後才由主管另行開啟。
+    function vmTaskMaterialsRequired() {
+      let f = /databases/$(db)/documents/vm_settings/class_progress_rollout;
+      return exists(f) && get(f).data.get('taskMaterialsRequired', false) == true;
+    }
+    function vmMaterialStampShape(s) {
+      return s.get('materialStamp', '') is string && s.get('materialStamp', '').matches('^m1-[0-9a-f]{64}$');
+    }
+    function vmTaskBundleIds(cid, prefix) {
+      let p = /databases/$(db)/documents/vm_bundles/$(prefix + cid);
+      return exists(p) ? get(p).data.get('words', {}).keys().toSet() : [].toSet();
+    }
+    function vmStampedRunWords(s, task) {
+      let ids = vmTaskBundleIds(s.scope.courseId,'w_').union(vmTaskBundleIds(s.scope.courseId,'r_'));
+      return task.classId in vmCourseClasses(vmCourseNow(s.scope.courseId))
+        && s.wordIds.toSet().difference(ids).size() == 0
+        && (s.scope.type != 'words' || s.scope.wordIds.toSet().difference(ids).size() == 0);
+    }
+    function vmRunMaterialOk(s, task) {
+      return !('materialStamp' in s) ? !vmTaskMaterialsRequired()
+        : vmMaterialStampShape(s) && vmStampedRunWords(s,task);
+    }
     function vmRunSpecOk(v, task) {
       let s = v.get('spec', null);
-      let keys = ['taskVersion','scope','lessonId','dailyCount','wordIds','activities','pass','requireCorrection','reward','rewardVersion'];
-      return s is map && s.keys().hasOnly(keys) && s.keys().hasAll(keys.removeAll(['lessonId']))
+      let keys = ['taskVersion','scope','lessonId','dailyCount','wordIds','activities','pass','requireCorrection','reward','rewardVersion','materialStamp'];
+      return s is map && s.keys().hasOnly(keys) && s.keys().hasAll(keys.removeAll(['lessonId','materialStamp']))
         && s.taskVersion == task.version && s.scope == task.scope && s.dailyCount == task.dailyCount
         && s.activities == task.activities && s.pass == task.pass
         && s.requireCorrection == task.requireCorrection && s.reward == task.reward && s.rewardVersion == task.rewardVersion
@@ -1633,7 +1656,8 @@ service cloud.firestore {
         && s.wordIds.toSet().size() == s.wordIds.size()
         && s.wordIds == s.wordIds.join(' ').split(' ')
         && s.wordIds.join(' ').matches('^[A-Za-z0-9_-]{1,128}( [A-Za-z0-9_-]{1,128})*$')
-        && (task.scope.type != 'words' || s.wordIds.toSet().difference(task.scope.wordIds.toSet()).size() == 0);
+        && (task.scope.type != 'words' || s.wordIds.toSet().difference(task.scope.wordIds.toSet()).size() == 0)
+        && vmRunMaterialOk(s,task);
     }
     function vmRunDatesOk(v, task, runId) {
       return v.taskId is string && v.date is string && vmClassProgressDay(v.date)
@@ -1704,6 +1728,7 @@ service cloud.firestore {
                              'firstTryRate','wrongIds','late','corrected','taskVersion','passed','fullyDone','fullyDoneAt','completedActivities','updatedAt'])
         && v.taskId == run.taskId && v.classId == run.classId && vmForMe(run) && !('cancelled' in run)
         && v.taskVersion == run.spec.taskVersion
+        && (!vmTaskMaterialsRequired() || vmMaterialStampShape(run.spec))
         && vmTaipeiDay() >= run.date && v.updatedAt == request.time
         && (!('corrected' in v) || (wasDone && vmWrongIdsShape(v.corrected) && v.corrected.size() >= 1))
         && (v.status == 'notStarted' ? !v.keys().hasAny(['startedAt','completedAt','firstTryRate','wrongIds','late','passed','fullyDone','fullyDoneAt','completedActivities'])
@@ -1862,6 +1887,7 @@ service cloud.firestore {
       let run = get(/databases/$(db)/documents/vm_task_runs/$(p.runId)).data;
       return p.studentId == vmMe() && p.status == 'done' && p.classId == v.classId && p.firstTryRate >= cond.minAccuracy
         && p.passed == true && p.fullyDone == true && !('cancelled' in run)
+        && (!vmTaskMaterialsRequired() || vmMaterialStampShape(run.spec))
         && run.spec.reward == true && run.spec.get('lessonId', '') == v.lessonId
         && run.spec.rewardVersion == v.settingsVersion;
     }

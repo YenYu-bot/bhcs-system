@@ -416,6 +416,36 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
     await seed(db=>setDoc(doc(db,'vm_accounts','bhcst0001'),{role:'admin',assignedClasses:[A]}));
     await ok(confirm(admin,lid('bhcs00005','L1','c30'),{by:'admin'}),'主管確認');
 
+    section='教材指紋與範圍';
+    await seed(async db=>{await setDoc(doc(db,'vm_bundles','w_cA'),{cid:'cA',ver:1,words:{w_cA_cat:{cid:'cA',en:'cat',zh:'貓'},w_cA_hat:{cid:'cA',en:'hat',zh:'帽子'}}});await setDoc(doc(db,'vm_bundles','r_cA'),{cid:'cA',ver:1,src:{cB:1},words:{w_cB_pen:{cid:'cB',en:'pen',zh:'筆'}}});await setDoc(doc(db,'vm_bundles','w_cB'),{cid:'cB',ver:1,words:{w_cB_pen:{cid:'cB',en:'pen',zh:'筆'},w_cB_dog:{cid:'cB',en:'dog',zh:'狗'}}});});
+    const stamped=task({reward:false,rewardVersion:null,scope:{type:'course',courseId:'cA'}}),stamp='m1-'+'ab'.repeat(32);
+    await rollout({});
+    await ok(mk('taskMatOld1',stamped,[[today,['w_cA_cat']]]),'準備期間舊規則形狀仍可建立');
+    await no(mk('taskMatBad1',stamped,[[today,['w_cA_cat']]],{materialStamp:'wrong'}),'指紋格式錯即使旗標關著仍拒絕');
+    await no(mk('taskMatBad2',stamped,[[today,['w_cB_dog']]],{materialStamp:stamp}),'不能指派未借入的外班字');
+    const selected=task({reward:false,rewardVersion:null,scope:{type:'words',courseId:'cA',wordIds:['w_cA_cat','w_cB_dog']}});
+    await no(mk('taskMatBad3',selected,[[today,['w_cA_cat']]],{materialStamp:stamp}),'部分單字範圍也不能混入外班未借字');
+    await ok(saveSetting(t1,setting('Lmaterial')),'教材驗證獎勵設定');
+    const rewarded=task({lessonId:'Lmaterial',reward:true,rewardVersion:1,scope:{type:'course',courseId:'cA'}}),oldReward='taskMatRold_'+today;
+    const completeRun=r=>prog(r,'bhcs00001',{status:'done',startedAt:serverTimestamp(),completedAt:serverTimestamp(),firstTryRate:100,wrongIds:[],late:false,passed:true,fullyDone:true,fullyDoneAt:serverTimestamp()});
+    await ok(mk('taskMatRold',rewarded,[[today,['w_cA_cat']]]),'準備期間舊任務仍可建立');
+    await ok(setDoc(P(s1,oldReward+'_bhcs00001'),completeRun(oldReward)),'舊任務原已完成紀錄');
+    await rollout({taskMaterialsRequired:true});
+    await no(mk('taskMatBad4',stamped,[[today,['w_cA_cat']]]),'啟用後拒絕無指紋新實例');
+    await ok(mk('taskMatGood',stamped,[[today,['w_cA_cat','w_cB_pen']]],{materialStamp:stamp}),'新實例接受本課及已借入的字');
+    const mr='taskMatGood_'+today,oldr='taskMatOld1_'+today;
+    await ok(getDoc(RUN(s1,oldr)),'舊歷史仍可讀');
+    await no(setDoc(P(s1,oldr+'_bhcs00001'),prog(oldr,'bhcs00001',{status:'inProgress',startedAt:serverTimestamp()})),'開旗標後未有指紋的舊任務不得開始');
+    await ok(setDoc(P(s1,mr+'_bhcs00001'),prog(mr,'bhcs00001',{status:'inProgress',startedAt:serverTimestamp()})),'有指紋的實例可正常開始');
+    await no(updateDoc(RUN(admin,mr),{'spec.materialStamp':'m1-'+'cd'.repeat(32)}),'今天原指紋連主管也不能覆寫');
+    const rewardKey=lid('bhcs00001','Lmaterial','c30');
+    await no(setDoc(L(s1,rewardKey),entry('bhcs00001','Lmaterial','c30',oldReward+'_bhcs00001',{source:'task'})),'啟用後舊無指紋任務不能新申領獎勵');
+    const newReward='taskMatRnew_'+today;
+    await ok(mk('taskMatRnew',rewarded,[[today,['w_cA_cat']]],{materialStamp:stamp}),'有指紋的獎勵任務');
+    await ok(setDoc(P(s1,newReward+'_bhcs00001'),completeRun(newReward)),'有指紋的任務可完成');
+    await ok(setDoc(L(s1,rewardKey),entry('bhcs00001','Lmaterial','c30',newReward+'_bhcs00001',{source:'task'})),'有指紋的已完成任務可申請待確認獎勵');
+
+
     const summary=Object.entries(counts).map(([k,v])=>`${k} ${v.allow} allowed / ${v.deny} denied`).join('; ');
     const all=Object.values(counts).reduce((a,v)=>[a[0]+v.allow,a[1]+v.deny],[0,0]);
     if(misses.length){ console.log(misses.length+' differences from the platform-14 contract:\n'+misses.join('\n')); process.exit(1); }
