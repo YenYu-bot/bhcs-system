@@ -946,7 +946,8 @@ service cloud.firestore {
       let changed = v.diff(resource.data).affectedKeys();
       let joined = resource.data.get('joinDate', '');
       return changed.hasOnly(['score','known','sr','completed_courses','daily_progress','quiz_stats',
-                              'achievements','joinDate','practice','notebook','_notifyFlags','classProgressReceipt'])
+                              'achievements','joinDate','practice','notebook','_notifyFlags','classProgressReceipt',
+                              'point_ops','point_op_ids'])
         && (!changed.hasAny(['score']) || vmStudentScoreDelta(v))
         && (!changed.hasAny(['joinDate']) || ((joined == '' || joined == null)
           && v.get('joinDate', null) is string && vmClassProgressDay(v.joinDate)));
@@ -960,11 +961,185 @@ service cloud.firestore {
       allow list, delete: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
       allow create: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
         || (isVmStudent() && vmMe() == id && vmStudentProgressCreate());
-      allow update: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
-        || (isVmStudent() && vmMe() == id && vmStudentProgressFields()
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['daily_progress'])
-            || (resource.data.get('daily_progress', null) == null && request.resource.data.get('daily_progress', null) == {})
-            || !vmClassProgressEnforced() || vmVerifiedClassSummaryCommit(id)));
+      allow update: if isAdmin() || (isTeacher() && !vmClassProgressEnforced()) || vmStudentSelfUpdate(id);
+    }
+    // 學生改自己的學習紀錄。用條件式分開走，嚴格模式關著時完全不算嚴格模式那一段（規則一次最多算 1000 個運算式）。
+    function vmStudentSelfUpdate(id) {
+      return (isVmStudent() && vmMe() == id)
+        ? (vmStudentProgressFields() && (vmStrictStudentWrites() ? vmStrictStudentCommit(id) : vmLegacyProgressDay(id)))
+        : false;
+    }
+    function vmLegacyProgressDay(id) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['daily_progress'])
+        || (resource.data.get('daily_progress', null) == null && request.resource.data.get('daily_progress', null) == {})
+        || !vmClassProgressEnforced() || vmVerifiedClassSummaryCommit(id);
+    }
+
+    // ── 學生寫學習紀錄的嚴格模式（新平台；2026-12 班級隔離 PR）──
+    // 開關：vm_settings/class_progress_rollout.strictStudentWrites＝true（預設關）。開了以後學生每一次寫 vm_users 只能是下面其中一種，
+    // 分數的增加要等於這一次寫入的欄位算得出來的分數，而且排名摘要（vm_rank）要在同一次寫入改成同一個分數：
+    //   補空欄位（第一次登入）／複習本／背完（daily_progress 只改這班今天一格，附班級日摘要）／
+    //   今日任務完成（分數＋10×第一次答對數，同一班同一天只能完成一次）／
+    //   積分紀錄 point_ops 新的一筆（op id 不能是用過的；自由測驗 0 或 10 分、一天最多 100；文法 5 的倍數、同一組一天一次；逾期複習 10×答對數）。
+    // 舊版 VocabMaster（app.js）不寫 point_ops、不附摘要，開了會存不進去：要等舊版改好或停用才能開（見 PR 說明）。
+    // 規則只能檢查「分數和寫進去的作答統計一致」，不能檢查學生真的答對：作答在前端批改，要防偽造得改成伺服器出題、批改（Cloud Function）。
+    function vmStrictStudentWrites() {
+      let flag = /databases/$(db)/documents/vm_settings/class_progress_rollout;
+      return exists(flag) && get(flag).data.get('strictStudentWrites', false) == true;
+    }
+    function vmChanged() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function vmOldScore() { let s = resource.data.get('score', 0); return s == null ? 0 : s; }
+    function vmNewScore() { return request.resource.data.get('score', 0); }
+    function vmRankFollowsScore(id) {
+      let rank = /databases/$(db)/documents/vm_rank/$(id);
+      return existsAfter(rank) && getAfter(rank).data.get('score', null) == vmNewScore();
+    }
+    function vmStrictEntry() {
+      let r = request.resource.data.get('classProgressReceipt', {});
+      return request.resource.data.get('daily_progress', {}).get(r.get('classId', '') + '_' + r.get('day', ''), {});
+    }
+    function vmStrictFill() {
+      let v = request.resource.data;
+      return vmChanged().hasOnly(['known','sr','completed_courses','daily_progress','quiz_stats','achievements','joinDate','notebook'])
+        && resource.data.keys().toSet().intersection(vmChanged()).size() == 0
+        && v.get('known', {}) == {} && v.get('sr', {}) == {} && v.get('completed_courses', []) == []
+        && v.get('daily_progress', {}) == {} && v.get('quiz_stats', {}) == {} && v.get('achievements', []) == []
+        && v.get('notebook', []) == [];
+    }
+    function vmStrictNotebook() {
+      return vmChanged().hasOnly(['notebook']) && request.resource.data.notebook is list
+        && request.resource.data.notebook.size() <= 3000;
+    }
+    function vmStrictStudy(id) {
+      return vmChanged().hasOnly(['daily_progress','classProgressReceipt']) && vmVerifiedClassSummaryCommit(id)
+        && vmStrictEntry().get('quizDone', false) != true && vmNewScore() == vmOldScore();
+    }
+    function vmStrictDaily(id) {
+      let e = vmStrictEntry();
+      let n = e.get('quizCorrect', -1);
+      let t = e.get('quizTotal', -1);
+      return vmChanged().hasOnly(['score','sr','quiz_stats','notebook','daily_progress','known','completed_courses','achievements','classProgressReceipt'])
+        && vmVerifiedClassSummaryCommit(id) && e.get('quizDone', false) == true
+        && n is int && t is int && n >= 0 && n <= t && t <= 60   // 每日任務最多 60 字、測驗最多 50 題（app.js PLAN_LIMITS、tc-quiz-count）
+        && vmNewScore() == vmOldScore() + 10 * n
+        && (n == 0 || vmRankFollowsScore(id));
+    }
+    // 一串 id 的最後一個是新的（沒用過）、前面是舊的那一串（只能從前面剪掉）
+    function vmNewIdTail(after, before, max) {
+      return after is list && before is list && after.size() >= 1 && after.size() <= max
+        && after.size() - 1 <= before.size()
+        && after[after.size() - 1] is string && after[after.size() - 1].matches('^[A-Za-z0-9_-]{1,64}$')
+        && !(after[after.size() - 1] in before)
+        // 空的區間（[0:0]）在規則裡會出錯，只有一個的時候不用比
+        && (after.size() == 1 || after[0:after.size() - 1] == before[before.size() - (after.size() - 1):before.size()]);
+    }
+    function vmNewPointOp() {
+      let v = request.resource.data;
+      let ops = v.get('point_ops', null);
+      let ids = v.get('point_op_ids', null);
+      let oldOps = resource.data.get('point_ops', []);
+      let oldIds = resource.data.get('point_op_ids', []);
+      return vmChanged().hasAll(['point_ops','point_op_ids'])
+        && ops is list && oldOps is list && vmNewIdTail(ids, oldIds, 300)
+        && ops.size() == ids.size() && oldOps.size() == oldIds.size()
+        && ops[ops.size() - 1] is map && ops[ops.size() - 1].get('id', '') == ids[ids.size() - 1]
+        && (ops.size() == 1 || ops[0:ops.size() - 1] == oldOps[oldOps.size() - (ops.size() - 1):oldOps.size()]);
+    }
+    function vmPracticeBefore(day) {
+      let p = resource.data.get('practice', {});
+      return (p is map && p.get('d', '') == day) ? p : {'d': day, 'pts': 0};
+    }
+    function vmQuizOp(op) {
+      let before = vmPracticeBefore(op.day);
+      let after = request.resource.data.get('practice', {});
+      return vmChanged().hasOnly(['score','quiz_stats','notebook','practice','point_ops','point_op_ids'])
+        && ((op.pts == 0 && !vmChanged().hasAny(['practice','score']))
+          || (op.pts == 10 && after is map && after.get('d', '') == op.day
+            && after.get('pts', -1) == before.get('pts', 0) + 10 && after.get('pts', 0) <= 100
+            && after.get('g', []) == before.get('g', [])));
+    }
+    function vmGrammarOp(op) {
+      let before = vmPracticeBefore(op.day);
+      let after = request.resource.data.get('practice', {});
+      let setId = op.get('set', '');
+      let setRef = /databases/$(db)/documents/vm_grammar_sets/$(setId);
+      let prevG = before.get('g', []);
+      return vmChanged().hasOnly(['score','practice','point_ops','point_op_ids'])
+        && setId is string && setId.size() > 0 && exists(setRef)
+        && op.pts >= 0 && op.pts % 5 == 0 && op.pts <= 5 * get(setRef).data.get('count', 50)
+        && ((op.pts == 0 && !vmChanged().hasAny(['practice','score']))
+          || (op.pts > 0 && prevG is list && !(setId in prevG) && after is map && after.get('d', '') == op.day
+            && after.get('g', []) == prevG.concat([setId]) && after.get('pts', 0) == before.get('pts', 0)));
+    }
+    function vmOverdueOp(op) {
+      let n = op.get('n', -1);
+      let ok = op.get('ok', -1);
+      return vmChanged().hasOnly(['score','sr','quiz_stats','notebook','point_ops','point_op_ids'])
+        && n is int && ok is int && n >= 1 && n <= 200 && ok >= 0 && ok <= n && op.pts == 10 * ok;
+    }
+    function vmStrictPointOpBody(id) {
+      let ops = request.resource.data.point_ops;
+      let op = ops[ops.size() - 1];
+      let pts = op.get('pts', -1);
+      let cls = op.get('classId', '');
+      return op.keys().hasAll(['id','src','pts','day','classId','at'])
+        && pts is int && op.day is string && vmClassProgressDay(op.day) && vmStudentProgressWindow(op.day)
+        && cls is string && vmAccount(id).get('classes', []).hasAny([cls])
+        && vmNewScore() == vmOldScore() + pts
+        && (pts == 0 || vmRankFollowsScore(id))
+        && ((op.src == 'quiz' && vmQuizOp(op)) || (op.src == 'grammar' && vmGrammarOp(op))
+          || (op.src == 'overdue' && vmOverdueOp(op)));
+    }
+    // 照改了哪些欄位決定是哪一種寫入，只檢查那一種
+    function vmStrictStudentCommit(id) {
+      let c = vmChanged();
+      return c.hasAny(['point_ops','point_op_ids'])
+        ? (vmNewPointOp() && vmStrictPointOpBody(id))
+        : (c.hasAny(['score','classProgressReceipt']) || (c.hasAny(['daily_progress']) && resource.data.get('daily_progress', null) != null))
+          ? (vmStrictEntry().get('quizDone', false) == true ? vmStrictDaily(id) : vmStrictStudy(id))
+          : c.hasOnly(['notebook']) ? vmStrictNotebook() : vmStrictFill();
+    }
+
+    // ── 錯題紀錄、待訂正（vm_practice）和拼讀技能（vm_skills）：一個學生、一個班一份，文件 ID＝學號_班級ID ──
+    // 學生只能讀寫自己、而且是自己帳號上有的班；每一次寫入最後要多一個沒用過的變更 ID（重送同一次變更會被拒絕）。
+    // 老師只讀自己負責的班（查詢要帶 where classId == 自己的班）；主管全部。不加分，不碰 vm_users。
+    function vmOwnClassDocId(id) {
+      let me = vmMe();
+      return id.size() > me.size() + 1 && id[0:me.size() + 1] == me + '_'
+        && vmAccount(me).get('classes', []).hasAny([id[me.size() + 1:id.size()]]);
+    }
+    function vmOwnClassDocShape(id, fields, idsField, max) {
+      let v = request.resource.data;
+      let me = vmMe();
+      return isVmStudent() && vmOwnClassDocId(id)
+        && v.keys().hasOnly(fields) && v.keys().hasAll(fields)
+        && v.studentId == me && v.classId == id[me.size() + 1:id.size()]
+        && v.updatedAt == request.time
+        && vmNewIdTail(v.get(idsField, null), resource == null ? [] : resource.data.get(idsField, []), max);
+    }
+    function vmPracticeWrite(id) {
+      let v = request.resource.data;
+      return vmOwnClassDocShape(id, ['studentId','classId','mistakes','pending','ops','updatedAt'], 'ops', 200)
+        && v.mistakes is list && v.mistakes.size() <= 50 && v.pending is map && v.pending.size() <= 2000;
+    }
+    function vmSkillsWrite(id) {
+      let v = request.resource.data;
+      return vmOwnClassDocShape(id, ['studentId','classId','v','lessons','runIds','updatedAt'], 'runIds', 200)
+        && v.v == 1 && v.lessons is map && v.lessons.size() <= 40;
+    }
+    match /vm_practice/{id} {
+      allow get: if isAdmin() || (isVmStudent() && vmOwnClassDocId(id))
+        || (isTeacher() && resource != null && resource.data.get('classId', '') in vmMyClasses());
+      allow list: if isAdmin() || (isTeacher() && resource.data.classId in vmMyClasses());
+      allow create, update: if isAdmin() || vmPracticeWrite(id);
+      allow delete: if isAdmin();
+    }
+    match /vm_skills/{id} {
+      allow get: if isAdmin() || (isVmStudent() && vmOwnClassDocId(id))
+        || (isTeacher() && resource != null && resource.data.get('classId', '') in vmMyClasses());
+      allow list: if isAdmin() || (isTeacher() && resource.data.classId in vmMyClasses());
+      allow create, update: if isAdmin() || vmSkillsWrite(id);
+      allow delete: if isAdmin();
     }
 
     // 一班、一天、一生一份。包含完成狀態、答對率；開關開啟後可另帶錯答單字 ID。
@@ -1134,8 +1309,48 @@ service cloud.firestore {
     //   未指派（未分類）的課程只有主管能改、能刪。
     // 規則不能逐一檢查 map 的每個鍵，所以老師寫 courses／trash 時要附 touched（這次改的課程 id，最多 10 個），
     // 規則確認改到的鍵都在 touched 裡，再逐一檢查。前端一次超過 10 個會分批寫。
+    // 讀取（2026-12 班級隔離 PR）：
+    //   _index、courses：登入的學生、職員都能讀（全部課程放在同一份文件，舊版 VocabMaster 登入就讀這份；
+    //     裡面是課程名稱、分派的班、單元引用的單字 ID，沒有單字內容。要連課程清單都分班，得把這份拆開，另案）。
+    //   w_{課程id}（單字內容）：學生只讀分派給自己班的課程，或 _index.s 登記「引用這門課程單字」的課程
+    //     （_index.s[課程id]＝[引用的課程id…]，最多 10 個；老師寫 _index 只能改 c、w，所以 s 只有主管能改）裡有一門分派給自己班；
+    //     老師在 class_progress_rollout.teacherContentByClass 打開後只讀自己班的（預設照舊讀全部，
+    //     因為舊版老師端一次載入全部課程）；主管全部。trash 類只有職員讀。
+    //   單元引用單字（多對多，一個字一筆）：引用的課程分派給哪一班，那一班的學生就讀得到被引用課程的單字包
+    //     ——整包都讀得到，不只被引用的那幾個字（規則不能逐字檢查）。
+    function vmStudentClasses() { return vmAccount(vmMe()).get('classes', []); }
+    function vmSharesOf(cid) {
+      let ref = /databases/$(db)/documents/vm_bundles/_index;
+      return exists(ref) ? get(ref).data.get('s', {}).get(cid, []) : [];
+    }
+    function vmSharedHit(refs, i, mine) {
+      return refs.size() > i && vmCourseClasses(vmCourseNow(refs[i])).hasAny(mine);
+    }
+    function vmWordsVisible(cid, mine) {
+      let c = vmCourseNow(cid);
+      return c != null && (vmCourseClasses(c).hasAny(mine) || vmSharedWordsVisible(vmSharesOf(cid), mine));
+    }
+    function vmSharedWordsVisible(refs, mine) {
+      return refs is list && refs.size() <= 10 && (vmSharedHit(refs, 0, mine) || vmSharedHit(refs, 1, mine)
+        || vmSharedHit(refs, 2, mine) || vmSharedHit(refs, 3, mine) || vmSharedHit(refs, 4, mine)
+        || vmSharedHit(refs, 5, mine) || vmSharedHit(refs, 6, mine) || vmSharedHit(refs, 7, mine)
+        || vmSharedHit(refs, 8, mine) || vmSharedHit(refs, 9, mine));
+    }
+    function vmTeacherContentByClass() {
+      let flag = /databases/$(db)/documents/vm_settings/class_progress_rollout;
+      return exists(flag) && get(flag).data.get('teacherContentByClass', false) == true;
+    }
+    function vmBundleGet(id) {
+      return isAdmin()
+        || ((id == '_index' || id == 'courses') && isVmUser())
+        || (id.matches('^w_.+') && isTeacher()
+          && (!vmTeacherContentByClass() || vmWordsVisible(id.replace('^w_', ''), vmMyClasses())))
+        || (id.matches('^w_.+') && isVmStudent() && vmWordsVisible(id.replace('^w_', ''), vmStudentClasses()))
+        || (!id.matches('^w_.+') && id != '_index' && id != 'courses' && isStaff());
+    }
     match /vm_bundles/{id} {
-      allow read: if isVmUser();
+      allow get: if vmBundleGet(id);
+      allow list: if isStaff();
       allow write: if isAdmin();
       allow create, update: if isTeacher() && (
            (id == 'courses' && vmTeacherCoursesWrite())
@@ -1226,20 +1441,23 @@ service cloud.firestore {
     }
     function vmTeacherTrashDelete() { return resource == null || vmTrashMetaOk(resource.data, vmMyClassSet()); }
     match /vm_classes/{id}           { allow read: if isVmUser(); allow write: if isAdmin(); }
-    // 舊的一字一份集合，已改用 vm_bundles；只留主管寫入
-    match /vm_courses/{id}           { allow read: if isVmUser(); allow write: if isAdmin(); }
-    match /vm_words/{id}             { allow read: if isVmUser(); allow write: if isAdmin(); }
+    // 舊的一字一份集合，已改用 vm_bundles；只留主管寫入。舊版 VocabMaster 不再讀這兩個集合，
+    // 學生不分班讀得到全部教材，所以 2026-12 班級隔離 PR 起只給職員讀。
+    match /vm_courses/{id}           { allow read: if isStaff(); allow write: if isAdmin(); }
+    match /vm_words/{id}             { allow read: if isStaff(); allow write: if isAdmin(); }
     match /vm_grammar_sets/{id}      { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_grammar_questions/{id} { allow read: if isVmUser(); allow write: if isStaff(); }
     function vmTeacherClassRule(cid) { return isTeacher() && (!vmClassProgressEnforced() || cid in vmMyClasses()); }
+    // 班級設定、每日計畫：學生只讀自己帳號上的班（2026-12 班級隔離 PR；以前學生讀得到每一班的）
     match /vm_class_settings/{id} {
-      allow get: if isAdmin() || isVmStudent() || vmTeacherClassRule(id);
-      allow list: if isAdmin() || isVmStudent() || (isTeacher() && !vmClassProgressEnforced());
+      allow get: if isAdmin() || (isVmStudent() && id in vmStudentClasses()) || vmTeacherClassRule(id);
+      allow list: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
       allow write: if isAdmin() || vmTeacherClassRule(id);
     }
     match /vm_daily_plan/{id} {
-      allow get: if isAdmin() || isVmStudent() || vmTeacherClassRule(id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0]);
-      allow list: if isAdmin() || isVmStudent() || (isTeacher() && !vmClassProgressEnforced());
+      allow get: if isAdmin() || (isVmStudent() && id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0] in vmStudentClasses())
+        || vmTeacherClassRule(id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0]);
+      allow list: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
       allow write: if isAdmin() || (isTeacher() && (!vmClassProgressEnforced()
         || (id.matches('^.+_[0-9]{4}-[0-9]{2}-[0-9]{2}$') && id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0] in vmMyClasses())));
     }

@@ -51,7 +51,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(deleteDoc(doc(stuA,'vm_users','bhcs00001')));
 
     // 學生：教材唯讀
-    await assertSucceeds(getDocs(collection(stuA,'vm_words')));
+    await assertFails(getDocs(collection(stuA,'vm_words')));   // 2026-12 班級隔離：舊的一字一份集合只給職員讀（學生改讀自己班的 vm_bundles/w_*）
     await assertSucceeds(getDocs(collection(stuA,'vm_classes')));
     await assertFails(setDoc(doc(stuA,'vm_words','w2'),{en:'x',zh:'y',cid:'c1'}));
     await assertFails(setDoc(doc(stuA,'vm_classes','國中-國一'),{id:'國中-國一'}));
