@@ -1484,6 +1484,256 @@ service cloud.firestore {
         && request.resource.data.studentNext <= resource.data.studentNext + 100;
     }
 
+    // ── 新平台資料契約（2026-12-24，YenYu 核准的規劃第 ① 步）：老師任務、每日實例、任務進度、每課獎勵設定、獎勵帳本 ──
+    // 一律先拒絕；下面明列的才放行。和靈獸、靈石無關，也不寫 vm_users（point_ops 只給舊版既有積分來源）。
+    // 日期一律是台灣日期字串 yyyy-mm-dd：規則用 request.time＋8 小時算「台灣今天」（vmTaipeiDay），字串直接比大小（同格式，字典序＝日期先後）。
+    // id 裡用 _ 分段，所以任務 id、課 id、條件 id 不能有 _；班級 id 不限，但要和文件欄位一致（id 由欄位拼出來比對）。
+    function vmTaipeiDay() { return vmDateKey(request.time + duration.value(8, 'h')); }
+    function vmTeacherOf(classId) { return isTeacher() && classId is string && classId in vmMyClasses(); }
+    function vmStaffOf(classId) { return isAdmin() || vmTeacherOf(classId); }
+    function vmInMyClass(classId) { return isVmStudent() && vmStudentClasses().hasAny([classId]); }
+    // audience：['*']＝整班，否則是指定學生的學號（1–60 個）。學生查詢要帶 where classId == 自己的班、audience array-contains-any ['*', 學號]
+    function vmAudienceOk(a) {
+      return a is list && ((a == ['*']) || (a.size() >= 1 && a.size() <= 60 && !('*' in a)
+        && a.toSet().size() == a.size() && a.join(' ').matches('^bhcs[0-9]{4,5}( bhcs[0-9]{4,5})*$')));
+    }
+    function vmForMe(d) { return vmInMyClass(d.classId) && d.audience.hasAny(['*', vmMe()]); }
+    function vmShortId(s, max) { return s is string && s.matches('^[A-Za-z0-9-]{1,' + string(max) + '}$'); }
+
+    // vm_tasks/{taskId}：老師任務設定。taskId 8–64 碼（英數、-）。
+    //   classId、audience、scope{type: course|unit|words, courseId, unitId?, wordIds?}、lessonId（計獎勵時必填）、
+    //   dailyCount 1–30、activities[{id, count 1–50}]（1–10 個）、pass{minAccuracy 0–100, needAllRequired?}、
+    //   startDate ≤ dueDate、requireCorrection、reward、repeat daily|once、createdBy＝老師帳號、createdAt（建立時伺服器時間）、updatedAt＝伺服器時間。
+    //   只有那一班的老師、主管能建、改；班級、建立者、建立時間不能改；不能刪（逾期補做要歸原任務），主管例外。
+    function vmActivityOk(a, i) {
+      return a.size() <= i || (a[i] is map && a[i].keys().hasOnly(['id','count']) && a[i].keys().hasAll(['id','count'])
+        && vmShortId(a[i].id, 32) && a[i].count is int && a[i].count >= 1 && a[i].count <= 50);
+    }
+    function vmValidTask(id) {
+      let v = request.resource.data;
+      let fields = ['classId','audience','scope','lessonId','dailyCount','activities','pass','startDate','dueDate',
+                    'requireCorrection','reward','repeat','createdBy','createdAt','updatedAt'];
+      let s = v.get('scope', {});
+      return id.matches('^[A-Za-z0-9-]{8,64}$')
+        && v.keys().hasOnly(fields) && v.keys().hasAll(fields.removeAll(['lessonId']))
+        && v.classId is string && vmAudienceOk(v.audience)
+        && s is map && s.keys().hasOnly(['type','courseId','unitId','wordIds']) && s.type in ['course','unit','words']
+        && s.courseId is string && v.classId in vmCourseClasses(vmCourseNow(s.courseId))
+        && (s.type == 'course' || (s.unitId is string && s.unitId.size() >= 1 && s.unitId.size() <= 128))
+        && (s.type != 'words' || (s.wordIds is list && s.wordIds.size() >= 1 && s.wordIds.size() <= 300))
+        && (s.type == 'words' || !('wordIds' in s))
+        && v.dailyCount is int && v.dailyCount >= 1 && v.dailyCount <= 30
+        && v.activities is list && v.activities.size() >= 1 && v.activities.size() <= 10
+        && vmActivityOk(v.activities, 0) && vmActivityOk(v.activities, 1) && vmActivityOk(v.activities, 2)
+        && vmActivityOk(v.activities, 3) && vmActivityOk(v.activities, 4) && vmActivityOk(v.activities, 5)
+        && vmActivityOk(v.activities, 6) && vmActivityOk(v.activities, 7) && vmActivityOk(v.activities, 8)
+        && vmActivityOk(v.activities, 9)
+        && v.pass is map && v.pass.keys().hasOnly(['minAccuracy','needAllRequired'])
+        && v.pass.minAccuracy is int && v.pass.minAccuracy >= 0 && v.pass.minAccuracy <= 100
+        && v.get('pass', {}).get('needAllRequired', false) is bool
+        && v.startDate is string && vmClassProgressDay(v.startDate) && v.dueDate is string && vmClassProgressDay(v.dueDate)
+        && v.startDate <= v.dueDate
+        && v.requireCorrection is bool && v.reward is bool && v.repeat in ['daily','once']
+        && (v.reward == false || vmShortId(v.get('lessonId', null), 64))
+        && (!('lessonId' in v) || vmShortId(v.lessonId, 64))
+        && v.updatedAt == request.time;
+    }
+    match /vm_tasks/{taskId} {
+      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
+      allow create: if vmStaffOf(request.resource.data.get('classId', null)) && vmValidTask(taskId)
+        && request.resource.data.createdBy == (isAdmin() ? 'admin' : me())
+        && request.resource.data.createdAt == request.time;
+      allow update: if vmStaffOf(resource.data.classId) && vmValidTask(taskId)
+        && request.resource.data.classId == resource.data.classId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    // vm_task_runs/{taskId}_{yyyy-mm-dd}：任務每一天一個實例（台灣日期）；單次任務只有開始日那一個。
+    //   欄位 taskId、classId、date、dueDate（每日任務＝當天；單次＝任務的截止日）、audience（建立時抄任務的）、createdBy、createdAt。
+    //   老師端在建任務（或延長日期）時同一批建好整段日期的實例（規則用 getAfter 讀同一批的任務），學生不能建；建了不能改，主管能刪。
+    function vmValidRun(runId) {
+      let v = request.resource.data;
+      let task = getAfter(/databases/$(db)/documents/vm_tasks/$(v.get('taskId', '-'))).data;
+      return v.keys().hasOnly(['taskId','classId','date','dueDate','audience','createdBy','createdAt'])
+        && v.keys().hasAll(['taskId','classId','date','dueDate','audience','createdBy','createdAt'])
+        && v.taskId is string && v.date is string && vmClassProgressDay(v.date)
+        && runId == v.taskId + '_' + v.date
+        && v.classId == task.classId && v.audience == task.audience
+        && v.date >= task.startDate && v.date <= task.dueDate
+        && (task.repeat == 'daily' ? v.dueDate == v.date : (v.date == task.startDate && v.dueDate == task.dueDate))
+        && v.createdBy == (isAdmin() ? 'admin' : me()) && v.createdAt == request.time;
+    }
+    match /vm_task_runs/{runId} {
+      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
+      allow create: if vmStaffOf(request.resource.data.get('classId', null)) && vmValidRun(runId);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // vm_task_progress/{runId}_{學號}：一位學生、一個實例一份。學生只寫自己的、分派給自己（audience）、自己現在在那一班的實例，
+    //   實例的日期到了才能寫（台灣今天 ≥ 實例日期）。狀態只能 notStarted → inProgress → done 往前走；
+    //   startedAt、completedAt 是伺服器時間，寫了就不能改；done 時寫 firstTryRate（0–100）、wrongIds，之後不能改；
+    //   late＝完成那一刻台灣今天 > 實例的 dueDate（逾期補做留在原日期的實例，不開新的）。done 之後只能更新 corrected（訂正過的字）。
+    //   老師只讀自己班（查詢帶 classId）；主管全部；沒有人能刪，主管例外。
+    function vmProgressBase(id) {
+      let v = request.resource.data;
+      let run = get(/databases/$(db)/documents/vm_task_runs/$(v.get('runId', '-'))).data;
+      return isVmStudent() && v.studentId == vmMe() && id == v.runId + '_' + v.studentId
+        && v.keys().hasOnly(['runId','taskId','classId','studentId','status','startedAt','completedAt',
+                             'firstTryRate','wrongIds','late','corrected','updatedAt'])
+        && v.taskId == run.taskId && v.classId == run.classId && vmForMe(run)
+        && vmTaipeiDay() >= run.date && v.updatedAt == request.time
+        && (!('corrected' in v) || (v.status == 'done' && vmWrongIdsShape(v.corrected)))
+        && (v.status == 'notStarted' ? !v.keys().hasAny(['startedAt','completedAt','firstTryRate','wrongIds','late'])
+          : v.status == 'inProgress' ? (!v.keys().hasAny(['completedAt','firstTryRate','wrongIds','late'])
+              && v.startedAt == (resource != null && resource.data.get('startedAt', null) != null ? resource.data.startedAt : request.time))
+          : v.status == 'done' && v.keys().hasAll(['startedAt','completedAt','firstTryRate','wrongIds','late'])
+              && v.firstTryRate is int && v.firstTryRate >= 0 && v.firstTryRate <= 100 && vmWrongIdsShape(v.wrongIds)
+              && v.startedAt == (resource != null && resource.data.get('startedAt', null) != null ? resource.data.startedAt : request.time)
+              && (resource != null && resource.data.status == 'done'
+                ? (v.late == resource.data.late && v.completedAt == resource.data.completedAt)
+                : (v.late == (vmTaipeiDay() > run.dueDate) && v.completedAt == request.time)));
+    }
+    function vmProgressDoneEdit() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['corrected','updatedAt']);
+    }
+    match /vm_task_progress/{id} {
+      allow get: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
+      allow list: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
+      allow create: if vmProgressBase(id);
+      allow update: if vmProgressBase(id)
+        && (resource.data.status == 'done' ? vmProgressDoneEdit()
+          : resource.data.status == 'inProgress' ? request.resource.data.status in ['inProgress','done'] : true);
+      allow delete: if isAdmin();
+    }
+
+    // vm_reward_settings/{班級}_{課}：每課獎勵設定的現行版本；vm_reward_settings/{班級}_{課}_v{n}：第 n 版的凍結副本（建立後誰都不能改、不能刪）。
+    //   欄位 classId、lessonId、version、enabled、cap（每課上限 0–1000）、conditions{條件id: {points 0–cap, rule ≤ 60 字}}（1–5 個）、updatedBy、updatedAt。
+    //   第一次建 version＝1；每次修改 version＋1，而且同一批要建好內容一模一樣的 _v{新版本}（舊版本副本都留著，帳本用版本號查上限）。
+    //   只有那一班的老師、主管能改；該班學生讀得到（畫面顯示可得／已得／剩餘）。改設定不回頭扣已確認的點數（帳本、累計值都不能減）。
+    function vmRewardBody(v) {
+      let cs = v.get('conditions', {});
+      return v.keys().hasOnly(['classId','lessonId','version','enabled','cap','conditions','updatedBy','updatedAt'])
+        && v.keys().hasAll(['classId','lessonId','version','enabled','cap','conditions','updatedBy','updatedAt'])
+        && v.classId is string && vmShortId(v.lessonId, 64) && !v.lessonId.matches('^v[0-9]+$')
+        && v.version is int && v.version >= 1 && v.enabled is bool
+        && v.cap is int && v.cap >= 0 && v.cap <= 1000
+        && cs is map && cs.size() >= 1 && cs.size() <= 5
+        && cs.keys().join(' ').matches('^[A-Za-z0-9-]{1,32}( [A-Za-z0-9-]{1,32})*$');
+    }
+    function vmRewardCondOk(c, cap) {
+      return c is map && c.keys().hasOnly(['points','rule']) && c.points is int && c.points >= 0 && c.points <= cap
+        && c.rule is string && c.rule.size() <= 60;
+    }
+    function vmRewardVersionPath(classId, lessonId, n) {
+      return /databases/$(db)/documents/vm_reward_settings/$(classId + '_' + lessonId + '_v' + string(n));
+    }
+    function vmRewardSettingsWrite(id) {
+      let v = request.resource.data;
+      let cs = v.get('conditions', {});
+      let keys = cs.keys();
+      let vp = vmRewardVersionPath(v.get('classId', '-'), v.get('lessonId', '-'), v.get('version', 0));
+      return vmRewardBody(v) && id == v.classId + '_' + v.lessonId
+        && vmRewardCondOk(cs[keys[0]], v.cap)
+        && (keys.size() < 2 || vmRewardCondOk(cs[keys[1]], v.cap)) && (keys.size() < 3 || vmRewardCondOk(cs[keys[2]], v.cap))
+        && (keys.size() < 4 || vmRewardCondOk(cs[keys[3]], v.cap)) && (keys.size() < 5 || vmRewardCondOk(cs[keys[4]], v.cap))
+        && v.updatedBy == (isAdmin() ? 'admin' : me()) && v.updatedAt == request.time
+        && v.version == (resource == null ? 1 : resource.data.version + 1)
+        && (resource == null || (v.classId == resource.data.classId && v.lessonId == resource.data.lessonId))
+        && !exists(vp) && existsAfter(vp) && getAfter(vp).data == v;
+    }
+    // 版本副本：只能和現行版本同一批建立，內容和現行版本一樣
+    function vmRewardVersionWrite(id) {
+      let v = request.resource.data;
+      let cur = getAfter(/databases/$(db)/documents/vm_reward_settings/$(v.get('classId', '-') + '_' + v.get('lessonId', '-'))).data;
+      return vmRewardBody(v) && id == v.classId + '_' + v.lessonId + '_v' + string(v.version) && cur == v;
+    }
+    match /vm_reward_settings/{id} {
+      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || vmInMyClass(resource.data.classId);
+      allow create: if vmStaffOf(request.resource.data.get('classId', null))
+        && (id.matches('^.+_v[0-9]+$') && !exists(/databases/$(db)/documents/vm_reward_settings/$(id))
+          ? vmRewardVersionWrite(id) : vmRewardSettingsWrite(id));
+      allow update: if vmStaffOf(resource.data.classId) && !id.matches('^.+_v[0-9]+$') && vmRewardSettingsWrite(id);
+      allow delete: if false;
+    }
+
+    // vm_reward_ledger/{學號}_{班級}_{課}_{條件}：獎勵帳本，一位學生在一班一課的一個條件只有一筆（同一個 id），
+    //   所以自主練習（source practice）和老師任務（source task）共用同一個鍵：同一個條件只能領一次，任務的成果不能再拿去領自主練習。
+    //   學生只能替自己建一筆 pending：用現行設定版本（enabled）、金額＝那一版這個條件的 points（> 0、≤ cap）；
+    //     source task 時 sourceRef＝自己 done 的任務進度 id，而且那個任務 reward＝true、lessonId＝這一課、同一班；source practice 時 sourceRef＝'practice'。
+    //   老師（那一班）或主管只能把 pending 改成 confirmed 一次（confirmedBy、confirmedAt＝伺服器時間），
+    //   同一次寫入要把 vm_reward_totals/{學號} 的 total 和 byLesson[班級_課] 各加上這筆金額（加完不能超過這一版的 cap），lastLedgerId＝這筆。
+    //   沒有人能刪、不能改回 pending、不能改金額（不回扣）。
+    function vmLedgerCreate(id) {
+      let v = request.resource.data;
+      let set = get(/databases/$(db)/documents/vm_reward_settings/$(v.get('classId', '-') + '_' + v.get('lessonId', '-'))).data;
+      let ver = get(vmRewardVersionPath(v.get('classId', '-'), v.get('lessonId', '-'), v.get('settingsVersion', 0))).data;
+      let cond = ver.conditions.get(v.get('conditionId', '-'), null);
+      return isVmStudent() && v.studentId == vmMe() && vmInMyClass(v.classId)
+        && v.keys().hasOnly(['studentId','classId','lessonId','conditionId','source','sourceRef','settingsVersion','amount','status','createdAt'])
+        && v.keys().hasAll(['studentId','classId','lessonId','conditionId','source','sourceRef','settingsVersion','amount','status','createdAt'])
+        && vmShortId(v.lessonId, 64) && vmShortId(v.conditionId, 32)
+        && id == v.studentId + '_' + v.classId + '_' + v.lessonId + '_' + v.conditionId
+        && v.status == 'pending' && v.createdAt == request.time
+        && set.enabled == true && v.settingsVersion == set.version
+        && cond != null && v.amount is int && v.amount > 0 && v.amount == cond.points && v.amount <= ver.cap
+        && ((v.source == 'practice' && v.sourceRef == 'practice') || (v.source == 'task' && vmLedgerTaskSource(v)));
+    }
+    function vmLedgerTaskSource(v) {
+      let p = get(/databases/$(db)/documents/vm_task_progress/$(v.sourceRef)).data;
+      let task = get(/databases/$(db)/documents/vm_tasks/$(p.taskId)).data;
+      return v.sourceRef is string && p.studentId == vmMe() && p.status == 'done' && p.classId == v.classId
+        && task.reward == true && task.get('lessonId', '') == v.lessonId;
+    }
+    function vmTotalsPath(sid) { return /databases/$(db)/documents/vm_reward_totals/$(sid); }
+    function vmLedgerConfirm(id) {
+      let before = resource.data;
+      let v = request.resource.data;
+      let key = before.classId + '_' + before.lessonId;
+      let tp = vmTotalsPath(before.studentId);
+      let old = exists(tp) ? get(tp).data : {'total': 0, 'byLesson': {}};
+      let now = getAfter(tp).data;
+      let cap = get(vmRewardVersionPath(before.classId, before.lessonId, before.settingsVersion)).data.cap;
+      return before.status == 'pending' && v.status == 'confirmed'
+        && v.diff(before).affectedKeys().hasOnly(['status','confirmedBy','confirmedAt'])
+        && v.confirmedBy == (isAdmin() ? 'admin' : me()) && v.confirmedAt == request.time
+        && now.lastLedgerId == id
+        && now.total == old.get('total', 0) + before.amount
+        && now.byLesson.get(key, 0) == old.get('byLesson', {}).get(key, 0) + before.amount
+        && now.byLesson.get(key, 0) <= cap;
+    }
+    match /vm_reward_ledger/{id} {
+      allow get, list: if isAdmin() || vmTeacherOf(resource.data.classId) || (isVmStudent() && resource.data.studentId == vmMe());
+      allow create: if vmLedgerCreate(id);
+      allow update: if vmStaffOf(resource.data.classId) && vmLedgerConfirm(id);
+      allow delete: if false;
+    }
+    // vm_reward_totals/{學號}：已確認的獎勵累計（學生文件只留這個值；英文平台自己的積分，和靈獸無關）。
+    //   只能跟著帳本的確認一起寫（同一次寫入那筆帳本從 pending 變 confirmed，金額一致），只增不減；學生讀自己的，老師單筆讀自己班的學生。
+    function vmTotalsWrite(sid) {
+      let v = request.resource.data;
+      let lp = /databases/$(db)/documents/vm_reward_ledger/$(v.get('lastLedgerId', '-'));
+      let led = get(lp).data;
+      let oldTotal = resource == null ? 0 : resource.data.total;
+      return v.keys().hasOnly(['studentId','total','byLesson','lastLedgerId','updatedAt'])
+        && v.keys().hasAll(['studentId','total','byLesson','lastLedgerId','updatedAt'])
+        && v.studentId == sid && v.updatedAt == request.time && v.byLesson is map
+        && (resource == null || v.lastLedgerId != resource.data.lastLedgerId)
+        && led.studentId == sid && led.status == 'pending' && getAfter(lp).data.status == 'confirmed'
+        && vmStaffOf(led.classId)
+        && v.total == oldTotal + led.amount
+        && v.byLesson.diff(resource == null ? {} : resource.data.byLesson).affectedKeys().hasOnly([led.classId + '_' + led.lessonId]);
+    }
+    match /vm_reward_totals/{sid} {
+      allow get: if isAdmin() || (isVmStudent() && vmMe() == sid)
+        || (isTeacher() && isVmStudentId(sid) && vmAccount(sid).get('classes', []).hasAny(vmMyClasses()));
+      allow list: if isAdmin();
+      allow create, update: if vmTotalsWrite(sid);
+      allow delete: if false;
+    }
+
     // 通知（學生背完全部單字時通知主管）：學生只能新增自己的，主管讀取與處理
     // 學生學完全部單字時通知主管：每人每班一份。內容會顯示在主管畫面，所以只收固定欄位與格式，
     // 姓名、班級要和帳號一致（VocabMaster 前端也會把內容當純文字顯示）。
