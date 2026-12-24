@@ -898,7 +898,8 @@ service cloud.firestore {
     }
 
     match /vm_uids/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
+      // 主管原本可列出全部對應；允許單筆交易核對，避免重設時誤覆蓋 UID。
+      allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
       allow list: if isAdmin();
       allow write: if isAdmin();
       // 老師：只能替自己班上的學生建立，而且要和該學生帳號上登記的 uid 相同；不能蓋掉既有的對應
