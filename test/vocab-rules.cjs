@@ -2,7 +2,7 @@
 // 執行：firebase emulators:exec --config firebase.cleaning-emulator.json --only firestore "node test/vocab-rules.cjs"
 const fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orderBy,limit}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orderBy,limit,writeBatch}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
   const env=await initializeTestEnvironment({projectId:'demo-bhcs-vocab',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -168,6 +168,31 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(setDoc(doc(teacher,'logins','bhcs00008'),{authEmail:'bhcs00008@stu.bhcs.local',uid:'uidH'}));     // 別班學生
     await assertSucceeds(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidNew'}));
     await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004.rabc@stu.bhcs.local',uid:'uidNew'}));  // 重設密碼仍只有主管能做
+    // New full three-document batch. Keep legacy sequential provision above.
+    const atomic=(db,id,uid,{account={},link={},login={},omit=[]}={})=>{
+      const email=id+'@stu.bhcs.local', b=writeBatch(db);
+      if(!omit.includes('account'))b.set(doc(db,'vm_accounts',id),{role:'student',name:'合成批次',nameKey:'合成批次',classes:['國中-國一'],uid,authEmail:email,createdBy:'bhcst0002',createdAt:Date.now(),...account});
+      if(!omit.includes('uid'))b.set(doc(db,'vm_uids',uid),{accountId:id,role:'student',...link});
+      if(!omit.includes('login'))b.set(doc(db,'logins',id),{uid,authEmail:email,...login});
+      return b.commit();
+    };
+    await assertSucceeds(setDoc(doc(admin,'vm_settings','class_progress_rollout'),{teacherSummariesOnly:true}));
+    await assertFails(getDoc(doc(teacher,'vm_accounts','bhcs71001')));
+    await assertSucceeds(atomic(teacher,'bhcs71001','uidBatch1'));
+    await assertSucceeds(getDoc(doc(as('uidBatch1','bhcs71001@stu.bhcs.local'),'vm_accounts','bhcs71001')));
+    await assertFails(atomic(teacher,'bhcs71001','uidBatch2')); // no overwrite
+    await assertFails(atomic(teacher,'bhcs71002','uidBatch3',{account:{classes:['高中-高三']}}));
+    await assertFails(atomic(teacher,'bhcs71003','uidBatch4',{login:{authEmail:'bhcs71002@stu.bhcs.local'}}));
+    await assertFails(atomic(teacher,'bhcs71004','uidBatch5',{link:{accountId:'bhcs71003'}}));
+    await assertFails(atomic(teacher,'bhcs71005','uidBatch6',{omit:['login']}));
+    await assertFails(atomic(teacher,'bhcs71006','uidBatch7',{omit:['uid']}));
+    await assertFails(atomic(teacher,'bhcs71007','uidBatch8',{omit:['account']}));
+    await assertFails(atomic(teacher,'bhcs71008','teacherUid'));
+    await assertFails(atomic(stuA,'bhcs71009','uidBatch9'));
+    await assertFails(atomic(teacher,'bhcs71010','uidBatch10',{account:{createdBy:'other'}}));
+    await assertFails(atomic(teacher,'bhcs71011','uidBatch11',{account:{authEmail:'bhcs71011.rabc@stu.bhcs.local'}}));
+    await assertSucceeds(setDoc(doc(admin,'vm_settings','class_progress_rollout'),{teacherSummariesOnly:false}));
+    console.log('Atomic student provisioning: complete batch allowed, legacy preserved, partial/collision/cross-class denied.');
     // 別班、跨班的學生：不能刪、不能拉進自己班
     await assertFails(deleteDoc(doc(teacher,'logins','bhcs00008')));
     await assertFails(deleteDoc(doc(teacher,'vm_uids','uidH')));
