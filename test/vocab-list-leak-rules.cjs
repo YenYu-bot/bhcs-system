@@ -1,5 +1,5 @@
 // VocabMaster 權限攻擊情境（2026-12-24，YenYu P0：「teacherContentByClass 只限制單筆讀取，整個 vm_bundles 集合仍允許職員列出」）。
-// 每一個情境都是「不應該讀得到」的讀取；第二個參數是這一版規則的實際結果：
+// 每一個情境都是「不應該讀得到」的讀取；第二個參數是這一版規則的實際結果（第一版是修正前，見 git 歷史；這一版是修正後）：
 //   'hole'＝讀得到（漏洞重現）、'blocked'＝被擋。測試照這張表比對，結果和表不一樣就失敗。
 // 另外 legacy(...) 是「開關關著時刻意照舊放行」的舊版相容讀取，列出來是為了在報告裡看得見，不是攻擊。
 // 只接受 Firestore Emulator，資料全是合成的，不會碰到正式的 bhcs-system 專案。
@@ -78,6 +78,8 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
       await setDoc(W(db,'cA'),{cid:'cA',ver:1,words:{cA_1:{en:'cat',zh:'貓',cid:'cA'}}});
       await setDoc(W(db,'cB'),{cid:'cB',ver:1,words:{cB_1:{en:'bed',zh:'床',cid:'cB'}}});
       await setDoc(W(db,'cC'),{cid:'cC',ver:1,words:Object.fromEntries([1,2,3,4,5].map(i=>['cC_'+i,{en:'w'+i,zh:'字'+i,cid:'cC'}]))});
+      // 借字投影（修正後的共用單字做法）：乙班課程 cB 借的字只有 cC_1
+      await setDoc(doc(db,'vm_bundles','r_cB'),{cid:'cB',ver:1,words:{cC_1:{en:'w1',zh:'字1',cid:'cC'}}});
       await setDoc(W(db,'cX'),{cid:'cX',ver:1,words:{cX_1:{en:'draft',zh:'草稿',cid:'cX'}}});
       // 乙班刪掉的課程（最近刪除）：完整備份含單字
       await setDoc(doc(db,'vm_bundles','trash'),{items:{cOld:{name:'乙班舊課',classIds:[B]}}});
@@ -92,26 +94,29 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
     for(const [flagName,flags] of [['flags off',{}],['both switches on',{teacherContentByClass:true,strictStudentWrites:true}]]){
       await rollout(flags);
       console.log(`\n── vm_bundles (${flagName}) ──`);
-      await attack(`[${flagName}] teacher 甲 lists whole vm_bundles`,'hole',getDocs(collection(t1,'vm_bundles')),n);
-      await attack(`[${flagName}] teacher 甲 queries vm_bundles where cid=='cB'`,'hole',getDocs(query(collection(t1,'vm_bundles'),where('cid','==','cB'))),n);
-      await attack(`[${flagName}] teacher in no class (no VocabMaster account) lists vm_bundles`,'hole',getDocs(collection(t0,'vm_bundles')),n);
-      await attack(`[${flagName}] teacher in no class (assignedClasses []) lists vm_bundles`,'hole',getDocs(collection(tE,'vm_bundles')),n);
+      await attack(`[${flagName}] teacher 甲 lists whole vm_bundles`,'blocked',getDocs(collection(t1,'vm_bundles')),n);
+      await attack(`[${flagName}] teacher 甲 queries vm_bundles where cid=='cB'`,'blocked',getDocs(query(collection(t1,'vm_bundles'),where('cid','==','cB'))),n);
+      await attack(`[${flagName}] teacher in no class (no VocabMaster account) lists vm_bundles`,'blocked',getDocs(collection(t0,'vm_bundles')),n);
+      await attack(`[${flagName}] teacher in no class (assignedClasses []) lists vm_bundles`,'blocked',getDocs(collection(tE,'vm_bundles')),n);
       await attack(`[${flagName}] student lists vm_bundles`,'blocked',getDocs(collection(s1,'vm_bundles')),n);
       await attack(`[${flagName}] student queries vm_bundles where cid=='cC'`,'blocked',getDocs(query(collection(s2,'vm_bundles'),where('cid','==','cC'))),n);
-      await attack(`[${flagName}] 乙 student gets whole shared bundle w_cC via _index.s (B's unit uses only cC_1)`,'hole',getDoc(W(s2,'cC')),words);
+      await attack(`[${flagName}] 乙 student gets whole shared bundle w_cC via _index.s (B's unit uses only cC_1)`,'blocked',getDoc(W(s2,'cC')),words);
+      await attack(`[${flagName}] 甲 student gets 乙 borrowed-word projection r_cB`,'blocked',getDoc(doc(s1,'vm_bundles','r_cB')),words);
+      await attack(`[${flagName}] 丙 student gets 乙 borrowed-word projection r_cB`,'blocked',getDoc(doc(s4,'vm_bundles','r_cB')),words);
+      await attack(`[${flagName}] teacher in no class gets r_cB`,'blocked',getDoc(doc(tE,'vm_bundles','r_cB')),words);
       await attack(`[${flagName}] 甲 student gets 乙 bundle w_cB`,'blocked',getDoc(W(s1,'cB')),words);
       await attack(`[${flagName}] 甲 student gets unassigned bundle w_cX`,'blocked',getDoc(W(s1,'cX')),words);
-      await attack(`[${flagName}] teacher 甲 gets 乙's deleted-course backup trash_cOld (full words)`,'hole',getDoc(doc(t1,'vm_bundles','trash_cOld')),s=>'keys '+Object.keys(s.data()).join(','));
-      await attack(`[${flagName}] teacher in no class gets trash_cOld`,'hole',getDoc(doc(t0,'vm_bundles','trash_cOld')),s=>'keys '+Object.keys(s.data()).join(','));
+      await attack(`[${flagName}] teacher 甲 gets 乙's deleted-course backup trash_cOld (full words)`,'blocked',getDoc(doc(t1,'vm_bundles','trash_cOld')),s=>'keys '+Object.keys(s.data()).join(','));
+      await attack(`[${flagName}] teacher in no class gets trash_cOld`,'blocked',getDoc(doc(t0,'vm_bundles','trash_cOld')),s=>'keys '+Object.keys(s.data()).join(','));
       await attack(`[${flagName}] student gets trash_cOld`,'blocked',getDoc(doc(s2,'vm_bundles','trash_cOld')));
       if(flagName==='flags off'){
-        await attack(`[${flagName}] teacher in no class (no VocabMaster account) gets w_cB`,'hole',getDoc(W(t0,'cB')),words);
-        await attack(`[${flagName}] teacher in no class (assignedClasses []) gets w_cB`,'hole',getDoc(W(tE,'cB')),words);
+        await attack(`[${flagName}] teacher in no class (no VocabMaster account) gets w_cB`,'blocked',getDoc(W(t0,'cB')),words);
+        await attack(`[${flagName}] teacher in no class (assignedClasses []) gets w_cB`,'blocked',getDoc(W(tE,'cB')),words);
         await legacy(`[${flagName}] teacher 甲 gets 乙 bundle w_cB (old teacher screens load every course while teacherContentByClass is off)`,getDoc(W(t1,'cB')));
       }else{
         await attack(`[${flagName}] teacher 甲 gets 乙 bundle w_cB`,'blocked',getDoc(W(t1,'cB')),words);
         await attack(`[${flagName}] teacher in no class gets w_cB`,'blocked',getDoc(W(tE,'cB')),words);
-        await attack(`[${flagName}] teacher 乙 gets whole shared w_cC via _index.s`,'hole',getDoc(W(t2,'cC')),words);
+        await attack(`[${flagName}] teacher 乙 gets whole shared w_cC via _index.s`,'blocked',getDoc(W(t2,'cC')),words);
       }
     }
     await rollout({});
@@ -133,15 +138,16 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
     await attack('student moved 甲→乙 gets 甲 daily plan','blocked',getDoc(doc(s1,'vm_daily_plan',A+'_'+today)));
     await attack('student moved 甲→乙 gets own old-class vm_practice','blocked',getDoc(doc(s1,'vm_practice','bhcs00001_'+A)));
     await attack('student moved 甲→乙 gets own old-class day summary','blocked',getDoc(doc(s1,'vm_class_progress',A,'days',today,'students','bhcs00001')));
-    await attack('student moved 甲→乙 lists 甲 rank (where classes contains 甲, limit 30)','hole',getDocs(query(collection(s1,'vm_rank'),where('classes','array-contains',A),limit(30))),n);
+    // 還沒修（規則看不到分頁游標）：全校前 30 那條路（limit ≤ 30）配任何 where／startAfter 都過。要改成伺服器寫的排行榜文件，見 PR 說明。
+    await attack('student moved 甲→乙 lists 甲 rank (where classes contains 甲, limit 30) [NOT FIXED: school top-30 path]','hole',getDocs(query(collection(s1,'vm_rank'),where('classes','array-contains',A),limit(30))),n);
     await legacy('student moved 甲→乙 still lists own old exam records (own data, by design)',getDocs(query(collection(s1,'vm_exams'),where('studentId','==','bhcs00001'))));
     await seed(db=>setDoc(doc(db,'vm_accounts','bhcs00001'),{role:'student',name:'合成生甲',classes:[A],uid:'uid1'}));
 
     console.log('\n── other vm_ collections: get vs list/query ──');
     // vm_users
-    await attack('teacher in no class (no account) lists vm_users','hole',getDocs(collection(t0,'vm_users')),n);
-    await attack('teacher in no class (assignedClasses []) lists vm_users','hole',getDocs(collection(tE,'vm_users')),n);
-    await attack('teacher in no class gets 乙 vm_users','hole',getDoc(doc(t0,'vm_users','bhcs00002')));
+    await attack('teacher in no class (no account) lists vm_users','blocked',getDocs(collection(t0,'vm_users')),n);
+    await attack('teacher in no class (assignedClasses []) lists vm_users','blocked',getDocs(collection(tE,'vm_users')),n);
+    await attack('teacher in no class gets 乙 vm_users','blocked',getDoc(doc(t0,'vm_users','bhcs00002')));
     await legacy('teacher 甲 lists every vm_users (old teacher dashboard; teacherSummariesOnly off)',getDocs(collection(t1,'vm_users')));
     await attack('student lists vm_users','blocked',getDocs(collection(s1,'vm_users')),n);
     await attack('student gets another vm_users','blocked',getDoc(doc(s1,'vm_users','bhcs00002')));
@@ -151,16 +157,16 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
     await attack('[teacherSummariesOnly on] teacher gets another teacher account','blocked',getDoc(doc(t1,'vm_accounts','bhcst0002')));
     await rollout({});
     // vm_accounts
-    await attack('teacher in no class (no account) lists vm_accounts','hole',getDocs(collection(t0,'vm_accounts')),n);
-    await attack('teacher in no class (assignedClasses []) lists vm_accounts','hole',getDocs(collection(tE,'vm_accounts')),n);
-    await attack('teacher in no class gets 乙 student account','hole',getDoc(doc(t0,'vm_accounts','bhcs00002')));
+    await attack('teacher in no class (no account) lists vm_accounts','blocked',getDocs(collection(t0,'vm_accounts')),n);
+    await attack('teacher in no class (assignedClasses []) lists vm_accounts','blocked',getDocs(collection(tE,'vm_accounts')),n);
+    await attack('teacher in no class gets 乙 student account','blocked',getDoc(doc(t0,'vm_accounts','bhcs00002')));
     await legacy('teacher 甲 lists every vm_accounts (old teacher screens; teacherSummariesOnly off)',getDocs(collection(t1,'vm_accounts')));
     await attack('student lists vm_accounts','blocked',getDocs(collection(s1,'vm_accounts')),n);
     await attack('student queries vm_accounts where classes contains own class','blocked',getDocs(query(collection(s1,'vm_accounts'),where('classes','array-contains',A))),n);
     await attack('student gets another account','blocked',getDoc(doc(s1,'vm_accounts','bhcs00002')));
     // vm_rank
-    await attack('甲 student gets 乙 student rank doc by id (list only allows own class / top 30)','hole',getDoc(doc(s1,'vm_rank','bhcs00002')),s=>JSON.stringify(s.data()));
-    await attack('甲 student lists 乙 class rank (where classes contains 乙, limit 30)','hole',getDocs(query(collection(s1,'vm_rank'),where('classes','array-contains',B),limit(30))),n);
+    await attack('甲 student gets 乙 student rank doc by id (list only allows own class / top 30)','blocked',getDoc(doc(s1,'vm_rank','bhcs00002')),s=>JSON.stringify(s.data()));
+    await attack('甲 student lists 乙 class rank (where classes contains 乙, limit 30) [NOT FIXED: school top-30 path]','hole',getDocs(query(collection(s1,'vm_rank'),where('classes','array-contains',B),limit(30))),n);
     await attack('甲 student lists vm_rank without a limit','blocked',getDocs(collection(s1,'vm_rank')),n);
     await legacy('甲 student lists school top 30 (orderBy score, limit 30; masked names, by design)',getDocs(query(collection(s1,'vm_rank'),orderBy('score','desc'),limit(30))));
     await attack('teacher lists vm_rank','blocked',getDocs(collection(t1,'vm_rank')),n);
@@ -177,8 +183,8 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
       const id=col==='vm_class_settings'?B:B+'_'+today;
       await attack(`student lists ${col}`,'blocked',getDocs(collection(s1,col)),n);
       await attack(`student gets 乙 ${col}`,'blocked',getDoc(doc(s1,col,id)));
-      await attack(`teacher in no class (no account) lists ${col}`,'hole',getDocs(collection(t0,col)),n);
-      await attack(`teacher in no class (assignedClasses []) gets 乙 ${col}`,'hole',getDoc(doc(tE,col,id)));
+      await attack(`teacher in no class (no account) lists ${col}`,'blocked',getDocs(collection(t0,col)),n);
+      await attack(`teacher in no class (assignedClasses []) gets 乙 ${col}`,'blocked',getDoc(doc(tE,col,id)));
       await legacy(`teacher 甲 lists every ${col} (teacherSummariesOnly off)`,getDocs(collection(t1,col)));
       await rollout({teacherSummariesOnly:true});
       await attack(`[teacherSummariesOnly on] teacher 甲 lists ${col}`,'blocked',getDocs(collection(t1,col)),n);
@@ -209,10 +215,10 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
     await attack('teacher collection-group query on students','blocked',getDocs(collectionGroup(t1,'students')),n);
     await attack('student collection-group query on students','blocked',getDocs(collectionGroup(s1,'students')),n);
     // 舊的一字一份集合（vm_words、vm_courses）：老師讀得到全部教材
-    await attack('teacher 甲 lists legacy vm_words (every class)','hole',getDocs(collection(t1,'vm_words')),n);
-    await attack('teacher 甲 gets 乙 legacy vm_words doc','hole',getDoc(doc(t1,'vm_words','w1')));
-    await attack('teacher in no class lists legacy vm_words','hole',getDocs(collection(t0,'vm_words')),n);
-    await attack('teacher in no class lists legacy vm_courses','hole',getDocs(collection(t0,'vm_courses')),n);
+    await attack('teacher 甲 lists legacy vm_words (every class)','blocked',getDocs(collection(t1,'vm_words')),n);
+    await attack('teacher 甲 gets 乙 legacy vm_words doc','blocked',getDoc(doc(t1,'vm_words','w1')));
+    await attack('teacher in no class lists legacy vm_words','blocked',getDocs(collection(t0,'vm_words')),n);
+    await attack('teacher in no class lists legacy vm_courses','blocked',getDocs(collection(t0,'vm_courses')),n);
     await attack('student lists legacy vm_words','blocked',getDocs(collection(s1,'vm_words')),n);
     // vm_settings, vm_notifications
     await attack('student lists vm_settings','blocked',getDocs(collection(s1,'vm_settings')),n);
@@ -229,6 +235,6 @@ const words=s=>s.exists()?`words ${Object.keys(s.data().words||{}).join(',')}`:'
 
     const holes=rows.filter(r=>r.startsWith('HOLE')).length, blocked=rows.filter(r=>r.startsWith('blocked')).length, leg=rows.filter(r=>r.startsWith('legacy')).length;
     assert.equal(mismatches,0,mismatches+' case(s) differ from the expected table');
-    console.log(`\nPASS vocab list/get leak table: ${holes} holes reproduced, ${blocked} blocked, ${leg} legacy reads (switch-off compatibility, listed on purpose).`);
+    console.log(`\nPASS vocab list/get leak table: ${holes} holes still open, ${blocked} blocked, ${leg} legacy reads (switch-off compatibility, listed on purpose).`);
   }finally{ await env.cleanup(); }
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -866,6 +866,13 @@ service cloud.firestore {
         && vmAccount(id).get('classes', []).hasOnly(vmMyClasses());
     }
 
+    // 2026-12-24 P0：有 VocabMaster 帳號、而且至少負責一個班的老師。教室日誌老師（沒有 vm_accounts）和沒分派班的老師都不算，
+    // 開關關著時的舊版「老師讀全部」只給這種老師，沒有班的老師什麼都讀不到。
+    function vmClassTeacher() {
+      return isTeacher() && exists(/databases/$(db)/documents/vm_accounts/$(me()))
+        && vmMyClasses().size() > 0;
+    }
+
     match /vm_uids/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
       allow list: if isAdmin();
@@ -885,10 +892,11 @@ service cloud.firestore {
     //   刪除只屬於自己班的學生；其餘只有主管能改
     match /vm_accounts/{id} {
       allow get: if isAdmin() || (isVmStudent() && vmMe() == id)
-        || (isTeacher() && (!vmClassProgressEnforced() || me() == id
+        || (isTeacher() && (me() == id || (!vmClassProgressEnforced() && vmClassTeacher())
           || (isVmStudentId(id) && resource.data.get('classes', []).hasAny(vmMyClasses()))));
-      allow list: if isAdmin() || (isTeacher() && (!vmClassProgressEnforced()
-        || resource.data.classes.hasAny(vmMyClasses())));
+      // 列出和單筆讀取同樣的限制：開關關著只給有班的老師（舊版老師端讀全部）；開了只列自己班（查詢帶 classes array-contains 自己的班）
+      allow list: if isAdmin() || (!vmClassProgressEnforced() && vmClassTeacher())
+        || (isTeacher() && resource.data.classes.hasAny(vmMyClasses()));
       allow create: if isAdmin() || (isTeacher() && isVmStudentId(id)
         && request.resource.data.keys().hasOnly(['role','name','nameKey','classes','uid','authEmail','createdAt','createdBy','mustChangePassword'])
         && request.resource.data.get('mustChangePassword', false) is bool
@@ -957,11 +965,11 @@ service cloud.firestore {
     // 整份學習紀錄的重置屆時交給主管，不能透過原路徑寫回或刪掉。
     match /vm_users/{id} {
       allow get: if isAdmin() || (isVmStudent() && vmMe() == id)
-        || (isTeacher() && !vmClassProgressEnforced());
-      allow list, delete: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
-      allow create: if isAdmin() || (isTeacher() && !vmClassProgressEnforced())
+        || (vmClassTeacher() && !vmClassProgressEnforced());
+      allow list, delete: if isAdmin() || (vmClassTeacher() && !vmClassProgressEnforced());
+      allow create: if isAdmin() || (vmClassTeacher() && !vmClassProgressEnforced())
         || (isVmStudent() && vmMe() == id && vmStudentProgressCreate());
-      allow update: if isAdmin() || (isTeacher() && !vmClassProgressEnforced()) || vmStudentSelfUpdate(id);
+      allow update: if isAdmin() || (vmClassTeacher() && !vmClassProgressEnforced()) || vmStudentSelfUpdate(id);
     }
     // 學生改自己的學習紀錄。用條件式分開走，嚴格模式關著時完全不算嚴格模式那一段（規則一次最多算 1000 個運算式）。
     function vmStudentSelfUpdate(id) {
@@ -1285,7 +1293,10 @@ service cloud.firestore {
     }
     // 學生的班級榜只能查自己的班；全校榜一次最多 30 筆，名字都已遮過。主管保留排名管理。老師不能在不變更班籍時改排名。
     match /vm_rank/{id} {
-      allow get: if isAdmin() || isVmStudent() || vmTeacherRankMember(id);
+      // 學生單筆讀取：自己的，或同班同學的（和列出的「自己班」一致；以前任何學生都能用學號讀任何人的排名文件）
+      allow get: if isAdmin() || vmTeacherRankMember(id)
+        || (isVmStudent() && (vmMe() == id
+          || (resource != null && resource.data.get('classes', []).hasAny(vmStudentClasses()))));
       allow list: if isAdmin() || (isVmStudent()
         && (resource.data.classes.hasAny(vmAccount(vmMe()).get('classes', [])) || request.query.limit <= 30));
       allow create, update: if isVmStudent() && vmMe() == id
@@ -1309,57 +1320,53 @@ service cloud.firestore {
     //   未指派（未分類）的課程只有主管能改、能刪。
     // 規則不能逐一檢查 map 的每個鍵，所以老師寫 courses／trash 時要附 touched（這次改的課程 id，最多 10 個），
     // 規則確認改到的鍵都在 touched 裡，再逐一檢查。前端一次超過 10 個會分批寫。
-    // 讀取（2026-12 班級隔離 PR）：
-    //   _index、courses：登入的學生、職員都能讀（全部課程放在同一份文件，舊版 VocabMaster 登入就讀這份；
-    //     裡面是課程名稱、分派的班、單元引用的單字 ID，沒有單字內容。要連課程清單都分班，得把這份拆開，另案）。
-    //   w_{課程id}（單字內容）：學生只讀分派給自己班的課程，或 _index.s 登記「引用這門課程單字」的課程
-    //     （_index.s[課程id]＝[引用的課程id…]，最多 10 個；老師寫 _index 只能改 c、w，所以 s 只有主管能改）裡有一門分派給自己班；
-    //     老師在 class_progress_rollout.teacherContentByClass 打開後只讀自己班的（預設照舊讀全部，
-    //     因為舊版老師端一次載入全部課程）；主管全部。trash 類只有職員讀。
-    //   單元引用單字（多對多，一個字一筆）：引用的課程分派給哪一班，那一班的學生就讀得到被引用課程的單字包
-    //     ——整包都讀得到，不只被引用的那幾個字（規則不能逐字檢查）。
+    // 讀取（2026-12 班級隔離 PR；2026-12-24 P0 修正）：
+    //   列出／查詢整個 vm_bundles：只有主管。以前職員都能列出，等於繞過下面每一份的單筆限制（兩個開關開不開都一樣）。
+    //     舊版 VocabMaster 和新平台資料層都只用單筆 getDoc，不列出，所以關掉列出不影響它們。
+    //   _index、courses：登入的學生、職員都能讀（課程名稱、分派的班、單元引用的單字 ID，沒有單字內容；舊版登入就讀這兩份）。
+    //   w_{課程id}（家在這門課程的單字）、r_{課程id}（這門課程的單元從別的課程借來的字，見下面「共用單字」）：
+    //     學生只讀分派給自己班的課程（看帳號上現在的班，每次讀取都重查）；
+    //     老師：teacherContentByClass 打開後只讀自己班的；關著時照舊讀全部（舊版老師端一次載入全部課程），但要是有班的老師（vmClassTeacher）；
+    //     主管全部。
+    //   trash（最近刪除的索引，只有名稱和班）：有班的老師；trash_{課程id}（刪除前的完整備份，含單字）：備份上的班全是自己班的老師。
+    //   其他 id：只有主管。
+    // 共用單字（多對多，一個字一筆、一個 ID，家在一門課程）：規則不能逐字檢查一份文件裡的欄位，
+    //   所以「乙班的單元引用丙班課程的 1 個字」不能再讓乙班讀整份 w_丙（以前用 _index.s 放行，整包外洩）。
+    //   改成：匯入／編輯工具把這門課程的單元引用到的別課程的字，抄一份唯讀投影到 r_{這門課程}（字的 ID、cid＝家不變），
+    //   _index.r[課程id] 記版本。r_ 和 w_ 用同一條讀取規則（只看這門課程分派給哪一班），讀的人只拿得到自己課程用到的字。
+    //   _index.s 只剩「誰引用誰」的登記（給工具知道改了家裡的字要重做哪些 r_），不再放行任何讀取。
     function vmStudentClasses() { return vmAccount(vmMe()).get('classes', []); }
-    function vmSharesOf(cid) {
-      let ref = /databases/$(db)/documents/vm_bundles/_index;
-      return exists(ref) ? get(ref).data.get('s', {}).get(cid, []) : [];
-    }
-    function vmSharedHit(refs, i, mine) {
-      return refs.size() > i && vmCourseClasses(vmCourseNow(refs[i])).hasAny(mine);
-    }
     function vmWordsVisible(cid, mine) {
       let c = vmCourseNow(cid);
-      return c != null && (vmCourseClasses(c).hasAny(mine) || vmSharedWordsVisible(vmSharesOf(cid), mine));
-    }
-    function vmSharedWordsVisible(refs, mine) {
-      return refs is list && refs.size() <= 10 && (vmSharedHit(refs, 0, mine) || vmSharedHit(refs, 1, mine)
-        || vmSharedHit(refs, 2, mine) || vmSharedHit(refs, 3, mine) || vmSharedHit(refs, 4, mine)
-        || vmSharedHit(refs, 5, mine) || vmSharedHit(refs, 6, mine) || vmSharedHit(refs, 7, mine)
-        || vmSharedHit(refs, 8, mine) || vmSharedHit(refs, 9, mine));
+      return c != null && vmCourseClasses(c).hasAny(mine);
     }
     function vmTeacherContentByClass() {
       let flag = /databases/$(db)/documents/vm_settings/class_progress_rollout;
       return exists(flag) && get(flag).data.get('teacherContentByClass', false) == true;
     }
+    function vmIsWordsDoc(id) { return id.matches('^[wr]_.+'); }
+    function vmWordsCid(id) { return id[2:id.size()]; }
     function vmBundleGet(id) {
       return isAdmin()
         || ((id == '_index' || id == 'courses') && isVmUser())
-        || (id.matches('^w_.+') && isTeacher()
-          && (!vmTeacherContentByClass() || vmWordsVisible(id.replace('^w_', ''), vmMyClasses())))
-        || (id.matches('^w_.+') && isVmStudent() && vmWordsVisible(id.replace('^w_', ''), vmStudentClasses()))
-        || (!id.matches('^w_.+') && id != '_index' && id != 'courses' && isStaff());
+        || (vmIsWordsDoc(id) && isTeacher()
+          && (vmTeacherContentByClass() ? vmWordsVisible(vmWordsCid(id), vmMyClasses()) : vmClassTeacher()))
+        || (vmIsWordsDoc(id) && isVmStudent() && vmWordsVisible(vmWordsCid(id), vmStudentClasses()))
+        || (id == 'trash' && vmClassTeacher())
+        || (id.matches('^trash_.+') && isTeacher() && resource != null && vmTrashMetaOk(resource.data, vmMyClassSet()));
     }
     match /vm_bundles/{id} {
       allow get: if vmBundleGet(id);
-      allow list: if isStaff();
+      allow list: if isAdmin();
       allow write: if isAdmin();
       allow create, update: if isTeacher() && (
            (id == 'courses' && vmTeacherCoursesWrite())
         || (id == '_index' && vmTeacherIndexWrite())
         || (id == 'trash' && vmTeacherTrashIndexWrite())
         || (id.matches('^trash_.+') && vmTeacherTrashSet(id))
-        || (id.matches('^w_.+') && vmTeacherWordsSet(id)));
+        || (vmIsWordsDoc(id) && vmTeacherWordsSet(id)));
       allow delete: if isTeacher() && (
-           (id.matches('^w_.+') && vmTeacherWordsDelete(id))
+           (vmIsWordsDoc(id) && vmTeacherWordsDelete(id))
         || (id.matches('^trash_.+') && vmTeacherTrashDelete()));
     }
     // 課程的班級：classIds（新欄位）優先，沒有才看舊的 classId
@@ -1394,22 +1401,24 @@ service cloud.firestore {
         && vmTouchedOk(t, 6, before, after, mine) && vmTouchedOk(t, 7, before, after, mine)
         && vmTouchedOk(t, 8, before, after, mine) && vmTouchedOk(t, 9, before, after, mine);
     }
-    // _index：老師只能更新版本號，不能把別的課程從索引拿掉（拿掉後學生會讀不到那個課程的單字）
+    // _index：老師只能更新版本號（c、w、r），不能把別的課程從索引拿掉（拿掉後學生會讀不到那個課程的單字）；s 只有主管能改
     function vmTeacherIndexWrite() {
       let old = resource == null ? {} : resource.data;
-      return request.resource.data.diff(old).affectedKeys().hasOnly(['c', 'w'])
+      return request.resource.data.diff(old).affectedKeys().hasOnly(['c', 'w', 'r'])
         && request.resource.data.get('w', {}) is map
-        && request.resource.data.get('w', {}).diff(old.get('w', {})).removedKeys().size() == 0;
+        && request.resource.data.get('w', {}).diff(old.get('w', {})).removedKeys().size() == 0
+        && request.resource.data.get('r', {}) is map
+        && request.resource.data.get('r', {}).diff(old.get('r', {})).removedKeys().size() == 0;
     }
     function vmCourseNow(cid) { return get(/databases/$(db)/documents/vm_bundles/courses).data.get('items', {}).get(cid, null); }
-    // 單字包 w_{課程id}：課程現在至少在一個自己的班；課程已經刪掉的話只能刪掉剩下的單字包
+    // 單字包 w_{課程id}、借字投影 r_{課程id}：課程現在至少在一個自己的班；課程已經刪掉的話只能刪掉剩下的單字包
     function vmTeacherWordsSet(id) {
-      let cid = id.replace('^w_', '');
+      let cid = vmWordsCid(id);
       return request.resource.data.get('cid', '') == cid
         && vmCourseClasses(vmCourseNow(cid)).toSet().intersection(vmMyClassSet()).size() > 0;
     }
     function vmTeacherWordsDelete(id) {
-      let cid = id.replace('^w_', '');
+      let cid = vmWordsCid(id);
       let c = vmCourseNow(cid);
       return resource == null || c == null || vmCourseClasses(c).toSet().intersection(vmMyClassSet()).size() > 0;
     }
@@ -1441,24 +1450,24 @@ service cloud.firestore {
     }
     function vmTeacherTrashDelete() { return resource == null || vmTrashMetaOk(resource.data, vmMyClassSet()); }
     match /vm_classes/{id}           { allow read: if isVmUser(); allow write: if isAdmin(); }
-    // 舊的一字一份集合，已改用 vm_bundles；只留主管寫入。舊版 VocabMaster 不再讀這兩個集合，
-    // 學生不分班讀得到全部教材，所以 2026-12 班級隔離 PR 起只給職員讀。
-    match /vm_courses/{id}           { allow read: if isStaff(); allow write: if isAdmin(); }
-    match /vm_words/{id}             { allow read: if isStaff(); allow write: if isAdmin(); }
+    // 舊的一字一份集合，已改用 vm_bundles；舊版 VocabMaster 不再讀這兩個集合（getAll('words'|'courses') 轉讀 vm_bundles）。
+    // 裡面是不分班的全部教材，2026-12-24 起只給主管（以前職員都能列出全部）。
+    match /vm_courses/{id}           { allow read, write: if isAdmin(); }
+    match /vm_words/{id}             { allow read, write: if isAdmin(); }
     match /vm_grammar_sets/{id}      { allow read: if isVmUser(); allow write: if isStaff(); }
     match /vm_grammar_questions/{id} { allow read: if isVmUser(); allow write: if isStaff(); }
-    function vmTeacherClassRule(cid) { return isTeacher() && (!vmClassProgressEnforced() || cid in vmMyClasses()); }
+    function vmTeacherClassRule(cid) { return vmClassTeacher() && (!vmClassProgressEnforced() || cid in vmMyClasses()); }
     // 班級設定、每日計畫：學生只讀自己帳號上的班（2026-12 班級隔離 PR；以前學生讀得到每一班的）
     match /vm_class_settings/{id} {
       allow get: if isAdmin() || (isVmStudent() && id in vmStudentClasses()) || vmTeacherClassRule(id);
-      allow list: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
+      allow list: if isAdmin() || (vmClassTeacher() && !vmClassProgressEnforced());
       allow write: if isAdmin() || vmTeacherClassRule(id);
     }
     match /vm_daily_plan/{id} {
       allow get: if isAdmin() || (isVmStudent() && id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0] in vmStudentClasses())
         || vmTeacherClassRule(id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0]);
-      allow list: if isAdmin() || (isTeacher() && !vmClassProgressEnforced());
-      allow write: if isAdmin() || (isTeacher() && (!vmClassProgressEnforced()
+      allow list: if isAdmin() || (vmClassTeacher() && !vmClassProgressEnforced());
+      allow write: if isAdmin() || (vmClassTeacher() && (!vmClassProgressEnforced()
         || (id.matches('^.+_[0-9]{4}-[0-9]{2}-[0-9]{2}$') && id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0] in vmMyClasses())));
     }
     // 自訂班級、學號流水號：只有主管能改

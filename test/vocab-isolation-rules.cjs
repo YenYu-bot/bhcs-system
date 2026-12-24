@@ -40,12 +40,14 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
         await setDoc(doc(db,'vm_uids','uid'+n),{accountId:'bhcs0000'+n,role:'student'});
         await setDoc(doc(db,'vm_accounts','bhcs0000'+n),{role:'student',name,classes,uid:'uid'+n});
       }
-      // 單元引用單字（多對多）：甲班的 cA 有單元引用 cRef 的字 → _index.s.cRef＝['cA']
-      await setDoc(doc(db,'vm_bundles','_index'),{c:1,w:{cA:1,cB:1,cAB:1,cX:1,cRef:1,cLegacy:1},s:{cRef:['cA']}});
+      // 單元引用單字（多對多）：甲班的 cA 有單元引用 cRef 的字 → _index.s.cRef＝['cA']（只是登記），
+      // 借來的字由匯入工具投影到 r_cA（2026-12-24 起，_index.s 不再讓甲班讀整份 w_cRef）
+      await setDoc(doc(db,'vm_bundles','_index'),{c:1,w:{cA:1,cB:1,cAB:1,cX:1,cRef:1,cLegacy:1},r:{cA:1},s:{cRef:['cA']}});
       await setDoc(doc(db,'vm_bundles','courses'),{ver:1,items:{
         cA:{name:'甲班課本',classIds:[A]}, cB:{name:'乙班課本',classIds:[B]}, cAB:{name:'共用',classIds:[A,B]},
         cX:{name:'主管還沒分派',classIds:[]}, cRef:{name:'丙班課本（甲班的單元引用它的字）',classIds:[C]}, cLegacy:{name:'舊欄位',classId:B}}});
       for(const cid of ['cA','cB','cAB','cX','cRef','cLegacy']) await setDoc(doc(db,'vm_bundles','w_'+cid),{cid,ver:1,words:{['w_'+cid+'_1']:{en:'cat',zh:'貓',cid}}});
+      await setDoc(doc(db,'vm_bundles','r_cA'),{cid:'cA',ver:1,words:{w_cRef_1:{en:'cat',zh:'貓',cid:'cRef'}}});
       await setDoc(doc(db,'vm_bundles','trash'),{items:{}});
       await setDoc(doc(db,'vm_words','w1'),{en:'apple',zh:'蘋果',cid:'cB'});
       await setDoc(doc(db,'vm_courses','cB'),{name:'舊集合',classIds:[B]});
@@ -58,7 +60,9 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     for(const db of [s1,s2,s3,s4]){ await ok(getDoc(doc(db,'vm_bundles','_index')),'student reads _index'); await ok(getDoc(doc(db,'vm_bundles','courses')),'student reads course list'); }
     await ok(getDoc(W(s1,'cA')),'甲 reads own class bundle');
     await ok(getDoc(W(s1,'cAB')),'甲 reads shared-class bundle');
-    await ok(getDoc(W(s1,'cRef')),'甲 reads bundle referenced by own course unit (_index.s)');
+    await no(getDoc(W(s1,'cRef')),'甲 reads whole bundle referenced by own course unit (_index.s no longer grants it)');
+    await ok(getDoc(doc(s1,'vm_bundles','r_cA')),'甲 reads the borrowed-word projection of own course');
+    await no(getDoc(doc(s2,'vm_bundles','r_cA')),'乙 reads 甲 borrowed-word projection');
     await no(getDoc(W(s1,'cB')),'甲 reads 乙 bundle');
     await no(getDoc(W(s1,'cLegacy')),'甲 reads 乙 legacy-classId bundle');
     await no(getDoc(W(s1,'cX')),'甲 reads unassigned bundle');
@@ -67,7 +71,7 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await ok(getDoc(W(s2,'cLegacy')),'乙 reads legacy classId course');
     await no(getDoc(W(s2,'cA')),'乙 reads 甲');
     await no(getDoc(W(s2,'cRef')),'乙 reads 丙 bundle (shared to 甲 only)');
-    await ok(getDoc(W(s3,'cA')),'雙班 reads 甲'); await ok(getDoc(W(s3,'cB')),'雙班 reads 乙'); await ok(getDoc(W(s3,'cRef')),'雙班 reads shared via 甲');
+    await ok(getDoc(W(s3,'cA')),'雙班 reads 甲'); await ok(getDoc(W(s3,'cB')),'雙班 reads 乙'); await no(getDoc(W(s3,'cRef')),'雙班 reads whole w_cRef via 甲 reference'); await ok(getDoc(doc(s3,'vm_bundles','r_cA')),'雙班 reads 甲 projection');
     await no(getDoc(W(s3,'cX')),'雙班 reads unassigned');
     await ok(getDoc(W(s4,'cRef')),'丙 reads own (home of referenced words)');
     await no(getDoc(W(s4,'cA')),'丙 reads 甲 (reference is one-way)');
@@ -80,12 +84,18 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(setDoc(doc(t1,'vm_bundles','_index'),{s:{cB:['cA']}},{merge:true}),'teacher writes _index.s');
     await no(setDoc(doc(s1,'vm_bundles','_index'),{s:{cB:['cA']}},{merge:true}),'student writes _index.s');
     await ok(setDoc(doc(t1,'vm_bundles','_index'),{c:2,w:{cA:2}},{merge:true}),'teacher bumps versions (keeps s)');
-    await ok(getDoc(W(s1,'cRef')),'甲 still reads cRef after teacher bumps _index');
+    await ok(setDoc(doc(t1,'vm_bundles','_index'),{r:{cA:2}},{merge:true}),'teacher bumps projection version');
+    await no(setDoc(doc(t1,'vm_bundles','_index'),{r:{}}),'teacher removes projection versions (whole-doc set)');
+    await ok(setDoc(doc(t1,'vm_bundles','r_cA'),{cid:'cA',ver:2,words:{w_cRef_1:{en:'cat',zh:'貓',cid:'cRef'}}}),'teacher rebuilds own course projection');
+    await no(setDoc(doc(t1,'vm_bundles','r_cB'),{cid:'cB',ver:2,words:{}}),'teacher writes another class course projection');
+    await no(setDoc(doc(s1,'vm_bundles','r_cA'),{cid:'cA',ver:3,words:{}}),'student writes projection');
+    await ok(getDoc(doc(s1,'vm_bundles','r_cA')),'甲 still reads own projection after teacher bumps _index');
     // 老師：預設照舊讀全部（舊版老師端一次載入全部課程）；打開 teacherContentByClass 後只讀自己班
     await ok(getDoc(W(t1,'cB')),'teacher reads other class bundle while flag off');
     await rollout({teacherContentByClass:true});
     await ok(getDoc(W(t1,'cA')),'teacher reads own class bundle (flag on)');
-    await ok(getDoc(W(t1,'cRef')),'teacher reads bundle shared to own class (flag on)');
+    await no(getDoc(W(t1,'cRef')),'teacher reads whole bundle referenced by own class (flag on)');
+    await ok(getDoc(doc(t1,'vm_bundles','r_cA')),'teacher reads own class projection (flag on)');
     await no(getDoc(W(t1,'cB')),'teacher reads other class bundle (flag on)');
     await no(getDoc(W(t1,'cX')),'teacher reads unassigned bundle (flag on)');
     await ok(getDoc(W(t2,'cB')),'teacher 2 reads own (flag on)');
@@ -97,14 +107,17 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await ok(getDoc(W(s1,'cB')),'甲 reads cB after admin assigns it to 甲');
     await seed(db=>setDoc(doc(db,'vm_bundles','courses'),{items:{cB:{name:'乙班課本',classIds:[B]}}},{merge:true}));
     await no(getDoc(W(s1,'cB')),'甲 reads cB after admin removes 甲 again');
-    await seed(db=>setDoc(doc(db,'vm_bundles','_index'),{s:{cRef:[]}},{merge:true}));
-    await no(getDoc(W(s1,'cRef')),'甲 reads cRef after the reference is removed');
-    await seed(db=>setDoc(doc(db,'vm_bundles','_index'),{s:{cRef:['cA']}},{merge:true}));
+    // 課程分派一改，投影也跟著（r_ 只看這門課程分派給哪一班）
+    await seed(db=>setDoc(doc(db,'vm_bundles','courses'),{items:{cA:{name:'甲班課本',classIds:[B]}}},{merge:true}));
+    await no(getDoc(doc(s1,'vm_bundles','r_cA')),'甲 reads cA projection after cA moves to 乙');
+    await ok(getDoc(doc(s2,'vm_bundles','r_cA')),'乙 reads cA projection after cA moves to 乙');
+    await seed(db=>setDoc(doc(db,'vm_bundles','courses'),{items:{cA:{name:'甲班課本',classIds:[A]}}},{merge:true}));
     // 舊的一字一份集合：只給職員
     await no(getDoc(doc(s2,'vm_words','w1')),'student gets legacy word');
     await no(getDocs(collection(s2,'vm_words')),'student lists legacy words');
     await no(getDoc(doc(s2,'vm_courses','cB')),'student gets legacy course');
-    await ok(getDocs(collection(t1,'vm_words')),'teacher lists legacy words');
+    await no(getDocs(collection(t1,'vm_words')),'teacher lists legacy words (all classes; admin only since 2026-12-24)');
+    await ok(getDocs(collection(admin,'vm_words')),'admin lists legacy words');
     await ok(getDoc(doc(admin,'vm_courses','cB')),'admin gets legacy course');
 
     // ── 2. 班級設定、每日計畫：學生只讀自己帳號上的班 ──
@@ -301,8 +314,8 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     // ── 8. 讀取次數：學生打開今日任務 ──
     // 新平台正式資料層（vocabmaster platform/data/firestore/）登入＋載入今日任務讀的文件：
     //   vm_uids/{uid}、vm_accounts/{學號}（登入時對回學號）＋ vm_classes/{班} k 份 ＋ vm_bundles/_index、vm_bundles/courses
-    //   ＋ vm_class_settings/{這班} ＋ vm_users/{學號} ＋ 這班看得到的單字包 m 份（分派的課程＋被引用的課程）。
-    //   N ＝ 6 ＋ k ＋ m。雙班學生（k＝2）在甲班（cA、cAB、cRef，m＝3）：N＝11。規則裡的 get()/exists() 另計（見 PR 說明）。
+    //   ＋ vm_class_settings/{這班} ＋ vm_users/{學號} ＋ 這班看得到的單字包 m 份（分派的課程的 w_，加上有借字的課程的 r_）。
+    //   N ＝ 6 ＋ k ＋ m。雙班學生（k＝2）在甲班（w_cA、w_cAB、r_cA，m＝3）：N＝11。規則裡的 get()/exists() 另計（見 PR 說明）。
     let reads=0;
     const g=async ref=>{ const snap=await getDoc(ref); reads++; return snap; };
     await g(doc(s3,'vm_uids','uid3')); const acct=(await g(doc(s3,'vm_accounts','bhcs00003'))).data();
@@ -310,7 +323,8 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await g(doc(s3,'vm_bundles','_index')); const items=(await g(doc(s3,'vm_bundles','courses'))).data().items;
     await g(doc(s3,'vm_class_settings',A)); await g(doc(s3,'vm_users','bhcs00003'));
     const mine=Object.keys(items).filter(cid=>(items[cid].classIds||[]).includes(A));
-    for(const cid of [...mine,'cRef']) await g(W(s3,cid));
+    for(const cid of mine) await g(W(s3,cid));
+    await g(doc(s3,'vm_bundles','r_cA'));
     assert.equal(reads,6+acct.classes.length+mine.length+1);
     assert.ok(reads<=11,'student today-task load reads at most 11 documents, got '+reads);
 
