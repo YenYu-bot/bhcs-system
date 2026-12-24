@@ -46,12 +46,12 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     // ── 1. 老師任務 vm_tasks ──
     const task=(o={})=>({classId:A,audience:['*'],scope:{type:'unit',courseId:'cA',unitIds:['u1']},lessonId:'L1',dailyCount:10,
       activities:[{id:'listen',count:10},{id:'spell',count:5}],pass:{minAccuracy:80},startDate:d2,dueDate:tomorrow,
-      requireCorrection:true,reward:true,repeat:'daily',version:1,createdBy:'bhcst0001',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...o});
+      requireCorrection:true,reward:true,rewardVersion:null,repeat:'daily',version:1,createdBy:'bhcst0001',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...o});
     const T=(db,id)=>doc(db,'vm_tasks',id), RUN=(db,id)=>doc(db,'vm_task_runs',id), P=(db,id)=>doc(db,'vm_task_progress',id);
     // platform-14：實例建立時凍結任務的那一版（spec，含這一天的字）；TK 記住每個任務現在的內容
     const TK={}, reg=(id,t)=>(TK[id]=t,t);
     const specOf=t=>({taskVersion:t.version,scope:t.scope,...(t.lessonId!==undefined?{lessonId:t.lessonId}:{}),dailyCount:t.dailyCount,wordIds:['w1','w2','w3'],
-      activities:t.activities,pass:t.pass,requireCorrection:t.requireCorrection,reward:t.reward});
+      activities:t.activities,pass:t.pass,requireCorrection:t.requireCorrection,reward:t.reward,rewardVersion:t.rewardVersion});
     const run=(taskId,date,o={})=>({taskId,classId:A,date,dueDate:date,audience:['*'],createdBy:'bhcst0001',createdAt:serverTimestamp(),spec:specOf(TK[taskId]||task()),...o});
     // 建任務：同一批建好整段日期的每日實例（d2、d1、today、tomorrow）
     const createDaily=(db,id,t,dates,ro={})=>{ reg(id,t); const b=writeBatch(db); b.set(T(db,id),t); for(const d of dates) b.set(RUN(db,id+'_'+d),run(id,d,{audience:t.audience,createdBy:t.createdBy,classId:t.classId,...ro})); return b.commit(); };
@@ -254,10 +254,27 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(setDoc(L(s1,lid('bhcs00001','L1','perfect')),entry('bhcs00001','L1','perfect',{amount:20,source:'task',sourceRef:'taskNoRew1_'+today+'_bhcs00001'})),'用不計獎勵的任務成果領');
     await no(setDoc(L(s5,'bhcs00005_'+A+'_L1_perfect'),entry('bhcs00005','L1','perfect',{amount:20,source:'task',sourceRef:'taskOnly5_'+today+'_bhcs00005'})),'任務進度還沒完成就領');
     await no(setDoc(L(s5,'bhcs00005_'+A+'_L1_perfect'),entry('bhcs00005','L1','perfect',{amount:20,source:'task',sourceRef:runT+'_bhcs00001'})),'用別人的任務進度領');
-    await ok(setDoc(L(s1,lid('bhcs00001','L1','perfect')),entry('bhcs00001','L1','perfect',{amount:20,source:'task',sourceRef:runT+'_bhcs00001'})),'任務成果領 perfect 20（待確認）');
-    // 反過來：先用任務領，再用自主練習領同一個條件 → 擋
-    await ok(updateDoc(P(s5,'taskOnly5_'+today+'_bhcs00005'),done()),'bhcs00005 完成指定任務');
-    await ok(setDoc(L(s5,'bhcs00005_'+A+'_L1_pass'),entry('bhcs00005','L1','pass',{source:'task',sourceRef:'taskOnly5_'+today+'_bhcs00005'})),'bhcs00005 用任務成果領 pass');
+    await no(setDoc(L(s1,lid('bhcs00001','L1','perfect')),entry('bhcs00001','L1','perfect',{amount:20,source:'task',sourceRef:runT+'_bhcs00001'})),'原任務派發時沒有獎勵設定，事後不得補領');
+    const rewarded = task({rewardVersion:2,pass:{minAccuracy:80,needAllRequired:true}});
+    const r1='taskReward1_'+today, r5='taskReward5_'+today;
+    await no(createDaily(t1,'taskRewardX',task({rewardVersion:1}),[today]),'新任務不能凍結非現行版號');
+    await ok(createDaily(t1,'taskReward1',rewarded,[today]),'新實例凍結獎勵 v2');
+    await no(setDoc(P(s1,r1+'_bhcs00001'),prog(r1,'bhcs00001',done())),'缺少指定活動不能完成');
+    await no(setDoc(P(s1,r1+'_bhcs00001'),prog(r1,'bhcs00001',done({completedActivities:[{id:'listen',count:9},{id:'spell',count:5}]}))),'少做一題不能完成');
+    await ok(setDoc(P(s1,r1+'_bhcs00001'),prog(r1,'bhcs00001',done({completedActivities:rewarded.activities}))),'完成活動測驗但還沒訂正');
+    const claimTask1=entry('bhcs00001','L1','perfect',{amount:20,source:'task',sourceRef:r1+'_bhcs00001'});
+    await no(setDoc(L(s1,lid('bhcs00001','L1','perfect')),claimTask1),'未訂正不能領獎勵');
+    await ok(updateDoc(P(s1,r1+'_bhcs00001'),{corrected:['w3'],fullyDone:true,fullyDoneAt:serverTimestamp(),updatedAt:serverTimestamp()}),'完成訂正');
+    await no(setDoc(L(s1,lid('bhcs00001','L1','perfect')),{...claimTask1,settingsVersion:1}),'不能換獎勵版本');
+    await ok(setDoc(L(s1,lid('bhcs00001','L1','perfect')),claimTask1),'任務成果領 perfect 20（待確認）');
+    // 反過來：先用任務領，再用自主練習領同一個條件 → 擋；高於獎勵門檻卻低於任務門檻亦不能領
+    await ok(createDaily(t1,'taskFail90',task({rewardVersion:2,audience:['bhcs00005'],pass:{minAccuracy:90}}),[today]),'任務門檻 90');
+    const failRun='taskFail90_'+today;
+    await ok(setDoc(P(s5,failRun+'_bhcs00005'),prog(failRun,'bhcs00005',done({passed:false,wrongIds:[],fullyDone:true,fullyDoneAt:serverTimestamp()}))),'完成但未達任務門檻');
+    await no(setDoc(L(s5,'bhcs00005_'+A+'_L1_pass'),entry('bhcs00005','L1','pass',{source:'task',sourceRef:failRun+'_bhcs00005'})),'獎勵門檻 80 不可蓋過任務門檻 90');
+    await ok(createDaily(t1,'taskReward5',task({rewardVersion:2,audience:['bhcs00005']}),[today]),'指定獎勵任務');
+    await ok(setDoc(P(s5,r5+'_bhcs00005'),prog(r5,'bhcs00005',done({wrongIds:[],fullyDone:true,fullyDoneAt:serverTimestamp()}))),'bhcs00005 完成指定任務');
+    await ok(setDoc(L(s5,'bhcs00005_'+A+'_L1_pass'),entry('bhcs00005','L1','pass',{source:'task',sourceRef:r5+'_bhcs00005'})),'bhcs00005 用任務成果領 pass');
     await no(setDoc(L(s5,'bhcs00005_'+A+'_L1_pass'),entry('bhcs00005','L1','pass')),'bhcs00005 再用自主練習領同一個條件');
     // 確認：老師把 pending 改成 confirmed，同一次加到累計
     // platform-14：確認＝同一批寫帳本、這一班的明細 {學號}_{班級}、總覽 {學號}（沒有排名摘要就不寫）；開關 rewardConfirm 要開

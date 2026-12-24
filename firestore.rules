@@ -1535,10 +1535,15 @@ service cloud.firestore {
       return a.size() <= i || (a[i] is map && a[i].keys().hasOnly(['id','count']) && a[i].keys().hasAll(['id','count'])
         && vmShortId(a[i].id, 32) && a[i].count is int && a[i].count >= 1 && a[i].count <= 50);
     }
+    // 任務儲存時凍結當時的獎勵版號。沒有啟用設定則 null，不能事後拿其他版本領取。
+    function vmTaskRewardVersion(v) {
+      let rp = /databases/$(db)/documents/vm_reward_settings/$(v.classId + '_' + v.get('lessonId', '-'));
+      return v.reward == true && exists(rp) && get(rp).data.enabled == true ? get(rp).data.version : null;
+    }
     function vmValidTask(id) {
       let v = request.resource.data;
       let fields = ['classId','audience','scope','lessonId','dailyCount','activities','pass','startDate','dueDate',
-                    'requireCorrection','reward','repeat','version','createdBy','createdAt','updatedAt'];
+                    'requireCorrection','reward','rewardVersion','repeat','version','createdBy','createdAt','updatedAt'];
       let s = v.get('scope', {});
       return id.matches('^[A-Za-z0-9-]{8,64}$')
         && v.keys().hasOnly(fields) && v.keys().hasAll(fields.removeAll(['lessonId']))
@@ -1565,7 +1570,7 @@ service cloud.firestore {
         && v.requireCorrection is bool && v.reward is bool && v.repeat in ['daily','once']
         && (v.reward == false || vmShortId(v.get('lessonId', null), 64))
         && (!('lessonId' in v) || vmShortId(v.lessonId, 64))
-        && v.version is int && v.updatedAt == request.time;
+        && v.rewardVersion == vmTaskRewardVersion(v) && v.version is int && v.updatedAt == request.time;
     }
     match /vm_tasks/{taskId} {
       allow get: if vmNoDoc('') || isAdmin() || vmTeacherOf(resource.data.classId) || vmForMe(resource.data);
@@ -1598,11 +1603,11 @@ service cloud.firestore {
     function vmRunWho() { return isAdmin() ? 'admin' : me(); }
     function vmRunSpecOk(v, task) {
       let s = v.get('spec', null);
-      let keys = ['taskVersion','scope','lessonId','dailyCount','wordIds','activities','pass','requireCorrection','reward'];
+      let keys = ['taskVersion','scope','lessonId','dailyCount','wordIds','activities','pass','requireCorrection','reward','rewardVersion'];
       return s is map && s.keys().hasOnly(keys) && s.keys().hasAll(keys.removeAll(['lessonId']))
         && s.taskVersion == task.version && s.scope == task.scope && s.dailyCount == task.dailyCount
         && s.activities == task.activities && s.pass == task.pass
-        && s.requireCorrection == task.requireCorrection && s.reward == task.reward
+        && s.requireCorrection == task.requireCorrection && s.reward == task.reward && s.rewardVersion == task.rewardVersion
         && s.get('lessonId', null) == task.get('lessonId', null)
         && s.wordIds is list && s.wordIds.size() >= 1 && s.wordIds.size() <= task.dailyCount
         && s.wordIds.toSet().size() == s.wordIds.size()
@@ -1676,18 +1681,20 @@ service cloud.firestore {
       let wasFully = resource != null && resource.data.get('fullyDone', false) == true;
       return isVmStudent() && v.studentId == vmMe() && id == v.runId + '_' + v.studentId
         && v.keys().hasOnly(['runId','taskId','classId','studentId','status','startedAt','completedAt',
-                             'firstTryRate','wrongIds','late','corrected','taskVersion','passed','fullyDone','fullyDoneAt','updatedAt'])
+                             'firstTryRate','wrongIds','late','corrected','taskVersion','passed','fullyDone','fullyDoneAt','completedActivities','updatedAt'])
         && v.taskId == run.taskId && v.classId == run.classId && vmForMe(run) && !('cancelled' in run)
         && v.taskVersion == run.spec.taskVersion
         && vmTaipeiDay() >= run.date && v.updatedAt == request.time
         && (!('corrected' in v) || (wasDone && vmWrongIdsShape(v.corrected) && v.corrected.size() >= 1))
-        && (v.status == 'notStarted' ? !v.keys().hasAny(['startedAt','completedAt','firstTryRate','wrongIds','late','passed','fullyDone','fullyDoneAt'])
-          : v.status == 'inProgress' ? (!v.keys().hasAny(['completedAt','firstTryRate','wrongIds','late','passed','fullyDone','fullyDoneAt'])
+        && (v.status == 'notStarted' ? !v.keys().hasAny(['startedAt','completedAt','firstTryRate','wrongIds','late','passed','fullyDone','fullyDoneAt','completedActivities'])
+          : v.status == 'inProgress' ? (!v.keys().hasAny(['completedAt','firstTryRate','wrongIds','late','passed','fullyDone','fullyDoneAt','completedActivities'])
               && v.startedAt == (resource != null && resource.data.get('startedAt', null) != null ? resource.data.startedAt : request.time))
           : v.status == 'done' && v.keys().hasAll(['startedAt','completedAt','firstTryRate','wrongIds','late','passed','fullyDone'])
               && v.firstTryRate is int && v.firstTryRate >= 0 && v.firstTryRate <= 100 && vmWrongIdsShape(v.wrongIds)
               && v.wrongIds.toSet().difference(run.spec.wordIds.toSet()).size() == 0
               && v.passed == (v.firstTryRate >= run.spec.pass.minAccuracy)
+              && ((!run.spec.pass.get('needAllRequired', false) && !('completedActivities' in v))
+                  || v.get('completedActivities', []) == run.spec.activities)
               && v.fullyDone == (run.spec.requireCorrection == false
                 || v.wrongIds.toSet().difference(v.get('corrected', []).toSet()).size() == 0)
               && (v.fullyDone == true) == ('fullyDoneAt' in v)
@@ -1821,7 +1828,7 @@ service cloud.firestore {
         && vmShortId(v.lessonId, 64) && vmShortId(v.conditionId, 32)
         && id == v.studentId + '_' + v.classId + '_' + v.lessonId + '_' + v.conditionId
         && v.status == 'pending'
-        && set.enabled == true && v.settingsVersion == set.version
+        && ver.enabled == true && (v.source != 'practice' || (set.enabled == true && v.settingsVersion == set.version))
         && cond != null && v.amount is int && v.amount > 0 && v.amount == cond.points && v.amount <= ver.cap
         && v.sourceRef is string
         && ((v.source == 'practice' && vmLedgerPracticeSource(v, cond)) || (v.source == 'task' && vmLedgerTaskSource(v, cond)));
@@ -1834,7 +1841,9 @@ service cloud.firestore {
       let p = get(/databases/$(db)/documents/vm_task_progress/$(v.sourceRef)).data;
       let run = get(/databases/$(db)/documents/vm_task_runs/$(p.runId)).data;
       return p.studentId == vmMe() && p.status == 'done' && p.classId == v.classId && p.firstTryRate >= cond.minAccuracy
-        && run.spec.reward == true && run.spec.get('lessonId', '') == v.lessonId;
+        && p.passed == true && p.fullyDone == true && !('cancelled' in run)
+        && run.spec.reward == true && run.spec.get('lessonId', '') == v.lessonId
+        && run.spec.rewardVersion == v.settingsVersion;
     }
     function vmLedgerCreate(id) {
       let v = request.resource.data;

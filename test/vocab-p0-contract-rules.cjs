@@ -59,10 +59,10 @@ const eq=(a,b,label)=>{ try{ assert.deepEqual(a,b); }catch(e){ fail(`[${section}
 
     const T=(db,id)=>doc(db,'vm_tasks',id), RUN=(db,id)=>doc(db,'vm_task_runs',id), P=(db,id)=>doc(db,'vm_task_progress',id);
     const task=(o={})=>({classId:A,audience:['*'],scope:{type:'unit',courseId:'cA',unitIds:['uA']},lessonId:'L1',dailyCount:3,
-      activities:[{id:'listen',count:6}],pass:{minAccuracy:80},startDate:d2,dueDate:d3f,requireCorrection:true,reward:true,repeat:'daily',
+      activities:[{id:'listen',count:6}],pass:{minAccuracy:80},startDate:d2,dueDate:d3f,requireCorrection:true,reward:true,rewardVersion:null,repeat:'daily',
       version:1,createdBy:'bhcst0001',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...o});
     const specOf=(t,wordIds,o={})=>({taskVersion:t.version,scope:t.scope,...(t.lessonId!==undefined?{lessonId:t.lessonId}:{}),dailyCount:t.dailyCount,wordIds,
-      activities:t.activities,pass:t.pass,requireCorrection:t.requireCorrection,reward:t.reward,...o});
+      activities:t.activities,pass:t.pass,requireCorrection:t.requireCorrection,reward:t.reward,rewardVersion:t.rewardVersion,...o});
     const run=(t,taskId,date,wordIds,o={})=>({taskId,classId:t.classId,date,dueDate:t.repeat==='daily'?date:t.dueDate,audience:t.audience,createdBy:t.createdBy,
       createdAt:serverTimestamp(),spec:specOf(t,wordIds),...o});
     const wa=['w_cA_cat','w_cA_hat','w_cA_bat'], wb=['w_cA_rat','w_cA_sat'];
