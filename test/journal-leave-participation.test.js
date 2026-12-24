@@ -1,21 +1,21 @@
 const assert = require('node:assert/strict');
 const {launch} = require('./helpers');
 
-(async()=>{
+async function runCase(leaveState) {
   const width = process.env.MOBILE === '0' ? 1280 : 390;
   const t = await launch({viewport:{width,height:850}}), {page} = t;
   try {
     await page.clock.setFixedTime(new Date('2026-12-15T08:00:00Z'));
     await t.setupAdmin();
     await t.addTeacher('合成老師','leave_teacher');
-    await t.seed(()=>{
+    await page.evaluate(leaveState=>{
       window.__store.classes = {leaveClass:{teacherId:'leave_teacher',name:'測試班',students:['學生甲','學生乙']}};
       window.__store.entries = {
         old:{teacherId:'leave_teacher',teacherName:'合成老師',classId:'leaveClass',className:'測試班',
-          date:'2026-12-14',weekday:'一',students:['學生甲','學生乙'],attendance:{學生甲:'leave',學生乙:'present'},
+          date:'2026-12-14',weekday:'一',students:['學生甲','學生乙'],attendance:{學生甲:leaveState,學生乙:'present'},
           homework:{學生甲:'missing',學生乙:'good'},classRating:{學生甲:5,學生乙:3}}
       };
-    });
+    },leaveState);
     await t.logout();
     await t.login('leave_teacher','teach123');
     await page.locator('#journalClassSelect').selectOption('leaveClass');
@@ -27,16 +27,27 @@ const {launch} = require('./helpers');
     await hwA.selectOption('missing');
     await page.locator('#journalRatingSection summary').click();
     await ratingA.locator('button').nth(4).click();
-    await attA.getByRole('combobox').selectOption('leave');
+    await attA.getByRole('combobox').selectOption(leaveState);
     assert.equal(await hwA.locator('option:checked').textContent(),'請假，不適用');
     assert.equal(await hwA.isDisabled(),true);
     assert.equal(await ratingA.locator('button').count(),0);
     assert.equal(await page.locator('#homeworkGrid .hw-inline').first().isVisible(),false);
+    // Switching between the two kinds of leave must stay disabled, then a
+    // correction to late must restore the existing draft, not erase it.
+    await attA.getByRole('combobox').selectOption(leaveState==='sick'?'leave':'sick');
+    assert.equal(await hwA.isDisabled(),true);
+    assert.equal(await ratingA.locator('button').count(),0);
+    await attA.getByRole('combobox').selectOption('late');
+    assert.equal(await hwA.isEnabled(),true);
+    assert.equal(await hwA.inputValue(),'missing');
+    assert.equal(await ratingA.locator('button.active').count(),5);
+    await attA.getByRole('combobox').selectOption(leaveState);
+    await page.locator('#makeupJournalHint').waitFor();
     await page.getByRole('button',{name:'儲存日誌至雲端'}).click();
     await page.locator('#journalForm').waitFor({state:'hidden'});
     const key = 'daily_2026-12-15_leaveClass';
     const first = (await t.store()).entries[key];
-    assert.equal(first.attendance.學生甲,'leave');
+    assert.equal(first.attendance.學生甲,leaveState);
     assert.equal(Object.hasOwn(first.homework,'學生甲'),false);
     assert.equal(Object.hasOwn(first.classRating,'學生甲'),false);
     assert.equal(first.homework.學生乙,'good');
@@ -65,7 +76,7 @@ const {launch} = require('./helpers');
     assert.equal(await pick('hw','學生甲').isEnabled(),true);
     await pick('hw','學生甲').selectOption('partial');
     await pick('rat','學生甲').selectOption('4');
-    await pick('att','學生乙').selectOption('leave');
+    await pick('att','學生乙').selectOption(leaveState);
     assert.equal(await pick('hw','學生乙').isDisabled(),true);
     assert.equal(await pick('rat','學生乙').isDisabled(),true);
     await page.evaluate(()=>window.saveAdminEdit());
@@ -73,8 +84,9 @@ const {launch} = require('./helpers');
     const updated = (await t.store()).entries[key];
     assert.deepEqual(updated.homework,{'學生甲':'partial'});
     assert.deepEqual(updated.classRating,{'學生甲':4});
-    assert.equal(updated.attendance.學生乙,'leave');
+    assert.equal(updated.attendance.學生乙,leaveState);
     assert.deepEqual(t.errors,[]);
-    t.log('test OK: leave skips inputs, stored values, homework follow-ups and legacy report at '+width+'px; admin reversing leave reopens fields');
+    t.log('test OK: '+leaveState+' skips inputs, stored values, homework follow-ups and legacy report at '+width+'px; admin reversing leave reopens fields');
   } finally {await t.finish();}
-})().catch(e=>{console.error(e);process.exitCode=1;});
+}
+(async()=>{for(const state of ['leave','sick'])await runCase(state);})().catch(e=>{console.error(e);process.exitCode=1;});

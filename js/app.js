@@ -90,8 +90,12 @@ const HW_LABELS  = {good:'優良', partial:'部分未完成', missing:'未完成
 const HW_EMOJI   = {good:'✅', partial:'⚠️', missing:'❌'};
 
 const JOURNAL_LEAVE_NA = '請假，不適用';
+// 病假與事假都不適用作業繳交及課堂評分；曠課維持原本的追蹤政策。
+function journalParticipationAppliesToStatus(status) {
+  return !['leave','sick'].includes(normAtt(status));
+}
 function journalParticipationApplies(attendance, student) {
-  return normAtt(attendance?.[student]) !== 'leave';
+  return journalParticipationAppliesToStatus(attendance?.[student]);
 }
 function journalHomework(entry, student) {
   return journalParticipationApplies(entry.attendance, student) ? hwVal(entry.homework?.[student]) : null;
@@ -3616,7 +3620,7 @@ window.openAdminEditModal = function(entryId) {
   const ratingControls = document.querySelectorAll('#adminEditRating select');
   attControls.forEach((control,index)=>{
     const sync = ()=>{
-      const disabled = normAtt(control.value) === 'leave';
+      const disabled = !journalParticipationAppliesToStatus(control.value);
       for (const field of [hwControls[index],ratingControls[index]]) {
         if (disabled && !field.disabled) field.dataset.beforeLeave = field.value;
         if (!disabled && field.disabled) field.value = field.dataset.beforeLeave;
