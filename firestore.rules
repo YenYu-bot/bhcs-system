@@ -1298,11 +1298,20 @@ service cloud.firestore {
       let op = /databases/$(db)/documents/vm_reward_totals/$(id);
       return exists(op) ? get(op).data.total : 0;
     }
+    // 舊版相容期間預設關閉。正式前先補 totalPoints 及舊版寫入，再關閉跨班直接查詢。
+    function vmSchoolRankSnapshotOnly() {
+      let f = /databases/$(db)/documents/vm_settings/class_progress_rollout;
+      return exists(f) && get(f).data.get('schoolRankSnapshotOnly', false) == true;
+    }
+    function vmRankTotalOk(d) {
+      return ('totalPoints' in d) ? (d.totalPoints is number && d.totalPoints == d.score + d.get('rewardTotal', 0))
+        : !vmSchoolRankSnapshotOnly();
+    }
     function vmRankRewardSync(id) {
       let ov = getAfter(/databases/$(db)/documents/vm_reward_totals/$(id)).data;
       let lp = /databases/$(db)/documents/vm_reward_ledger/$(ov.lastLedgerId);
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rewardTotal'])
-        && request.resource.data.rewardTotal == ov.total
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rewardTotal','totalPoints'])
+        && request.resource.data.rewardTotal == ov.total && vmRankTotalOk(request.resource.data)
         && get(lp).data.studentId == id && get(lp).data.status == 'pending' && getAfter(lp).data.status == 'confirmed';
     }
     // 學生的班級榜只能查自己的班；全校榜一次最多 30 筆，名字都已遮過。主管保留排名管理。老師不能在不變更班籍時改排名。
@@ -1312,19 +1321,30 @@ service cloud.firestore {
         || (isVmStudent() && (vmMe() == id
           || (resource != null && resource.data.get('classes', []).hasAny(vmStudentClasses()))));
       allow list: if isAdmin() || (isVmStudent()
-        && (resource.data.classes.hasAny(vmAccount(vmMe()).get('classes', [])) || request.query.limit <= 30));
+        && (resource.data.classes.hasAny(vmAccount(vmMe()).get('classes', [])) || (!vmSchoolRankSnapshotOnly() && request.query.limit <= 30)));
       allow create, update: if isVmStudent() && vmMe() == id
-        && request.resource.data.keys().hasOnly(['name','score','classes','learned','done','updatedAt','week','weekBase','rewardTotal'])
+        && request.resource.data.keys().hasOnly(['name','score','classes','learned','done','updatedAt','week','weekBase','rewardTotal','totalPoints'])
         && request.resource.data.score is number
         && request.resource.data.score == getAfter(/databases/$(db)/documents/vm_users/$(id)).data.get('score', 0)
         && request.resource.data.name in [vmRankName(vmAccount(id).get('name', '')), id]
         && request.resource.data.classes == vmAccount(id).get('classes', [])
         && request.resource.data.get('rewardTotal', 0) == vmRewardOverviewTotal(id)
-        && vmRankWeekOk();
+        && vmRankTotalOk(request.resource.data) && vmRankWeekOk();
       allow update: if isAdmin() || vmRankRewardSync(id) || vmRankWithRosterUpdate(id)
-        || (!vmClassProgressEnforced() && vmTeacherOwns(id)
+        || (!vmSchoolRankSnapshotOnly() && !vmClassProgressEnforced() && vmTeacherOwns(id)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score','updatedAt']));
       allow delete: if isAdmin() || (!vmClassProgressEnforced() && vmTeacherOwns(id));
+    }
+
+    // 學生全校榜只取主管發布的一份固定摘要；無 list、無其他班級完整摘要。
+    match /vm_school_rank/{id} {
+      allow get: if id == 'current' && (isAdmin() || (isVmStudent() && vmSchoolRankSnapshotOnly()));
+      allow create, update: if isAdmin() && id == 'current'
+        && request.resource.data.keys().hasOnly(['rows','publishedAt'])
+        && request.resource.data.keys().hasAll(['rows','publishedAt'])
+        && request.resource.data.rows is list && request.resource.data.rows.size() <= 30
+        && request.resource.data.publishedAt == request.time;
+      allow list, delete: if false;
     }
 
     // 教材與班級設定：登入的學生與職員可讀，職員可改
