@@ -24,6 +24,8 @@ service cloud.firestore {
         && request.resource.data.uid == vmAccount(userId).get('uid', '')
         && request.resource.data.authEmail is string
         && request.resource.data.authEmail.matches('^' + userId + '([.]r[0-9a-z]+)?@stu[.]bhcs[.]local$');
+      // New platform: create all three mappings together, for a fresh account only.
+      allow create: if vmAtomicStudentProvision(userId, request.resource.data.get('uid', ''));
       allow delete: if isVmStudentId(userId) && vmTeacherOwns(userId);
     }
 
@@ -866,6 +868,28 @@ service cloud.firestore {
         && vmAccount(id).get('classes', []).hasOnly(vmMyClasses());
     }
 
+    // The existing sequential creation path remains compatible. This additional
+    // path accepts only a fresh, complete and mutually consistent three-document
+    // batch; no new read permission or existing-account update is granted.
+    function vmAtomicStudentProvision(id, uid) {
+      let ap = /databases/$(db)/documents/vm_accounts/$(id);
+      let up = /databases/$(db)/documents/vm_uids/$(uid);
+      let lp = /databases/$(db)/documents/logins/$(id);
+      let a = getAfter(ap).data;
+      let u = getAfter(up).data;
+      let l = getAfter(lp).data;
+      return isTeacher() && isVmStudentId(id)
+        && uid is string && uid.matches('^[A-Za-z0-9_-]{1,128}$')
+        && !exists(ap) && !exists(up) && !exists(lp)
+        && !exists(/databases/$(db)/documents/teachers/$(uid))
+        && a.role == 'student' && a.uid == uid
+        && a.classes is list && a.classes.size() == 1 && a.classes.hasOnly(vmMyClasses())
+        && a.createdBy == me() && a.createdAt is int
+        && a.authEmail is string && a.authEmail == id + '@stu.bhcs.local'
+        && u.keys().hasOnly(['accountId','role']) && u.accountId == id && u.role == 'student'
+        && l.keys().hasOnly(['authEmail','uid']) && l.uid == uid && l.authEmail == a.authEmail;
+    }
+
     // 2026-12-24 P0：有 VocabMaster 帳號、而且至少負責一個班的老師。教室日誌老師（沒有 vm_accounts）和沒分派班的老師都不算，
     // 開關關著時的舊版「老師讀全部」只給這種老師，沒有班的老師什麼都讀不到。
     function vmClassTeacher() {
@@ -884,6 +908,7 @@ service cloud.firestore {
         && vmTeacherOwns(request.resource.data.accountId)
         && vmAccount(request.resource.data.accountId).get('uid', '') == uid
         && !exists(/databases/$(db)/documents/teachers/$(uid));
+      allow create: if vmAtomicStudentProvision(request.resource.data.get('accountId', ''), uid);
       allow delete: if vmTeacherOwns(resource.data.accountId);
     }
 
