@@ -1275,20 +1275,47 @@ service cloud.firestore {
     // 欄位：studentId、classId、courseId、range（範圍說明）、total（題數）、correct（第一次答對數）、wrongIds（答錯的字）、completedAt（伺服器時間）。
     // 不加積分、不動每日任務和複習排程：這份規則只管 vm_exams，不碰 vm_users。
     // 讀取：學生只看自己的；老師只看自己負責班級的；主管看全部。
+    // Mixed-book exam: bounded list of actual administered source courses. All are
+    // checked against the same courses catalog document; do not authorize by primary only.
+    function vmExamCourseAt(ids, i, cls, catalog) {
+      return ids.size() <= i || vmExamCatalogMember(catalog.get(ids[i], {}), cls);
+    }
+    function vmExamCatalogMember(c, cls) {
+      let cs = c.get('classIds', null);
+      return cs is list ? cls in cs : cls != '' && c.get('classId', '') == cls;
+    }
+    function vmExamCoursesOk(v) {
+      let catalog = get(/databases/$(db)/documents/vm_bundles/courses).data.get('items', {});
+      let ids = v.courseIds;
+      return ids is list && ids.size() >= 2 && ids.size() <= 12 && ids.size() <= v.total
+        && ids[0] == v.courseId && ids.toSet().size() == ids.size()
+        && ids == ids.join(' ').split(' ') && ids.join(' ').matches('^[A-Za-z0-9_-]{1,128}( [A-Za-z0-9_-]{1,128})*$')
+        && vmExamCourseAt(ids, 0, v.classId, catalog)
+        && vmExamCourseAt(ids, 1, v.classId, catalog)
+        && vmExamCourseAt(ids, 2, v.classId, catalog)
+        && vmExamCourseAt(ids, 3, v.classId, catalog)
+        && vmExamCourseAt(ids, 4, v.classId, catalog)
+        && vmExamCourseAt(ids, 5, v.classId, catalog)
+        && vmExamCourseAt(ids, 6, v.classId, catalog)
+        && vmExamCourseAt(ids, 7, v.classId, catalog)
+        && vmExamCourseAt(ids, 8, v.classId, catalog)
+        && vmExamCourseAt(ids, 9, v.classId, catalog)
+        && vmExamCourseAt(ids, 10, v.classId, catalog)
+        && vmExamCourseAt(ids, 11, v.classId, catalog);
+    }
     function vmValidExam(examId) {
       let v = request.resource.data;
       return v.keys().hasAll(['studentId','classId','courseId','range','total','correct','wrongIds','completedAt'])
-        && v.keys().hasOnly(['studentId','classId','courseId','range','total','correct','wrongIds','completedAt'])
+        && v.keys().hasOnly(['studentId','classId','courseId','courseIds','range','total','correct','wrongIds','completedAt'])
         && examId.matches('^bhcs[0-9]{4,5}_[A-Za-z0-9_-]{8,64}$')
         && examId.split('_')[0] == v.studentId
         && vmClassProgressStudent(v.studentId, v.classId)
         && v.courseId is string && v.courseId.size() > 0 && v.courseId.size() <= 128
-        && v.classId in vmCourseClasses(vmCourseNow(v.courseId))
         && v.range is string && v.range.size() <= 120
         && v.total is int && v.total >= 1 && v.total <= 50
         && v.correct is int && v.correct >= 0 && v.correct <= v.total
         && vmWrongIdsShape(v.wrongIds) && v.wrongIds.size() <= v.total - v.correct
-        && v.completedAt == request.time;
+        && (('courseIds' in v) ? vmExamCoursesOk(v) : v.classId in vmCourseClasses(vmCourseNow(v.courseId))) && v.completedAt == request.time;
     }
     match /vm_exams/{examId} {
       allow get: if isAdmin()
