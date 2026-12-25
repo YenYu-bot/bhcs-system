@@ -1556,7 +1556,7 @@ service cloud.firestore {
       let v = request.resource.data;
       let p = v.get('platformPlan', {});
       let q = p.get('pending', {});
-      return (!('platformPlan' in old) && !('platformPlan' in v) && (isAdmin() || vmTeacherClassRule(id))) ||
+      return (!('platformPlan' in old) && !('platformPlan' in v) && ('platformOrder' in old ? vmStaffOf(id) : (isAdmin() || vmTeacherClassRule(id)))) ||
         (vmStaffOf(id) && p is map && p.keys().hasOnly(['revision','current','pending']) && p.keys().hasAll(['revision','current','pending'])
           && p.revision is int && p.revision == old.get('platformPlan', {}).get('revision', 0) + 1
           && vmPlanCurrentOk(old,p.current) && q is map && q.keys().hasOnly(['effectiveDate','settings'])
@@ -1565,11 +1565,30 @@ service cloud.firestore {
           && (v.get('startDate', null) == old.get('startDate', null)
             || (old.get('startDate', null) in [null,''] && v.get('startDate', null) == vmTaipeiDay())));
     }
+    // Managed order is independent from the plan. First schedule leaves today's legacy order unchanged.
+    function vmClassOrderWrite(id) {
+      let old = resource == null ? {} : resource.data;
+      let v = request.resource.data;
+      let prior = old.get('platformOrder', {});
+      let pq = prior.get('pending', {});
+      let p = v.get('platformOrder', {});
+      let q = p.get('pending', {});
+      let current = pq.get('effectiveDate','9999-12-31') <= vmTaipeiDay() ? pq.ids : prior.get('currentIds',null);
+      return vmStaffOf(id) && exists(/databases/$(db)/documents/vm_classes/$(id))
+        && v.diff(old).affectedKeys().hasOnly(['platformOrder'])
+        && p is map && p.keys().hasOnly(['revision','currentIds','pending']) && p.keys().hasAll(['revision','currentIds','pending'])
+        && p.revision is int && p.revision == prior.get('revision',0) + 1
+        && p.currentIds == current
+        && q is map && q.keys().hasOnly(['effectiveDate','ids']) && q.keys().hasAll(['effectiveDate','ids'])
+        && q.effectiveDate == vmDateKey(request.time + duration.value(32,'h'))
+        && q.ids is list && q.ids.size() > 0 && q.ids.size() <= 1000 && q.ids.toSet().size() == q.ids.size()
+        && q.ids.toSet().difference(get(/databases/$(db)/documents/vm_bundles/courses).data.items.keys().toSet()).size() == 0;
+    }
     match /vm_class_settings/{id} {
       allow get: if isAdmin() || (isVmStudent() && id in vmStudentClasses()) || vmTeacherClassRule(id);
       allow list: if isAdmin() || (vmClassTeacher() && !vmClassProgressEnforced());
-      allow create, update: if vmClassPlanWrite(id);
-      allow delete: if (isAdmin() || vmTeacherClassRule(id)) && (resource == null || !('platformPlan' in resource.data));
+      allow create, update: if request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(['platformOrder']) ? vmClassOrderWrite(id) : vmClassPlanWrite(id);
+      allow delete: if (isAdmin() || vmTeacherClassRule(id)) && (resource == null || (!('platformPlan' in resource.data) && !('platformOrder' in resource.data)));
     }
     match /vm_daily_plan/{id} {
       allow get: if isAdmin() || (isVmStudent() && id.split('_[0-9]{4}-[0-9]{2}-[0-9]{2}$')[0] in vmStudentClasses())
