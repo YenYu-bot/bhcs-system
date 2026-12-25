@@ -28,7 +28,7 @@ const {doc,getDoc,getDocs,setDoc,updateDoc,deleteDoc,collection,query,where,serv
       await setDoc(doc(db,'vm_uids','uidB'),{accountId:'bhcs00002',role:'student'});
       await setDoc(doc(db,'vm_accounts','bhcs00001'),{role:'student',name:'合成生甲',classes:[A],uid:'uidA'});
       await setDoc(doc(db,'vm_accounts','bhcs00002'),{role:'student',name:'合成生乙',classes:[B],uid:'uidB'});
-      await setDoc(doc(db,'vm_bundles','courses'),{ver:1,items:{cA:{name:'甲班課程',classIds:[A]},cB:{name:'乙班課程',classIds:[B]},cLegacy:{name:'舊欄位',classId:A}}});
+      await setDoc(doc(db,'vm_bundles','courses'),{ver:1,items:{cA:{name:'甲班課程',classIds:[A]},cB:{name:'乙班課程',classIds:[B]},cLegacy:{name:'舊欄位',classId:A},...Object.fromEntries(Array.from({length:12},(_,i)=>['mix'+i,i%2?{classId:A}:{classIds:[A]}]))}});
       await setDoc(doc(db,'vm_users','bhcs00001'),{score:120,sr:{},daily_progress:{}});
     });
 
@@ -87,6 +87,26 @@ const {doc,getDoc,getDocs,setDoc,updateDoc,deleteDoc,collection,query,where,serv
     await assertSucceeds(getDocs(ex(admin)));
     const all=await getDocs(ex(admin)); if(all.size!==3) throw Error('expected 3 exams, got '+all.size);
 
+    // Mixed-book exam: one immutable record, every actual course authorized.
+    const mixed=exam({courseIds:['cA','cLegacy']});
+    await assertSucceeds(setDoc(E(stuA,'bhcs00001_mix00001'),mixed));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00001'),mixed));
+    await assertFails(updateDoc(E(stuA,'bhcs00001_mix00001'),{courseIds:['cA','cB']}));
+    await assertSucceeds(getDoc(E(stuA,'bhcs00001_mix00001')));
+    await assertSucceeds(getDoc(E(t1,'bhcs00001_mix00001')));
+    await assertFails(getDoc(E(t2,'bhcs00001_mix00001')));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00002'),exam({courseIds:['cA','cB']})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00003'),exam({courseIds:['cLegacy','cA']})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00004'),exam({courseIds:['cA','cA']})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00005'),exam({courseIds:['cA']})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00006'),exam({courseIds:['cA',null]})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00007'),exam({courseIds:['cA','missing']})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00008'),exam({courseIds:['cA','cLegacy'],total:1,correct:1,wrongIds:[]})));
+    const twelve=Array.from({length:12},(_,i)=>'mix'+i);
+    await assertSucceeds(setDoc(E(stuA,'bhcs00001_mix00009'),exam({courseId:twelve[0],courseIds:twelve,total:12,correct:12,wrongIds:[]})));
+    await assertSucceeds(setDoc(E(stuA,'bhcs00001_mix00012'),exam({courseId:twelve[0],courseIds:twelve,total:50,correct:0,wrongIds:Array.from({length:50},(_,i)=>'w'+String(i)+'x'.repeat(124))})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00010'),exam({courseId:twelve[0],courseIds:[...twelve,'cA'],total:13,correct:13,wrongIds:[]})));
+    await assertFails(setDoc(E(stuA,'bhcs00001_mix00011'),exam({courseId:twelve[0],courseIds:[...twelve.slice(0,11),'cB'],total:12,correct:12,wrongIds:[]})));
     // ── 主管可以刪；寫考試不動積分 ──
     await assertFails(updateDoc(E(admin,'bhcs00001_exam0002'),{correct:9}));
     await assertSucceeds(deleteDoc(E(admin,'bhcs00001_exam0002')));
