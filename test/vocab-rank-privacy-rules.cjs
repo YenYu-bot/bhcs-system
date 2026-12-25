@@ -1,7 +1,7 @@
 // 排名隱私與本週排名：學生只能查自己班的榜、全校榜一次最多 30 筆；名字要遮過；本週起點分數不能自己亂改。
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,query,where,orderBy,limit,startAfter}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,updateDoc,query,where,orderBy,limit,startAfter,serverTimestamp}=require('firebase/firestore');
 const week=()=>Math.floor((Date.now()-316800000)/604800000);   // 跟 app.js rankWeek() 一樣
 (async()=>{
   if(!/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||''))throw Error('Synthetic localhost emulator only.');
@@ -54,6 +54,22 @@ const week=()=>Math.floor((Date.now()-316800000)/604800000);   // 跟 app.js ran
     await env.withSecurityRulesDisabled(c=>setDoc(rank(c.firestore(),'bhcs00003'),row({name:'Q',score:1})));
     await assertFails(setDoc(rank(one,'bhcs00003'),row({name:'Q',score:1,week:w,weekBase:0})));
     await assertSucceeds(setDoc(rank(one,'bhcs00003'),row({name:'Q',score:1,week:w,weekBase:1})));
-    console.log('vocab rank privacy rules: ok');
+    // 新平台正式相容後：讀固定摘要，不可用 limit 分批繞過；舊開關關閉時仍維持上述舊版相容測試。
+    const snapshot=(db,id='current')=>doc(db,'vm_school_rank',id);
+    await assertFails(getDoc(snapshot(pupil)));
+    await assertSucceeds(setDoc(snapshot(boss),{rows:[{id:'bhcs00001',name:'王○明',score:35,learned:3,done:0}],publishedAt:serverTimestamp()}));
+    await assertSucceeds(setDoc(doc(boss,'vm_settings','class_progress_rollout'),{schoolRankSnapshotOnly:true},{merge:true}));
+    await assertSucceeds(getDoc(snapshot(pupil)));
+    await assertFails(getDocs(collection(pupil,'vm_school_rank')));
+    await assertFails(getDoc(snapshot(pupil,'other')));
+    await assertFails(setDoc(snapshot(pupil),{rows:[],publishedAt:serverTimestamp()}));
+    await assertFails(getDocs(query(collection(pupil,'vm_rank'),where('classes','array-contains',B),limit(1))));
+    await assertFails(getDocs(query(collection(pupil,'vm_rank'),orderBy('score','desc'),limit(30))));
+    await assertFails(getDocs(query(collection(pupil,'vm_rank'),orderBy('score','desc'),startAfter(20),limit(30))));
+    await assertSucceeds(getDocs(query(collection(pupil,'vm_rank'),where('classes','array-contains',A))));
+    await assertFails(setDoc(rank(pupil,'bhcs00001'),row({score:35,week:w,weekBase:30})));
+    await assertFails(setDoc(rank(pupil,'bhcs00001'),row({score:35,totalPoints:100,week:w,weekBase:30})));
+    await assertSucceeds(setDoc(rank(pupil,'bhcs00001'),row({score:35,totalPoints:35,week:w,weekBase:30})));
+    console.log('vocab rank privacy rules: ok (fixed snapshot, cross-class limit and cursor denied)');
   } finally { await env.cleanup(); }
 })().catch(e=>{console.error(e);process.exit(1);});
