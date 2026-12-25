@@ -194,6 +194,20 @@ const no=async (p,label)=>{ try{ await assertFails(p); denies++; }catch(e){ thro
     await no(updateDoc(U(s3),{notebook:['w1'],score:330}),'複習本順便加分');
     assert.equal((await read()).score,320);
 
+    // New stamped daily entries can finish, but even direct Firestore writes cannot replace their material.
+    await seed(db=>setDoc(doc(db,'vm_users','bhcs00004'),{...empty,score:0}));
+    const frozen={materialStamp:'d1-'+'a'.repeat(64),materialCourses:['cRef'],materialIntervals:[1,2,4,7,15,30],materialQuizCount:0};
+    const ids4=['w_cRef_1','w2'],opts4={id:'bhcs00004',classes:[C],name:'合○丁'};
+    await no(commitDay(s4,C,today,{...studied(ids4),...frozen,materialStamp:'invalid'},opts4),'bad material digest');
+    await ok(commitDay(s4,C,today,{...studied(ids4),...frozen},opts4),'stamped study');
+    for(const patch of [{materialStamp:'d1-'+'b'.repeat(64)},{doneIds:['w2','w_cRef_1']},{materialIntervals:[1,2,4,7,15,30,60]},{materialCourses:['cOther']},{materialQuizCount:10}]){
+      await no(commitDay(s4,C,today,{...studied(ids4),...frozen,...patch},opts4),'immutable frozen material '+Object.keys(patch)[0]);
+      await no(commitDay(s4,C,today,{...finished(ids4,0,2),...frozen,...patch},opts4),'immutable at finish '+Object.keys(patch)[0]);
+    }
+    await no(commitDay(s4,C,today,finished(ids4,0,2),opts4),'delete fingerprint at finish');
+    await ok(commitDay(s4,C,today,{...finished(ids4,0,2),...frozen},opts4),'stamped zero-point complete');
+    assert.equal((await read('bhcs00004')).daily_progress[C+'_'+today].materialStamp,frozen.materialStamp);
+
     // 積分紀錄（point_ops）：自由測驗、文法、逾期複習
     const commitOp=(db,op,patch={},{rank=true,id='bhcs00003'}={})=>runTransaction(db,async tx=>{
       const u=(await tx.get(U(db,id))).data(), r=await tx.get(R(db,id));

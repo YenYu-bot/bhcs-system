@@ -1215,6 +1215,23 @@ service cloud.firestore {
         && vmAccount(studentId).get('classes', []).hasAny([classId]);
     }
     // 隔離啟用後，舊分頁只寫原紀錄（沒有同筆摘要）時拒絕存檔。
+    // 新平台每日任務素材指紋：舊的無指紋紀錄保持相容；一旦開始採用指紋就不能換批、改設定或移除。
+    // 僅驗證不可覆寫、格式與大小，不能證明客戶端雜湊或答案是真實的。
+    function vmDailyMaterialOk(old, next) {
+      let stamp = next.get('materialStamp', '');
+      let prior = old.get('materialStamp', '');
+      return prior == '' && stamp == '' ? true :
+        (stamp is string && stamp.matches('^d1-[0-9a-f]{64}$')
+          && next.get('doneIds', []) is list && next.doneIds.size() > 0 && next.doneIds.size() <= 60
+          && next.doneIds.toSet().size() == next.doneIds.size()
+          && next.get('materialCourses', []) is list && next.materialCourses.size() > 0 && next.materialCourses.size() <= 60
+          && next.materialCourses.toSet().size() == next.materialCourses.size()
+          && next.get('materialIntervals', []) in [[1,2,4,7,15,30],[1,2,4,7,15,30,60]]
+          && next.get('materialQuizCount', -1) is int && next.materialQuizCount >= 0 && next.materialQuizCount <= 60
+          && (prior == '' || (prior == stamp && old.doneIds == next.doneIds
+            && old.materialCourses == next.materialCourses && old.materialIntervals == next.materialIntervals
+            && old.materialQuizCount == next.materialQuizCount)));
+    }
     function vmVerifiedClassSummaryCommit(id) {
       let key = request.resource.data.get('classProgressReceipt', {});
       let before = resource.data.get('daily_progress', {});
@@ -1225,6 +1242,7 @@ service cloud.firestore {
         && before is map && after is map
         && after.diff(before).affectedKeys().hasOnly([key.classId + '_' + key.day])
         && vmMutableProgressDay(before, key.classId + '_' + key.day)
+        && vmDailyMaterialOk(before.get(key.classId + '_' + key.day, {}), after.get(key.classId + '_' + key.day, {}))
         && getAfter(/databases/$(db)/documents/vm_class_progress/$(key.classId)/days/$(key.day)/students/$(id)).data.updatedAt == request.time;
     }
     // 摘要必須和同一班同一天的來源一致；getAfter 支援前端和原紀錄同批寫入。
