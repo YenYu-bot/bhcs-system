@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="css/environment-cleaning.css?v=202612150815">
 <link rel="stylesheet" href="css/student-dashboard.css?v=202612150815">
 <link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
-<link rel="stylesheet" href="css/admin-todo.css?v=202612150815">
+<link rel="stylesheet" href="css/admin-todo.css?v=20261227-admin-filing">
 <link rel="stylesheet" href="css/learning-assignments.css?v=202612150815">
 <link rel="stylesheet" href="css/journal-workspace.css?v=20261215-leave-tile">
 </head>
@@ -389,8 +389,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261223-pr-b"></script>
-<script type="module" src="js/contacts.js?v=20261223-pr-b"></script>
+<script type="module" src="js/app.js?v=20261227-admin-filing"></script>
+<script type="module" src="js/contacts.js?v=20261227-admin-filing"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -542,6 +542,7 @@
         <div class="admin-nav-links">
           <button type="button" class="tab active" id="adminTab0" aria-current="page" aria-controls="admin-tab-overview" onclick="adminSwitchTab('overview',this)"><span aria-hidden="true">📊</span> 總覽</button>
           <button type="button" class="tab" aria-controls="admin-tab-entries" onclick="adminSwitchTab('entries',this)"><span aria-hidden="true">📋</span> 所有日誌</button>
+          <button type="button" class="tab" aria-controls="admin-tab-filing" onclick="adminSwitchTab('filing',this)"><span aria-hidden="true">🗓</span> 未完成日誌</button>
           <button type="button" class="tab" aria-controls="admin-tab-duty" onclick="adminSwitchTab('duty',this)"><span aria-hidden="true">🧹</span> 教室值日生</button>
           <button type="button" class="tab" aria-controls="admin-tab-quiz" onclick="adminSwitchTab('quiz',this)"><span aria-hidden="true">📝</span> 每週小考</button>
           <button type="button" class="tab" aria-controls="admin-tab-homework" onclick="adminSwitchTab('homework',this)"><span aria-hidden="true">📒</span> 未繳交作業</button>
@@ -565,6 +566,7 @@
         </div>
         <div class="admin-nav-links">
           <button type="button" class="tab" aria-controls="admin-tab-schedule" onclick="adminSwitchTab('schedule',this)"><span aria-hidden="true">📅</span> 周課表</button>
+          <button type="button" class="tab" aria-controls="admin-tab-closures" onclick="adminSwitchTab('closures',this)"><span aria-hidden="true">🚫</span> 停課管理</button>
           <button type="button" class="tab" aria-controls="admin-tab-tasks" onclick="adminSwitchTab('tasks',this)"><span aria-hidden="true">📋</span> 主管交辦</button>
           <button type="button" class="tab" aria-controls="admin-tab-promote" onclick="adminSwitchTab('promote',this)"><span aria-hidden="true">🎓</span> 升班管理</button>
           <button type="button" class="tab" aria-controls="admin-tab-accounts" onclick="adminSwitchTab('accounts',this)"><span aria-hidden="true">⚙️</span> 帳號管理</button>
@@ -716,6 +718,10 @@
         <summary>教師環境整潔</summary><div id="adminEnvironment"></div>
       </details>
       <div id="scheduleStatusBanner" style="margin-bottom:14px;"></div>
+      <div class="at-actions filing-shortcuts" style="margin-bottom:14px">
+        <button type="button" class="btn btn-teal" onclick="adminSwitchTab('filing',null)">查看未完成日誌（含前幾天）</button>
+        <button type="button" class="btn btn-ghost" onclick="adminSwitchTab('closures',null)">直接登記停課</button>
+      </div>
       <div class="summary-grid" id="summaryGrid"></div>
       <div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:12px;">📅 最近日誌</div>
       <div id="recentList"></div>
@@ -823,6 +829,29 @@
       <div id="alertResults"></div>
     </div>
 
+    <!-- ADMIN FILING / CLOSURES -->
+    <div id="admin-tab-filing" class="workspace-panel" style="display:none">
+      <section class="card">
+        <h2 class="card-title">未完成教室日誌</h2>
+        <p class="at-note">依指定日期的課表核對，今天 22:00 前列為待填。停課（含待確認）、已填及年份不明的舊紀錄不列為逾期。</p>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
+          <div><label class="field-label" for="filingFrom">起日</label><input type="date" class="field-input" id="filingFrom" onchange="invalidateFilingRange()"></div>
+          <div><label class="field-label" for="filingTo">迄日</label><input type="date" class="field-input" id="filingTo" onchange="invalidateFilingRange()"></div>
+        </div>
+        <div class="at-actions">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="setFilingRange(7)">近 7 天</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="setFilingRange(14)">近 14 天</button>
+          <button type="button" class="btn btn-teal" onclick="checkFilingRange()">查詢／更新</button>
+        </div>
+        <p class="at-note">每次最多查詢 31 天。歷史結果依現有課表版本及未封存班級推算；若課表曾改動，請先核對。</p>
+      </section>
+      <div id="adminFilingResults" role="region" aria-label="未完成日誌結果"></div>
+    </div>
+    <div id="admin-tab-closures" class="workspace-panel" style="display:none">
+      <div class="at-actions" style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" type="button" onclick="adminSwitchTab('filing',null)">返回未完成日誌</button></div>
+      <div id="directClosureSlot"></div>
+    </div>
+
     <!-- SCHEDULE -->
     <div id="admin-tab-schedule" class="workspace-panel" style="display:none;">
 
@@ -847,12 +876,12 @@
         <div id="exportPanel"></div>
       </div>
 
-      <!-- Closures -->
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
+      <!-- Closure form shares a single instance with the dedicated admin page. -->
+      <div id="scheduleClosureSlot"><div id="closureManagementCard" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
         <div style="font-size:15px;font-weight:700;margin-bottom:6px;">🚫 停課管理</div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:16px;">登記停課的班級當天不會列入應填名單。國定假日可以一次用日期區間輸入整段。</div>
         <div id="closureAdmin"></div>
-      </div>
+      </div></div>
 
       <!-- Missing log check -->
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;">
@@ -1082,6 +1111,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261223-pr-b"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20261227-admin-filing"></script>
 </body>
 </html>

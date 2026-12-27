@@ -2,9 +2,9 @@ const assert = require('node:assert/strict');
 const { launch } = require('./helpers');
 
 const sections = {
-  '每天要看': ['overview','entries','duty','quiz','homework'],
+  '每天要看': ['overview','entries','filing','duty','quiz','homework'],
   '學生': ['student','alerts','classreport','contacts'],
-  '管理': ['schedule','tasks','promote','accounts','stats']
+  '管理': ['schedule','closures','tasks','promote','accounts','stats']
 };
 async function check(width) {
   const t = await launch({viewport:{width,height:844}});
@@ -21,7 +21,7 @@ async function check(width) {
       assert.deepEqual(visible,['admin-tab-'+key]);
     }
     await selected('overview');
-    assert.equal(await nav.locator('.tab').count(),14);
+    assert.equal(await nav.locator('.tab').count(),16);
     for (const [group, keys] of Object.entries(sections)) {
       const groupNav = nav.getByRole('group',{name:group,exact:true});
       assert.deepEqual(await groupNav.locator('.tab').evaluateAll(ns=>ns.map(n=>n.getAttribute('aria-controls'))),
@@ -65,7 +65,7 @@ async function check(width) {
     await flagged();
     for (const [key,destination,label] of [
       ['contacts','contacts','到未填回報'],
-      ['closures','schedule','到周課表看停課記錄'],
+      ['closures','closures','到停課管理'],
       ['homework','homework','到未繳交作業'],
       ['tasks','tasks','到任務派遣審核'],
       ['flags','contacts','到電訪紀錄']
@@ -83,7 +83,7 @@ async function check(width) {
     await t.logout();
     await t.login('admin','admin123');
     await selected('overview');
-    t.log('admin-navigation.test OK: 14 destinations, 5 overview links, flag keyboard and login reset '+width);
+    t.log('admin-navigation.test OK: 16 destinations, 5 overview links, flag keyboard and login reset '+width);
   } finally { await t.finish(); }
 }
 (async()=>{await check(390);await check(1280);})().catch(e=>{console.error(e);process.exitCode=1;});

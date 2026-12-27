@@ -1,7 +1,7 @@
 // 主管待辦清單：把分散在各分頁、要主管處理或追蹤的項目集中到總覽最上方。
 // 資料由 app.js 注入的來源即時讀取；各區各自載入，讀不到的區標示「讀取失敗」，不當成 0 筆。
 const SECTIONS=[
-  {key:'closures',icon:'🚫',title:'停課申請待審核',unit:'件',empty:'沒有待審核的停課申請。',go:'到周課表看停課記錄'},
+  {key:'closures',icon:'🚫',title:'停課申請待審核',unit:'件',empty:'沒有待審核的停課申請。',go:'到停課管理'},
   {key:'flags',icon:'🚩',title:'電訪「需主管關注」',unit:'筆',empty:'沒有待處理的電訪標記。',go:'到電訪紀錄'},
   {key:'homework',icon:'📒',title:'學生缺繳作業',unit:'筆',empty:'沒有待補交的作業。',go:'到未繳交作業'},
   {key:'tasks',icon:'📸',title:'抽查照片待審核',unit:'件',empty:'沒有待審核的抽查照片。',go:'到任務派遣審核'},
