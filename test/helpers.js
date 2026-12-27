@@ -17,7 +17,7 @@ async function launch(opts = {}) {
   }).listen(0);
   const port = server.address().port;
   const browser = await chromium.launch(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {});
-  const page = await browser.newPage(opts.viewport ? {viewport:opts.viewport} : {});
+  const page = await browser.newPage({...(opts.viewport ? {viewport:opts.viewport}:{}),...(opts.timezoneId?{timezoneId:opts.timezoneId}:{})});
   const errors = [];
   page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/invalid-credential/.test(m.text())) errors.push('CONSOLE: ' + m.text()); });

@@ -1,7 +1,8 @@
 // 主管待辦清單：停課審核、電訪旗標、缺繳作業、抽查待審、本期電訪未完成；就地處理、跳轉、讀取失敗不當 0 筆
 const { launch } = require('./helpers'); const { eq, ok, includes } = require('./assert');
 (async () => {
-  const t = await launch(); const { page, log, visible } = t;
+  // 避免 UTC CI 在台灣午夜後以昨天視為 todayISO()；合成資料與台灣同仁瀏覽器一致。
+  const t = await launch({timezoneId:'Asia/Taipei'}); const { page, log, visible } = t;
   await t.setupAdmin(); await t.addTeacher('王老師', 't1'); await t.addTeacher('李老師', 't2');
   const todo = page.locator('#adminTodo');
   const chip = name => todo.locator('.at-chip', { hasText: name }).locator('.at-chip-num').textContent();
