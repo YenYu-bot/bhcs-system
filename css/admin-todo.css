@@ -31,3 +31,9 @@
 .at-row:last-child{border-bottom:0}
 .at-name{font-size:13px;font-weight:700}
 .at-row .at-meta{flex:1;min-width:120px}
+
+/* The dated filing list and home shortcuts must wrap for narrow phones. */
+#admin-tab-filing .at-actions,
+#admin-tab-overview .filing-shortcuts { flex-wrap: wrap; align-items: center; }
+#adminFilingResults .at-actions > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+#adminFilingResults .at-actions > button { flex-shrink: 0; }

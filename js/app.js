@@ -19,7 +19,7 @@ import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } fro
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261215-duty-filing-reminders-r1';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261221-monthly-task';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261221-monthly-task';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261215-homework-reminder-r1';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261227-admin-filing';
 import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodLabel, dueRuleLabel, taskPeriods, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20261221-monthly-task';
 
 // ── Firebase（bhcs-system）──
@@ -219,6 +219,7 @@ window.addEventListener('beforeunload', event=>{
 let allEntries      = [];
 let adminJournalHistory = null;
 let adminFilingCheck = 0;
+let filingRangeTicket = 0;
 const ADMIN_JOURNAL_WINDOW_DAYS = 90;
 let dutyOverviewState = "loading";
 let teachers        = [];
@@ -351,7 +352,9 @@ window.logout = async function() {
   resetTeacherHistory();
   document.getElementById('studentSearchInput').value='';
   setTeacherMore(false);renderTeacherToday();
-  adminJournalHistory = null; adminFilingCheck++;
+  adminJournalHistory = null; adminFilingCheck++; filingRangeTicket++;
+  for(const id of ['filingFrom','filingTo'])document.getElementById(id).value='';
+  document.getElementById('adminFilingResults').replaceChildren();
   resetAssignmentNotice();
   resetHomeworkNotice();
   resetFilingNotice();
@@ -2271,6 +2274,11 @@ function selectAdminPage(name) {
     if (active) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
+  // The existing stop-class form is mounted in just one visible panel.
+  const closureCard=document.getElementById('closureManagementCard');
+  const closureSlot=document.getElementById(name==='closures'?'directClosureSlot':'scheduleClosureSlot');
+  if(closureCard && closureSlot && closureCard.parentElement!==closureSlot)closureSlot.append(closureCard);
+  if(name!=='filing')filingRangeTicket++;
   return selected;
 }
 
@@ -2286,6 +2294,11 @@ window.adminSwitchTab = function(name, el, contactSection) {
   if (name==='stats')   adminRenderStats();
   if (name==='accounts') { renderTeachers(); renderBackupAdmins(); }
   if (name==='student') renderAdminStudentPick();
+  if (name==='filing') {
+    if(!document.getElementById('filingFrom').value)window.setFilingRange(7);
+    else window.checkFilingRange();
+  }
+  if (name==='closures') window.renderClosureAdmin();
   if (name==='schedule') { renderScheduleEditor(); renderExportPanel(); renderClosureAdmin().then(renderScheduleStatusBanner); }
   if (name==='accounts') renderResetPanel().catch(e => console.error('renderResetPanel:', e));
   if (name==='alerts') populateAlertFilters();
@@ -2335,6 +2348,8 @@ async function adminLoadAll() {
   const todayISO = journalTaipeiDate();
   const checkDateEl = document.getElementById('checkDate');
   if (checkDateEl) checkDateEl.value = todayISO;
+  if(currentUser===adminUser&&document.getElementById('admin-tab-filing').style.display==='block')window.checkFilingRange();
+  if(currentUser===adminUser&&document.getElementById('admin-tab-closures').style.display==='block')window.renderClosureAdmin();
   return entriesOK;
 }
 window.adminRefresh = function() { adminLoadAll().then(ok=>showToast(ok?'🔄 已更新':'日誌沒有更新成功，請重試。',ok?'success':'error')); };
@@ -2410,7 +2425,7 @@ function showAdminTodo() {
       go: key => {
         if (key === 'flags') { window.ctGoFlagged(); return; }
         if(key==='tasks')document.getElementById('adminAssignmentType').value='homework';
-        adminGoTab({ closures:'schedule', homework:'homework', tasks:'tasks', contacts:'contacts' }[key]);
+        adminGoTab({ closures:'closures', homework:'homework', tasks:'tasks', contacts:'contacts' }[key]);
       }
     }
   });
@@ -3555,6 +3570,121 @@ window.checkMissingLogs = async function() {
       <div>${closedOnDay.map(x=>`<span style="display:inline-block;background:rgba(255,255,255,.07);color:var(--muted);border-radius:20px;padding:4px 12px;font-size:13px;margin:3px">${esc(x.c.name)}<span style="opacity:.7">（${esc(x.cl.reason||'停課')}${x.cl.status==='pending'?' · 待確認':''}）</span></span>`).join('')}</div>
     </div>` : ''}`;
   appendFilingReminderControls(el,dateVal,missing,()=>adminFilingCheck===check&&document.getElementById('checkDate').value===dateVal);
+};
+
+// ── 主管：待填及逾期日誌（獨立查詢，不全量讀取歷史） ──
+function filingRangeDays(from,to) {
+  if(!validJournalISO(from)||!validJournalISO(to)||from>to||to>journalTaipeiDate())return null;
+  const days=[], d=new Date(from+'T00:00:00Z');
+  while(d.toISOString().slice(0,10)<=to){
+    if(days.length>=31)return null;
+    days.push(d.toISOString().slice(0,10));d.setUTCDate(d.getUTCDate()+1);
+  }
+  return days;
+}
+window.invalidateFilingRange=function(){
+  filingRangeTicket++;
+  document.getElementById('adminFilingResults').textContent='日期已變更，請按查詢／更新。';
+};
+window.setFilingRange=function(count){
+  if(!currentUser?.isAdmin)return;
+  const today=journalTaipeiDate(), d=new Date(today+'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate()-count+1);
+  document.getElementById('filingFrom').value=d.toISOString().slice(0,10);
+  document.getElementById('filingTo').value=today;
+  return window.checkFilingRange();
+};
+window.checkFilingRange=async function(){
+  const user=currentUser, root=document.getElementById('adminFilingResults');
+  if(!user?.isAdmin||document.getElementById('admin-tab-filing').style.display==='none')return;
+  const from=document.getElementById('filingFrom').value,to=document.getElementById('filingTo').value;
+  const days=filingRangeDays(from,to),ticket=++filingRangeTicket;
+  const live=()=>currentUser===user&&ticket===filingRangeTicket&&document.getElementById('admin-tab-filing').style.display!=='none'
+    &&document.getElementById('filingFrom').value===from&&document.getElementById('filingTo').value===to;
+  if(!days){root.textContent='請選有效日期，最多 31 天且不可查未來日期。';return;}
+  root.textContent='正在核對課表、停課及日誌…';
+  try{
+    const keys=[...new Set(days.flatMap(journalDayKeys))];
+    const reads=[];
+    for(let i=0;i<keys.length;i+=30)reads.push(getDocsFromServer(query(collection(db,'entries'),where('date','in',keys.slice(i,i+30)),limit(1001))));
+    const [sets,cfg,closed,classes,...entries]=await Promise.all([
+      getDocsFromServer(collection(db,'scheduleSets')),
+      getDocFromServer(doc(db,'scheduleConfig','current')),
+      getDocsFromServer(collection(db,'closures')),
+      getDocsFromServer(collection(db,'classes')),
+      ...reads
+    ]);
+    if(!live())return;
+    if(![sets,cfg,closed,classes,...entries].every(confirmedServer)||entries.some(s=>s.docs.length>1000))throw Error('unconfirmed');
+    const schedules=sets.docs.map(d=>({_id:d.id,...d.data()}));
+    if(!schedules.length){
+      const old=await getDocsFromServer(collection(db,'schedule'));
+      if(!confirmedServer(old))throw Error('unconfirmed');
+      if(old.docs.length)schedules.push({_id:'legacy',name:'舊課表',days:Object.fromEntries(old.docs.map(d=>[d.id,d.data().days||[]]))});
+    }
+    schedules.sort((a,b)=>(a.startDate||'').localeCompare(b.startDate||'')||(a.createdAt||0)-(b.createdAt||0));
+    const config=cfg.exists()?cfg.data():{};
+    if(config.mode==='manual'&&config.activeSetId&&!schedules.some(s=>s._id===config.activeSetId))throw Error('unconfirmed');
+    const blocks=closed.docs.map(d=>d.data()), activeClasses=classes.docs.map(d=>({_id:d.id,...d.data()})).filter(c=>!c.archived);
+    const records=entries.flatMap(journalRecords), rows=[], unknown=[];
+    let overdue=0,waiting=0,legacy=0,filed=0,stopped=0;
+    for(const day of days){
+      const set=resolveScheduleSet(day,schedules,config);
+      if(!set){unknown.push(day);continue;}
+      const weekday=journalWeekday(day), status=journalFilingStatus(records,day), due=filingReminderDue(day);
+      const missing=[], uncertain=[];
+      for(const c of activeClasses){
+        const scheduled=(set.classDays?.[c._id]||(set.classDays?[]:set.days?.[c.teacherId])||[]).includes(weekday);
+        if(!scheduled)continue;
+        if(filingClosure(blocks,c._id,day)){stopped++;continue;}
+        if(status.filed.has(c._id)){filed++;continue;}
+        if(status.legacy.has(c._id)){legacy++;uncertain.push(c);continue;}
+        missing.push(c);if(due)overdue++;else waiting++;
+      }
+      if(missing.length||uncertain.length)rows.push({day,due,missing,uncertain});
+    }
+    if(!live())return;
+    root.replaceChildren();
+    const summary=document.createElement('section');summary.className='card';
+    const heading=document.createElement('h3');heading.className='card-title';
+    heading.textContent='逾期未填 '+overdue+' 筆・未到期待填 '+waiting+' 筆';
+    const sub=document.createElement('p');sub.className='at-note';
+    sub.textContent=from+' ～ '+to+'　已填 '+filed+' 筆｜停課 '+stopped+' 筆｜年份待確認 '+legacy+' 筆（以班級 × 日期計算）';
+    summary.append(heading,sub);
+    if(unknown.length){
+      const note=document.createElement('p');note.className='at-note';note.textContent='課表未設定，無法判定：'+unknown.join('、');summary.append(note);
+    }
+    if(!overdue&&!waiting&&!legacy&&!unknown.length){
+      const note=document.createElement('p');note.textContent='這段日期沒有未完成日誌。';summary.append(note);
+    }
+    root.append(summary);
+    for(const row of rows.reverse()){
+      const section=document.createElement('section');section.className='card';
+      const title=document.createElement('h3');title.className='card-title';title.textContent=row.day+'（'+(row.due?'逾期未填':'待填，22:00 前不催')+'）';
+      section.append(title);
+      for(const c of row.missing){
+        const line=document.createElement('div');line.className='at-actions';
+        const name=document.createElement('span');
+        name.textContent=(c.name||c._id)+'｜'+(teachers.find(t=>t.userId===c.teacherId)?.name||c.teacherId||'未指派老師');
+        const stop=document.createElement('button');stop.type='button';stop.className='btn btn-ghost btn-sm';
+        stop.textContent='登記停課';stop.onclick=()=>{if(live())window.openFilingClosure(row.day,c._id);};
+        line.append(name,stop);section.append(line);
+      }
+      if(row.uncertain.length){
+        const note=document.createElement('p');note.className='at-note';
+        note.textContent='年份待確認（不催繳）：'+row.uncertain.map(c=>c.name||c._id).join('、');section.append(note);
+      }
+      if(row.due)appendFilingReminderControls(section,row.day,row.missing,live);
+      root.append(section);
+    }
+  }catch{if(live())root.textContent='無法確認課表、停課或日誌；未判定為未填。請重新查詢。';}
+};
+window.openFilingClosure=async function(day,classId){
+  if(!currentUser?.isAdmin||!validJournalISO(day)||day>journalTaipeiDate())return;
+  const selected=selectAdminPage('closures');
+  if(!selected)return;
+  renderAdminJournalScope();selected.focus();
+  await window.renderClosureAdmin({day,classId});
 };
 
 // ── ADMIN EDIT ENTRY ──
@@ -5633,8 +5763,9 @@ async function loadClosures(force) {
   const user=currentUser;
   if (!force && !user?.isAdmin && cacheFresh('closures')) return teacherClosureConfidence?.ok;
   try {
-    const snap = await getDocs(collection(db,'closures'));
+    const snap = await (user?.isAdmin?getDocsFromServer(collection(db,'closures')):getDocs(collection(db,'closures')));
     if(currentUser!==user)return false;
+    if(user?.isAdmin&&!confirmedServer(snap))throw Error('unconfirmed');
     if(user&&!user.isAdmin)teacherClosureConfidence={user,ok:snap.metadata?.fromCache!==true};
     closures = snap.docs.map(d => ({_id:d.id, ...d.data()}))
       .sort((a,b) => (b.date||'').localeCompare(a.date||''));
@@ -5749,14 +5880,26 @@ window.submitTeacherClosure = async function() {
 // ══════════════════════════════════════════════════════════════
 // 主管端：登記與審核
 // ══════════════════════════════════════════════════════════════
-window.renderClosureAdmin = async function() {
-  const el = document.getElementById('closureAdmin');
-  if (!el) return;
-  await loadClosures();
+let closureAdminTicket=0, closureCreateBusy=false;
+window.renderClosureAdmin = async function(prefill) {
+  const el = document.getElementById('closureAdmin'), user=currentUser, ticket=++closureAdminTicket;
+  if (!el||!user?.isAdmin) return;
+  el.textContent='正在讀取停課記錄…';
+  let active;
+  try{
+    // A missing/failed roster cannot be treated as an empty class list.
+    const [ok,roster]=await Promise.all([loadClosures(),getDocsFromServer(collection(db,'classes'))]);
+    if(!ok||!confirmedServer(roster))throw Error('unconfirmed');
+    active=roster.docs.map(d=>({_id:d.id,...d.data()})).filter(c=>!c.archived)
+      .sort((a,b)=>(a.name||'').localeCompare(b.name||'','zh-Hant'));
+  }catch{
+    if(currentUser===user&&ticket===closureAdminTicket)el.textContent='停課或班級資料讀取失敗，請重新進入或按更新。';
+    return;
+  }
+  if(currentUser!==user||ticket!==closureAdminTicket)return;
 
   const pending  = closures.filter(c => c.status === 'pending');
   const others   = closures.filter(c => c.status !== 'pending');
-  const active   = allClasses.filter(c => !c.archived);
 
   el.innerHTML = `
     ${pending.length ? `
@@ -5776,22 +5919,22 @@ window.renderClosureAdmin = async function() {
     <div style="background:var(--surface3);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px">
       <div style="font-size:13px;font-weight:700;margin-bottom:12px">➕ 新增停課</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
-        <div><label class="field-label">起日</label><input type="date" class="field-input" id="admClosureFrom" value="${todayISO()}" style="margin:0"></div>
+        <div><label class="field-label">起日</label><input type="date" class="field-input" id="admClosureFrom" value="${esc(prefill?.day||journalTaipeiDate())}" style="margin:0"></div>
         <div><label class="field-label">迄日（單日可留空）</label><input type="date" class="field-input" id="admClosureTo" style="margin:0"></div>
       </div>
       <label class="field-label">範圍</label>
       <select class="select-input" id="admClosureScope" onchange="toggleClosureClasses()" style="margin-bottom:10px">
-        <option value="all">🏫 全校停課</option>
         <option value="class">🎯 指定班級</option>
+        <option value="all">🏫 全校停課</option>
       </select>
-      <div id="admClosureClasses" style="display:none;margin-bottom:10px;max-height:180px;overflow-y:auto">
+      <div id="admClosureClasses" style="display:block;margin-bottom:10px;max-height:180px;overflow-y:auto">
         ${active.map(c => `<label style="display:inline-flex;align-items:center;gap:6px;background:var(--surface3);border:1px solid var(--border);border-radius:20px;padding:6px 12px;font-size:13px;cursor:pointer;margin:3px">
-          <input type="checkbox" class="admClosureCls" value="${esc(c._id)}" style="accent-color:var(--teal)">${esc(c.name)}
+          <input type="checkbox" class="admClosureCls" value="${esc(c._id)}" ${prefill?.classId===c._id?'checked':''} style="accent-color:var(--teal)">${esc(c.name)}
         </label>`).join('') || '<div style="font-size:12px;color:var(--muted)">尚無班級</div>'}
       </div>
       <label class="field-label">停課原因</label>
       <input class="field-input" id="admClosureReason" placeholder="例：國定假日 / 颱風停課 / 段考週" style="margin-bottom:12px">
-      <button class="btn btn-purple" style="width:100%;padding:11px" onclick="createClosure()">🚫 登記停課</button>
+      <button class="btn btn-purple" style="width:100%;padding:11px" id="admClosureSubmit" onclick="createClosure()">🚫 主管直接登記（立即生效）</button>
     </div>
 
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px">停課記錄</div>
@@ -5814,34 +5957,48 @@ window.toggleClosureClasses = function() {
 };
 
 window.createClosure = async function() {
+  const user=currentUser;if(!user?.isAdmin||closureCreateBusy)return;
+  if(!document.getElementById('admClosureFrom'))return;
   const from   = document.getElementById('admClosureFrom').value;
   const to     = document.getElementById('admClosureTo').value;
   const scope  = document.getElementById('admClosureScope').value;
   const reason = document.getElementById('admClosureReason').value.trim();
   const classIds = [...document.querySelectorAll('.admClosureCls:checked')].map(c => c.value);
-  if (!from) { showToast('請選擇起日','error'); return; }
+  if (!validJournalISO(from)||(to&&!validJournalISO(to))) { showToast('請選擇有效的停課日期','error'); return; }
+  if(!['all','class'].includes(scope))return;
   if (to && to < from) { showToast('迄日不能早於起日','error'); return; }
   if (scope === 'class' && !classIds.length) { showToast('請至少選擇一個班級','error'); return; }
   if (!reason) { showToast('請填寫停課原因','error'); return; }
 
+  const target=scope==='all'?'全校':[...document.querySelectorAll('.admClosureCls:checked')].map(c=>c.parentElement.textContent.trim()).join('、');
+  if(!confirm('確認立即停課？\n'+from+(to?' ～ '+to:'')+'\n'+target+'\n'+reason+'\n原有日誌不刪除，該日期不再列入未填提醒。'))return;
+  closureCreateBusy=true;
+  const button=document.getElementById('admClosureSubmit');if(button)button.disabled=true;
   showLoading('登記中...');
   try {
+    // Recheck selected classes before writing. A stale/archived class may not be acted on.
+    if(scope==='class'){
+      const fresh=await Promise.all(classIds.map(id=>getDocFromServer(doc(db,'classes',id))));
+      if(!fresh.every(s=>confirmedServer(s)&&s.exists()&&!s.data().archived))throw Error('班級資料已變更，請更新後再試');
+    }
+    if(currentUser!==user)return;
     await addDoc(collection(db,'closures'), {
       date:from, dateEnd:to||'', scope, classIds:scope==='class'?classIds:[], reason,
       status:'approved', createdRole:'admin',
       createdBy:'admin', createdByName:'主管',
       createdAt:Date.now()
     });
+    if(currentUser!==user)return;
     showToast('🚫 已登記停課');
-    document.getElementById('admClosureReason').value = '';
-    document.querySelectorAll('.admClosureCls').forEach(c => c.checked = false);
     await renderClosureAdmin();
     renderScheduleStatusBanner();
-  } catch(e) { showToast('❌ 登記失敗：'+e.message,'error'); }
-  hideLoading();
+    if(document.getElementById('admin-tab-filing').style.display==='block')window.checkFilingRange();
+  } catch(e) { if(currentUser===user)showToast('❌ 登記失敗：'+e.message,'error'); }
+  finally{closureCreateBusy=false;if(button)button.disabled=false;if(currentUser===user)hideLoading();}
 };
 
 window.reviewClosure = async function(id, status) {
+  if(!currentUser?.isAdmin)return;
   let note = '';
   if (status === 'rejected') {
     note = prompt('駁回原因（老師會看到）：') || '';
@@ -5860,6 +6017,7 @@ window.reviewClosure = async function(id, status) {
 };
 
 window.deleteClosure = async function(id) {
+  if(!currentUser?.isAdmin)return;
   if (!confirm('確定刪除這筆停課記錄？刪除後該日會恢復成應填日誌。')) return;
   showLoading('刪除中...');
   try {
