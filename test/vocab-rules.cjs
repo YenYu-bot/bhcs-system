@@ -2,7 +2,7 @@
 // 執行：firebase emulators:exec --config firebase.cleaning-emulator.json --only firestore "node test/vocab-rules.cjs"
 const fs=require('node:fs');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orderBy,limit}=require('firebase/firestore');
+const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orderBy,limit,writeBatch}=require('firebase/firestore');
 (async()=>{
   if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use only the Firestore emulator.');
   const env=await initializeTestEnvironment({projectId:'demo-bhcs-vocab',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -38,6 +38,15 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     // 學生：自己的對應、帳號、學習紀錄
     await assertSucceeds(getDoc(doc(stuA,'vm_uids','uidA')));
     await assertFails(getDoc(doc(stuA,'vm_uids','uidB')));
+    // The supervisor may read exact UID mappings (including an absent new UID)
+    // inside a reset transaction; teachers/guests/other students still cannot.
+    await assertSucceeds(getDoc(doc(admin,'vm_uids','uidA')));
+    await assertSucceeds(getDoc(doc(admin,'vm_uids','notYetMapped')));
+    await assertFails(getDoc(doc(teacher,'vm_uids','uidA')));
+    await assertFails(getDoc(doc(teacher,'vm_uids','notYetMapped')));
+    await assertFails(getDoc(doc(guest,'vm_uids','uidA')));
+    await assertFails(getDoc(doc(stuA,'vm_uids','notYetMapped')));
+
     await assertSucceeds(getDoc(doc(stuA,'vm_accounts','bhcs00001')));
     await assertFails(getDoc(doc(stuA,'vm_accounts','bhcs00002')));
     await assertFails(getDocs(collection(stuA,'vm_accounts')));
@@ -51,7 +60,7 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(deleteDoc(doc(stuA,'vm_users','bhcs00001')));
 
     // 學生：教材唯讀
-    await assertSucceeds(getDocs(collection(stuA,'vm_words')));
+    await assertFails(getDocs(collection(stuA,'vm_words')));   // 2026-12 班級隔離：舊的一字一份集合只給職員讀（學生改讀自己班的 vm_bundles/w_*）
     await assertSucceeds(getDocs(collection(stuA,'vm_classes')));
     await assertFails(setDoc(doc(stuA,'vm_words','w2'),{en:'x',zh:'y',cid:'c1'}));
     await assertFails(setDoc(doc(stuA,'vm_classes','國中-國一'),{id:'國中-國一'}));
@@ -168,6 +177,31 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(setDoc(doc(teacher,'logins','bhcs00008'),{authEmail:'bhcs00008@stu.bhcs.local',uid:'uidH'}));     // 別班學生
     await assertSucceeds(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004@stu.bhcs.local',uid:'uidNew'}));
     await assertFails(setDoc(doc(teacher,'logins','bhcs00004'),{authEmail:'bhcs00004.rabc@stu.bhcs.local',uid:'uidNew'}));  // 重設密碼仍只有主管能做
+    // New full three-document batch. Keep legacy sequential provision above.
+    const atomic=(db,id,uid,{account={},link={},login={},omit=[]}={})=>{
+      const email=id+'@stu.bhcs.local', b=writeBatch(db);
+      if(!omit.includes('account'))b.set(doc(db,'vm_accounts',id),{role:'student',name:'合成批次',nameKey:'合成批次',classes:['國中-國一'],uid,authEmail:email,createdBy:'bhcst0002',createdAt:Date.now(),...account});
+      if(!omit.includes('uid'))b.set(doc(db,'vm_uids',uid),{accountId:id,role:'student',...link});
+      if(!omit.includes('login'))b.set(doc(db,'logins',id),{uid,authEmail:email,...login});
+      return b.commit();
+    };
+    await assertSucceeds(setDoc(doc(admin,'vm_settings','class_progress_rollout'),{teacherSummariesOnly:true}));
+    await assertFails(getDoc(doc(teacher,'vm_accounts','bhcs71001')));
+    await assertSucceeds(atomic(teacher,'bhcs71001','uidBatch1'));
+    await assertSucceeds(getDoc(doc(as('uidBatch1','bhcs71001@stu.bhcs.local'),'vm_accounts','bhcs71001')));
+    await assertFails(atomic(teacher,'bhcs71001','uidBatch2')); // no overwrite
+    await assertFails(atomic(teacher,'bhcs71002','uidBatch3',{account:{classes:['高中-高三']}}));
+    await assertFails(atomic(teacher,'bhcs71003','uidBatch4',{login:{authEmail:'bhcs71002@stu.bhcs.local'}}));
+    await assertFails(atomic(teacher,'bhcs71004','uidBatch5',{link:{accountId:'bhcs71003'}}));
+    await assertFails(atomic(teacher,'bhcs71005','uidBatch6',{omit:['login']}));
+    await assertFails(atomic(teacher,'bhcs71006','uidBatch7',{omit:['uid']}));
+    await assertFails(atomic(teacher,'bhcs71007','uidBatch8',{omit:['account']}));
+    await assertFails(atomic(teacher,'bhcs71008','teacherUid'));
+    await assertFails(atomic(stuA,'bhcs71009','uidBatch9'));
+    await assertFails(atomic(teacher,'bhcs71010','uidBatch10',{account:{createdBy:'other'}}));
+    await assertFails(atomic(teacher,'bhcs71011','uidBatch11',{account:{authEmail:'bhcs71011.rabc@stu.bhcs.local'}}));
+    await assertSucceeds(setDoc(doc(admin,'vm_settings','class_progress_rollout'),{teacherSummariesOnly:false}));
+    console.log('Atomic student provisioning: complete batch allowed, legacy preserved, partial/collision/cross-class denied.');
     // 別班、跨班的學生：不能刪、不能拉進自己班
     await assertFails(deleteDoc(doc(teacher,'logins','bhcs00008')));
     await assertFails(deleteDoc(doc(teacher,'vm_uids','uidH')));
@@ -201,6 +235,19 @@ const {doc,collection,getDoc,getDocs,setDoc,updateDoc,deleteDoc,query,where,orde
     await assertFails(getDoc(doc(cloud,'vm_accounts','bhcs00001')));
     await assertSucceeds(setDoc(doc(cloud,'vm_users','bhcs0033'),{score:0,known:{}}));
     await assertFails(updateDoc(doc(cloud,'vm_accounts','bhcs0033'),{classes:['高中-高三']}));
+    // Four-document reset preserves the stable student number. Old Auth is
+    // still present but its mapping is gone; only the new UID can use records.
+    const resetCloud=as('uidCloudReset','bhcs0033.rtest@stu.bhcs.local');
+    const reset=writeBatch(admin);
+    reset.update(doc(admin,'vm_accounts','bhcs0033'),{uid:'uidCloudReset',authEmail:'bhcs0033.rtest@stu.bhcs.local',mustChangePassword:true});
+    reset.set(doc(admin,'logins','bhcs0033'),{uid:'uidCloudReset',authEmail:'bhcs0033.rtest@stu.bhcs.local'});
+    reset.set(doc(admin,'vm_uids','uidCloudReset'),{accountId:'bhcs0033',role:'student'});
+    reset.delete(doc(admin,'vm_uids','uidCloud'));
+    await assertSucceeds(reset.commit());
+    await assertFails(getDoc(doc(cloud,'vm_users','bhcs0033')));
+    await assertFails(updateDoc(doc(cloud,'vm_users','bhcs0033'),{score:99}));
+    await assertSucceeds(getDoc(doc(resetCloud,'vm_users','bhcs0033')));
+    await assertFails(getDoc(doc(resetCloud,'vm_users','bhcs00001')));
     // 其他長度不算學號：老師不能用三位數或六位數建立學生
     await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs033'),acct()));
     await assertFails(setDoc(doc(teacher,'vm_accounts','bhcs000004'),acct()));
