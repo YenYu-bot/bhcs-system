@@ -83,11 +83,23 @@ const {launch}=require('./helpers');
       // Removing the all-school exception restores only unfiled, unclosed sessions.
       await page.locator('[aria-controls="admin-tab-closures"]').click();
       const allRow=page.locator('#closureAdmin > div').filter({hasText:'全校停課測試'});
+      // Cancel must not write; the confirmation must explain overlap and already-filed/schedule checks.
+      const closuresBeforeDelete=(await t.store()).closures;
+      await page.evaluate(()=>{window.__origConfirm=window.confirm;window.confirm=text=>{window.__closureDeleteCopy=text;return false;};});
+      await allRow.getByRole('button',{name:'🗑',exact:true}).click();
+      const copy=await page.evaluate(()=>window.__closureDeleteCopy);
+      assert.match(copy,/課表/);
+      assert.match(copy,/其他停課（含待確認）/);
+      assert.match(copy,/已填日誌/);
+      assert.match(copy,/不一定恢復為應填日誌/);
+      assert.deepEqual((await t.store()).closures,closuresBeforeDelete);
+      await page.evaluate(()=>{window.confirm=window.__origConfirm;});
       await allRow.getByRole('button',{name:'🗑',exact:true}).click();
       await page.locator('#closureAdmin').getByText('全校停課測試',{exact:false}).waitFor({state:'detached'});
       await page.getByRole('button',{name:'返回未完成日誌'}).click();
       await out.getByText('逾期未填 1 筆・未到期待填 1 筆').waitFor();
-      assert.doesNotMatch(await out.textContent(),/應補甲/);
+      for(const name of ['應補甲','已填乙','停課丙','待審丁','封存己'])assert.doesNotMatch(await out.textContent(),new RegExp(name));
+      assert.equal(Object.keys((await t.store()).entries).length,before);
       // Failed server verification must never show a false empty result or expose controls.
       await page.evaluate(()=>{window.__mockDeniedServerCollection='entries';});
       await page.getByRole('button',{name:'查詢／更新',exact:true}).click();

@@ -6022,7 +6022,7 @@ window.reviewClosure = async function(id, status) {
 
 window.deleteClosure = async function(id) {
   if(!currentUser?.isAdmin)return;
-  if (!confirm('確定刪除這筆停課記錄？刪除後該日會恢復成應填日誌。')) return;
+  if (!confirm('確定刪除這筆停課記錄？刪除後會依課表、其他停課（含待確認）及已填日誌重新判定，不一定恢復為應填日誌。')) return;
   showLoading('刪除中...');
   try {
     await deleteDoc(doc(db,'closures',id));
