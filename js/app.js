@@ -5859,26 +5859,41 @@ async function renderMyClosures() {
 }
 
 window.submitTeacherClosure = async function() {
+  const user=currentUser;
+  if(!user||user.isAdmin)return;
   const date    = document.getElementById('closureDate').value;
   const classId = document.getElementById('closureClass').value;
   const reason  = document.getElementById('closureReason').value.trim();
-  if (!date)    { showToast('請選擇日期','error'); return; }
+  if (!validJournalISO(date)) { showToast('請選擇有效日期','error'); return; }
   if (!classId) { showToast('請選擇班級','error'); return; }
   if (!reason)  { showToast('請填寫停課原因','error'); return; }
 
   showLoading('送出中...');
   try {
+    // Recheck only the selected class. Position is a locator into the current
+    // stored members array, not a client-granted identity or role.
+    const snapshot=await getDocFromServer(doc(db,'classes',classId));
+    if(currentUser!==user)return;
+    const cls=snapshot.exists()?snapshot.data():null;
+    if(!confirmedServer(snapshot)||!cls||cls.archived||!hasClassAccess(cls,user.id))
+      throw Error('班級權限或資料已變更，請重新整理後再試');
+    const owner=cls.teacherId===user.id;
+    const memberPosition=owner?-1:(cls.members||[]).findIndex(m=>m.teacherId===user.id);
+    if(!owner&&(memberPosition<0||!(cls.memberIds||[]).includes(user.id)||!['co','sub'].includes(cls.members[memberPosition].type)))
+      throw Error('班級權限或資料已變更，請重新整理後再試');
     await addDoc(collection(db,'closures'), {
       date, dateEnd:'', scope:'class', classIds:[classId], reason,
       status:'pending', createdRole:'teacher',
-      createdBy:currentUser.id, createdByName:currentUser.name,
-      createdAt:Date.now()
+      createdBy:user.id, createdByName:user.name,
+      createdAt:Date.now(), memberPosition
     });
+    if(currentUser!==user)return;
     showToast('📮 已送出，等待主管確認');
-    document.getElementById('closureReason').value = '';
+    const input=document.getElementById('closureReason');if(input)input.value='';
     await renderMyClosures();
-  } catch(e) { showToast('❌ 送出失敗：'+e.message,'error'); }
-  hideLoading();
+  } catch(e) {
+    if(currentUser===user)showToast('❌ 送出失敗：'+(e.code==='permission-denied'?'班級權限可能已變更，請重新整理後再試':e.message),'error');
+  } finally { if(currentUser===user)hideLoading(); }
 };
 
 // ══════════════════════════════════════════════════════════════
