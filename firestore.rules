@@ -656,8 +656,31 @@ service cloud.firestore {
     // 停課：老師只能替自己的班申請（status 由前端固定為 pending）；審核／刪除限主管
     match /closures/{id} {
       allow read: if isStaff();
-      allow create: if isAdmin() || (isTeacher() && request.resource.data.createdBy == me()
-                      && request.resource.data.get('status', '') == 'pending');
+      allow create: if isAdmin() || (isTeacher() && validTeacherClosure(request.resource.data));
+      function teacherClosureAccess(d) {
+        let classId = d.classIds[0];
+        let c = homeworkClass(classId);
+        let members = c.get('members', []);
+        let account = me();
+        let pos = d.get('memberPosition', null);
+        return !c.get('archived', false)
+          && ((!d.keys().hasAny(['memberPosition']) && homeworkTeacherFor(classId))
+            || (d.keys().hasAny(['memberPosition']) && pos is int
+              && ((pos == -1 && c.teacherId == account)
+                || (pos >= 0 && pos < members.size() && account in c.get('memberIds', [])
+                  && homeworkMemberAt(members,pos,account)))));
+      }
+      function validTeacherClosure(d) {
+        return d.keys().hasAll(['date','dateEnd','scope','classIds','reason','status','createdRole','createdBy','createdByName','createdAt'])
+          && d.keys().hasOnly(['date','dateEnd','scope','classIds','reason','status','createdRole','createdBy','createdByName','createdAt','memberPosition'])
+          && d.createdBy == me() && d.status == 'pending' && d.createdRole == 'teacher'
+          && d.scope == 'class' && d.dateEnd == '' && journalDateKey(d.date) && journalDateValue(d.date) is timestamp
+          && d.reason is string && d.reason.size() > 0 && d.createdByName is string
+          && d.createdAt is int
+          && d.classIds is list && d.classIds.size() == 1
+          && d.classIds[0] is string && d.classIds[0].matches('^[^/]+$')
+          && teacherClosureAccess(d);
+      }
       allow update, delete: if isAdmin();
     }
 
