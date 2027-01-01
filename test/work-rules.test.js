@@ -10,7 +10,7 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
     {id:'3-4',part:'合成手冊',chapter:'授課',title:'3-4 每日流程',roles:['teach'],body:'| 時段 | 工作 | 完成標準 |\n| --- | --- | --- |\n| 晚上 | 合成上課 | 上完 |'}],
   faqs:[{id:'q1',cat:'請假',q:'合成要怎麼請假？',a:'1. 先說\n2. 再送',roles:['all'],refs:['a1']},{id:'q2',cat:'上課',q:'合成上課問題',a:'合成答案',roles:['teach'],refs:['3-4','a2']}],
   guides:[{id:'g1',icon:'🗓️',title:'合成我要請假',roles:['all'],nodes:{start:{ask:'合成原因？',options:[{label:'生病',to:'sick'},{label:'只有授課',to:'teach',roles:['teach']}]},sick:{title:'合成先通知',steps:['合成通知','合成補單'],note:'合成補充',refs:['a1']},teach:{title:'合成授課結論',info:true,steps:['合成規定說明'],refs:['a2']}}}],
-  checks:[{id:'day-1',title:'今天的工作',roles:['care'],reset:'day',section:'1-4',block:'table'},{id:'day-3',title:'今天的工作',roles:['teach'],reset:'day',section:'3-4',block:'table'}],
+  checks:[{id:'day-1',title:'今天的工作',roles:['care'],reset:'day',section:'1-4',block:'table'},{id:'day-3',title:'今天的工作',roles:['teach'],reset:'day',section:'3-4',block:'table'},{id:'m1',title:'合成每月提醒',roles:['all'],reset:'month',section:'a1',block:'items',items:[{when:'每月',text:'合成每月事項'}]}],
   start:{care:{guides:['g1'],checks:['day-1'],sections:['a2']},teach:{guides:[],checks:['day-3'],sections:['a1']}}};
 (async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wr-'));
@@ -54,6 +54,11 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await press('安親班導師');
       await Q.getByText('你是安親班導師，先看這幾項').waitFor();assert.equal(await Q.locator('.wr-quick-list button').count(),3);
       await fits('quick');
+      // 每月提醒：同一個月留著勾選，換月就清掉
+      await press('流程勾選');const M=T.locator('[data-check=m1]');await M.locator('summary').click();await M.locator('input').check();
+      await press('常見問答');await press('流程勾選');assert.equal(await M.locator('input').isChecked(),true);
+      await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>k.startsWith('wr:check:')&&k.endsWith(':m1'));const v=JSON.parse(localStorage[k]);if(!/^\d{4}-\d{2}$/.test(v.day))throw Error(v.day);v.day='2000-01';localStorage[k]=JSON.stringify(v);});
+      await press('常見問答');await press('流程勾選');assert.equal(await M.locator('input').isChecked(),false);await press('遇到狀況');
       await Q.getByRole('button',{name:'今天的工作'}).click();assert.ok(await T.locator('[data-check=day-1]').evaluate(n=>n.open));
       await Q.getByRole('button',{name:'第 2 條　合成加班'}).click();await T.locator('dialog').getByRole('button',{name:'關閉'}).click();
       await Q.getByRole('button',{name:/合成我要請假/}).click();await T.getByRole('heading',{name:'合成原因？'}).waitFor();
@@ -81,7 +86,7 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await fits('guide');
       // 勾選：依職務、隔天歸零、重新整理還在
       await press('流程勾選');
-      assert.equal(await T.locator('.wr-checks li').count(),2);
+      assert.equal(await T.locator('.wr-checks li').count(),3);
       await T.getByLabel(/合成點名/).check();assert.equal(await T.locator('.wr-count').first().textContent(),'1/2');
       await press('常見問答');await press('流程勾選');
       assert.ok(await T.getByLabel(/合成點名/).isChecked());

@@ -43,7 +43,7 @@ export function parseRules(raw){
         :!(text(n.title,120)&&Array.isArray(n.steps)&&n.steps.length&&n.steps.every(s=>text(s,600))&&refs(n.refs)))bad('引導 '+g.title);
     }
   }
-  for(const c of checks)if(!text(c.id,40)||!text(c.title,80)||!ids.has(c.section)||!text(c.block,40)||!roles(c.roles))bad('流程 '+(c.title||''));
+  for(const c of checks)if(!text(c.id,40)||!text(c.title,80)||!ids.has(c.section)||!text(c.block,40)||!roles(c.roles)||c.items&&!(Array.isArray(c.items)&&c.items.length&&c.items.every(i=>text(i?.text,300))))bad('流程 '+(c.title||''));
   const start=d.start||{},known=(list,all)=>Array.isArray(list)&&list.every(id=>all.some(x=>x.id===id));
   for(const [r,v] of Object.entries(start))if(!(r in ROLE_NAME)||!known(v?.guides,guides)||!known(v.checks,checks)||!refs(v.sections))bad('快速上手 '+r);
   return {sections:d.sections,faqs,guides,checks,start};
@@ -199,7 +199,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
       };
       const pick=(ids,all)=>ids.map(id=>all.find(x=>x.id===id)).filter(Boolean);
       group('最常用的引導',pick(mine.guides,data.guides),openGuide);
-      group('每天的流程',pick(mine.checks,data.checks),c=>{
+      group('流程和提醒',pick(mine.checks,data.checks),c=>{
         view='check';guide=null;path=[];query=input.value='';keep();drawBody();
         const box=body.querySelector('[data-check="'+CSS.escape(c.id)+'"]');if(!box)return;
         box.open=true;box.scrollIntoView({block:'start'});box.querySelector('summary').focus({preventScroll:true});
@@ -313,9 +313,9 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     body.append(el('p','照手冊的流程勾選。勾選只存在這台裝置，不會傳給主任，也不取代教室日誌的紀錄。','wr-note'));
     if(!role)body.append(el('p','選了職務，就只列出你的流程。','wr-tip'));
     for(const c of lists){
-      const section=byId.get(c.section),items=checklistItems(section,c.block);if(!items.length)continue;
-      const daily=c.reset==='day',key='wr:check:'+userKey+':'+c.id,day=taipeiDay();
-      const saved=load(key,{}),ticks=new Set(!daily||saved.day===day?saved.ticks||[]:[]);
+      const section=byId.get(c.section),items=c.items||checklistItems(section,c.block);if(!items.length)continue;
+      const daily=c.reset==='day',monthly=c.reset==='month',key='wr:check:'+userKey+':'+c.id,day=monthly?taipeiDay().slice(0,7):taipeiDay();
+      const saved=load(key,{}),ticks=new Set(!daily&&!monthly||saved.day===day?saved.ticks||[]:[]);
       const box=el('details','','wr-card'),sum=el('summary'),count=el('span','','wr-count');box.dataset.check=c.id;
       const owner=!c.roles.includes('all')&&!role?'（'+c.roles.map(r=>ROLE_NAME[r]).join('、')+'）':'';
       box.open=daily&&!c.roles.includes('all')&&!!role;
