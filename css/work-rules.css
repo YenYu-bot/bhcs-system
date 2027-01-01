@@ -22,6 +22,7 @@
 .wr-quick-toggle{font:inherit;color:var(--text);background:none;border:0;width:100%;min-height:50px;display:flex;align-items:center;gap:10px;text-align:left;cursor:pointer}
 .wr-quick-state{margin-left:auto;color:var(--teal);font-weight:600}
 .wr-how{padding-inline-start:24px;display:grid;gap:4px;margin-bottom:14px}
+.wr-quick>.wr-btn:last-child{margin-top:12px}
 .wr-quick-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin-bottom:12px}
 .wr-quick-list .wr-option{min-height:46px;padding:9px 12px;font-size:15px}
 .wr-search{margin:12px 0}
