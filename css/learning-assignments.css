@@ -27,3 +27,10 @@
 .rt-row .la-note{margin:0}
 .rt-row .la-edit{flex-basis:100%;margin:2px 0}
 .rt-period{margin-top:8px}
+.mr-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.mr-bar .field-input,.mr-bar .select-input{width:auto;min-width:140px}
+.mr-sheet{margin:14px 0;padding-top:12px;border-top:1px solid var(--border);overflow-x:auto}
+.mr-table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+.mr-table :is(th,td){border:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.mr-table :is(th,td):nth-child(-n+3){white-space:nowrap}
+#printArea .mr-sheet,#printArea .la-note{color:#000}
