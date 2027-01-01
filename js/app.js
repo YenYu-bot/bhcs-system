@@ -1,4 +1,4 @@
-import { stageClassPromotion } from './class-promotion.mjs?v=202701020130';
+import { stageClassPromotion } from './class-promotion.mjs?v=202701020040';
 import {setupJournalArchive} from './journal-archive.mjs?v=20261215-homework-reminder-r1';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261218-homework-photo-r2';
@@ -17,12 +17,12 @@ import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, 
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-direct';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202701020130';
-import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails,reminderLog} from './assignment-controls.mjs?v=202701020130';
-import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=202701020130';
-import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=202701020130';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails,reminderLog} from './assignment-controls.mjs?v=202701020040';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=202701020040';
+import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=202701020040';
 import { renderStaffLeave } from './staff-leave.mjs?v=202701020130';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020130';
-import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020130';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
+import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020040';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
