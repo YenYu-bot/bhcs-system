@@ -10,7 +10,8 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
     {id:'3-4',part:'合成手冊',chapter:'授課',title:'3-4 每日流程',roles:['teach'],body:'| 時段 | 工作 | 完成標準 |\n| --- | --- | --- |\n| 晚上 | 合成上課 | 上完 |'}],
   faqs:[{id:'q1',cat:'請假',q:'合成要怎麼請假？',a:'1. 先說\n2. 再送',roles:['all'],refs:['a1']},{id:'q2',cat:'上課',q:'合成上課問題',a:'合成答案',roles:['teach'],refs:['3-4','a2']}],
   guides:[{id:'g1',icon:'🗓️',title:'合成我要請假',roles:['all'],nodes:{start:{ask:'合成原因？',options:[{label:'生病',to:'sick'},{label:'只有授課',to:'teach',roles:['teach']}]},sick:{title:'合成先通知',steps:['合成通知','合成補單'],note:'合成補充',refs:['a1']},teach:{title:'合成授課結論',info:true,steps:['合成規定說明'],refs:['a2']}}}],
-  checks:[{id:'day-1',title:'今天的工作',roles:['care'],reset:'day',section:'1-4',block:'table'},{id:'day-3',title:'今天的工作',roles:['teach'],reset:'day',section:'3-4',block:'table'}]};
+  checks:[{id:'day-1',title:'今天的工作',roles:['care'],reset:'day',section:'1-4',block:'table'},{id:'day-3',title:'今天的工作',roles:['teach'],reset:'day',section:'3-4',block:'table'}],
+  start:{care:{guides:['g1'],checks:['day-1'],sections:['a2']},teach:{guides:[],checks:['day-3'],sections:['a1']}}};
 (async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wr-'));
   for(const width of [360,1280]){
@@ -24,7 +25,7 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await adminTab.click();await A.getByText('還沒有內容').waitFor();
       // 錯的檔案不會存
       const put=async(name,data)=>{const f=path.join(dir,name);fs.writeFileSync(f,typeof data==='string'?data:JSON.stringify(data));await A.locator('input[type=file]').setInputFiles(f);};
-      for(const bad of ['不是 JSON',{...V1,format:'x'},{...V1,faqs:[{...V1.faqs[0],refs:['沒有這條']}]},{...V1,sections:[]}]){
+      for(const bad of ['不是 JSON',{...V1,format:'x'},{...V1,faqs:[{...V1.faqs[0],refs:['沒有這條']}]},{...V1,sections:[]},{...V1,start:{care:{guides:['沒有'],checks:[],sections:[]}}}]){
         await put('bad.json',bad);await A.getByText('沒有儲存').waitFor();
         await A.getByRole('button',{name:'匯入內容檔'}).isEnabled();
         await page.evaluate(()=>{document.querySelector('#adminWorkRules .wr-manage + .wr-note').textContent='';});
@@ -47,7 +48,22 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await T.getByText('合成第一版・2030/1/2').waitFor();
       const press=name=>T.getByRole('button',{name,exact:true}).click();
       // 引導：職務會篩掉選項，走到結論後點條號看原文
+      // 快速上手：選職務後才列出該看的項目，點了就到；收起來會記得
+      const Q=T.locator('.wr-quick');
+      assert.equal(await Q.locator('.wr-how li').count(),4);assert.equal(await Q.locator('.wr-quick-list').count(),0);
       await press('安親班導師');
+      await Q.getByText('你是安親班導師，先看這幾項').waitFor();assert.equal(await Q.locator('.wr-quick-list button').count(),3);
+      await fits('quick');
+      await Q.getByRole('button',{name:'今天的工作'}).click();assert.ok(await T.locator('[data-check=day-1]').evaluate(n=>n.open));
+      await Q.getByRole('button',{name:'第 2 條　合成加班'}).click();await T.locator('dialog').getByRole('button',{name:'關閉'}).click();
+      await Q.getByRole('button',{name:/合成我要請假/}).click();await T.getByRole('heading',{name:'合成原因？'}).waitFor();
+      await press('更換職務');await press('授課老師');await Q.getByText('你是授課老師，先看這幾項').waitFor();assert.equal(await Q.locator('.wr-quick-list button').count(),2);
+      await press('更換職務');await press('全部職務');assert.equal(await Q.locator('.wr-quick-list').count(),0);
+      await press('更換職務');await press('安親班導師');
+      await press('看完了，收起來');assert.equal(await Q.locator('.wr-how').count(),0);assert.ok(await T.getByRole('button',{name:'更換職務'}).isVisible());
+      await page.evaluate(()=>{window.switchTab('journal',document.querySelector('#teacherQuickNav .tab'));window.switchTab('rules',document.getElementById('teacherRulesTab'));});
+      await T.locator('.wr-guide').waitFor();assert.equal(await Q.locator('.wr-how').count(),0);
+      await Q.getByRole('button').click();await Q.locator('.wr-how').waitFor();await Q.getByRole('button',{name:/快速上手/}).click();
       await T.locator('.wr-guide').click();await T.getByRole('heading',{name:'合成原因？'}).waitFor();
       assert.equal(await T.getByRole('button',{name:'只有授課'}).count(),0);
       await press('生病');await T.getByRole('heading',{name:'合成先通知'}).waitFor();

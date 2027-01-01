@@ -44,7 +44,9 @@ export function parseRules(raw){
     }
   }
   for(const c of checks)if(!text(c.id,40)||!text(c.title,80)||!ids.has(c.section)||!text(c.block,40)||!roles(c.roles))bad('流程 '+(c.title||''));
-  return {sections:d.sections,faqs,guides,checks};
+  const start=d.start||{},known=(list,all)=>Array.isArray(list)&&list.every(id=>all.some(x=>x.id===id));
+  for(const [r,v] of Object.entries(start))if(!(r in ROLE_NAME)||!known(v?.guides,guides)||!known(v.checks,checks)||!refs(v.sections))bad('快速上手 '+r);
+  return {sections:d.sections,faqs,guides,checks,start};
 }
 
 // ── 條文標記轉成畫面（只認得條文用到的寫法；全部走 textContent，不產生 HTML）──
@@ -148,14 +150,17 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
   const roleKey='wr:role:'+userKey;
   let role=state.role??load(roleKey,'');if(role&&!(role in ROLE_NAME))role='';
   let view=state.view||'guide',guide=null,path=[],query=state.query||'';
+  const quickKey='wr:quick:'+userKey;
+  let quickOpen=load(quickKey,'open')!=='closed';
   const root=el('div','','wr-viewer');host.replaceChildren(root);
-  const roleBox=el('div','','wr-roles'),searchBox=el('div','','wr-search'),tabs=el('div','','wr-tabs'),body=el('div','','wr-body'),dialog=el('dialog','','wr-dialog');
+  const quick=el('section','','wr-quick'),roleBox=el('div','','wr-roles'),searchBox=el('div','','wr-search'),tabs=el('div','','wr-tabs'),body=el('div','','wr-body'),dialog=el('dialog','','wr-dialog');
   tabs.setAttribute('role','group');tabs.setAttribute('aria-label','工作規則分類');
-  root.append(roleBox,searchBox,tabs,body,dialog);
+  quick.setAttribute('aria-label','快速上手');
+  root.append(quick,roleBox,searchBox,tabs,body,dialog);
   const keep=()=>Object.assign(state,{role,view,query});
 
   function pickRole(next){
-    role=next;choosing=false;save(roleKey,role);guide=null;path=[];keep();drawRoles();drawBody();
+    role=next;choosing=false;save(roleKey,role);guide=null;path=[];keep();drawRoles();drawQuick();drawBody();
   }
   let choosing=!role;
   function drawRoles(){
@@ -171,6 +176,37 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
       b.addEventListener('click',()=>pickRole(key));row.append(b);
     }
     roleBox.append(row);
+  }
+  // 快速上手：怎麼用＋這個職務先看什麼。看過可以收起來，按標題再打開。
+  function drawQuick(){
+    const toggle=btn('','wr-quick-toggle');
+    toggle.append(el('strong','🚀 快速上手'),el('span',quickOpen?'收起來':'打開','wr-quick-state'));toggle.setAttribute('aria-expanded',String(quickOpen));
+    const set=open=>{quickOpen=open;save(quickKey,open?'open':'closed');drawQuick();quick.querySelector('button').focus({preventScroll:true});if(!open&&quick.getBoundingClientRect().top<0)quick.scrollIntoView({block:'start'});};
+    toggle.addEventListener('click',()=>set(!quickOpen));
+    quick.replaceChildren(toggle);
+    if(!quickOpen){quick.after(roleBox);return;}
+    const how=el('ol','','wr-how');
+    for(const s of ['選你的職務，只看和你有關的內容。','有事發生，點「遇到狀況」，照問題一步一步選。','想查規定，在搜尋框打關鍵字，例如「病假」，或看「常見問答」。','點條號看手冊原文。找不到答案，問主任。'])how.append(el('li',s));
+    quick.append(how,roleBox);
+    const mine=role&&data.start[role];
+    if(mine){
+      quick.append(el('h3','你是'+ROLE_NAME[role]+'，先看這幾項','wr-group'));
+      const group=(label,items,open)=>{
+        if(!items.length)return;
+        const row=el('div','','wr-quick-list');
+        for(const item of items){const b=btn((item.icon?item.icon+' ':'')+item.title,'wr-option');b.addEventListener('click',()=>open(item));row.append(b);}
+        quick.append(el('div',label,'wr-label'),row);
+      };
+      const pick=(ids,all)=>ids.map(id=>all.find(x=>x.id===id)).filter(Boolean);
+      group('最常用的引導',pick(mine.guides,data.guides),openGuide);
+      group('每天的流程',pick(mine.checks,data.checks),c=>{
+        view='check';guide=null;path=[];query=input.value='';keep();drawBody();
+        const box=body.querySelector('[data-check="'+CSS.escape(c.id)+'"]');if(!box)return;
+        box.open=true;box.scrollIntoView({block:'start'});box.querySelector('summary').focus({preventScroll:true});
+      });
+      group('重要條文',pick(mine.sections,data.sections),s=>openSection(s.id));
+    }
+    const done=btn('看完了，收起來');done.addEventListener('click',()=>set(false));quick.append(done);
   }
   const input=el('input','','field-input');input.type='search';input.placeholder='找規定或問題，例如：病假、補休、沒到';input.setAttribute('aria-label','搜尋工作規則與問答');input.value=query;
   let timer;input.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{query=input.value.trim();keep();drawBody();},150);});
@@ -209,11 +245,15 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
 
   function showInRules(id){
     const s=byId.get(id);
-    if(!forRole(s.roles,role)){role='';choosing=false;save(roleKey,role);drawRoles();}
+    if(!forRole(s.roles,role)){role='';choosing=false;save(roleKey,role);drawRoles();drawQuick();}
     view='rules';guide=null;path=[];query=input.value='';keep();drawBody();
     const node=body.querySelector('[data-section="'+CSS.escape(id)+'"]');
     for(let p=node;p&&p!==body;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
     node?.scrollIntoView({block:'start'});node?.querySelector('summary')?.focus({preventScroll:true});
+  }
+  function openGuide(g){
+    guide=g;path=[];view='guide';query=input.value='';keep();drawBody();
+    tabs.scrollIntoView({block:'start'});body.querySelector('.wr-step h3')?.focus({preventScroll:true});
   }
   const scrollTop=()=>{if(root.getBoundingClientRect().top<0)tabs.scrollIntoView({block:'start'});};
 
@@ -222,7 +262,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     for(const g of list){
       const b=btn('','wr-guide');b.append(el('span',g.icon||'❓','wr-icon'),el('strong',g.title));
       b.querySelector('.wr-icon').setAttribute('aria-hidden','true');
-      b.addEventListener('click',()=>{guide=g;path=[];view='guide';query=input.value='';keep();drawBody();scrollTop();});
+      b.addEventListener('click',()=>openGuide(g));
       grid.append(b);
     }
     return grid;
@@ -276,7 +316,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
       const section=byId.get(c.section),items=checklistItems(section,c.block);if(!items.length)continue;
       const daily=c.reset==='day',key='wr:check:'+userKey+':'+c.id,day=taipeiDay();
       const saved=load(key,{}),ticks=new Set(!daily||saved.day===day?saved.ticks||[]:[]);
-      const box=el('details','','wr-card'),sum=el('summary'),count=el('span','','wr-count');
+      const box=el('details','','wr-card'),sum=el('summary'),count=el('span','','wr-count');box.dataset.check=c.id;
       const owner=!c.roles.includes('all')&&!role?'（'+c.roles.map(r=>ROLE_NAME[r]).join('、')+'）':'';
       box.open=daily&&!c.roles.includes('all')&&!!role;
       sum.append(el('strong',c.title+owner),count);box.append(sum);
@@ -345,7 +385,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     if(query)drawSearch();
     else({guide:drawGuide,check:drawChecks,faq:drawFaq,rules:drawRules})[view]();
   }
-  drawRoles();drawBody();
+  drawRoles();drawQuick();drawBody();
   if(version)root.prepend(versionLine(version));
 }
 function versionLine(meta){

@@ -20,7 +20,7 @@ import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentClean
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261221-monthly-task';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261221-monthly-task';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261227-admin-filing';
-import { renderTeacherRules, renderAdminRules, clearWorkRules } from './work-rules.mjs?v=20270102-work-rules';
+import { renderTeacherRules, renderAdminRules, clearWorkRules } from './work-rules.mjs?v=20270102-work-rules-2';
 import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodLabel, dueRuleLabel, taskPeriods, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20261221-monthly-task';
 
 // ── Firebase（bhcs-system）──
