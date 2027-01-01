@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, limit, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=202701020130";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=202701020230";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -1606,6 +1606,23 @@ window.ctTodoData = function() {
     }));
     return { flags, contacts:{ label:ctMonthLabel(ym), deadline:to, rows:Object.values(byT) } };
   })().finally(() => { ctTodoInflight = null; });
+};
+
+// 考核彙整用：在某個月 10 日截止的那一期，每位老師要電訪幾位、還差幾位
+window.ctPeriodProgress = async function(month) {
+  const ym = ctPeriodYm(month + '-10'), [from, to] = ctPeriodBounds(ym), rows = new Map();
+  const [ss, cs] = await Promise.all([getDocsFromServer(collection(db,'ctStudents')), getDocsFromServer(query(collection(db,'contacts'), where('date','>=',from)))]);
+  const done = new Set(ctUniqueCredits(cs.docs.map(d => d.data())).filter(c => c.date <= todayISO() && ctCreditIn(c,from,to)).map(c => c.studentId+'|'+c.teacherId));
+  for (const d of ss.docs) {
+    const s = { ...d.data(), _id:d.id };
+    if (s.active === false) continue;
+    for (const tid of s.teacherIds || []) {
+      if (ctPairStart(s,tid) > ym) continue;
+      const x = rows.get(tid) || { total:0, missing:0 }; rows.set(tid,x);
+      x.total++; if (!done.has(s._id+'|'+tid)) x.missing++;
+    }
+  }
+  return { label:ctMonthLabel(ym) + (todayISO() <= to ? '，還沒截止' : ''), rows };
 };
 
 window.ctResetState = function() {

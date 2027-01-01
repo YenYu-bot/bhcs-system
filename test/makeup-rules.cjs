@@ -57,6 +57,22 @@ const tomorrow=format.format(new Date(Date.now()+86400000));
     await assertFails(setDoc(doc(owner,'classes','c1','makeupFollowups','a'.repeat(64),'evidence','work'),{image:'data:image/jpeg;base64,/9j/2Q=='}));
     await assertSucceeds(updateDoc(path(co),{makeupDate:tomorrow,updatedBy:'co',updatedAt:serverTimestamp()}));
     assert.equal((await getDoc(path(owner))).data().makeupDate,tomorrow);
+    // 補課日到了，任課老師才能確認完成；確認後不能再改
+    const done=(by='owner',more={})=>({status:'done',doneAt:serverTimestamp(),updatedBy:by,updatedAt:serverTimestamp(),...more});
+    await assertSucceeds(getDoc(doc(owner,'ruleFeatures','makeup-done')));
+    await assertFails(getDoc(doc(guest,'ruleFeatures','makeup-done')));
+    await assertFails(updateDoc(path(owner),done())); // 補課日還沒到
+    await env.withSecurityRulesDisabled(c=>setDoc(path(c.firestore(),'b'),{entryId:'lesson1',date:day,student:'合成缺席',makeupDate:today,status:'registered',updatedBy:'owner',updatedAt:serverTimestamp()}));
+    await assertFails(updateDoc(path(other,'b'),done('other')));
+    await assertFails(updateDoc(path(expired,'b'),done('expired')));
+    await assertFails(updateDoc(path(owner,'b'),done('co')));
+    await assertFails(updateDoc(path(owner,'b'),done('owner',{makeupDate:day})));
+    await assertFails(updateDoc(path(owner,'b'),done('owner',{note:'x'})));
+    await assertFails(updateDoc(path(owner,'b'),done('owner',{doneAt:new Date(0)})));
+    await assertSucceeds(updateDoc(path(owner,'b'),done()));
+    await assertFails(updateDoc(path(owner,'b'),{makeupDate:tomorrow,updatedBy:'owner',updatedAt:serverTimestamp()}));
+    await assertFails(updateDoc(path(owner,'b'),{status:'registered',updatedBy:'owner',updatedAt:serverTimestamp()}));
+    await assertFails(deleteDoc(path(owner,'b')));
     await assertFails(deleteDoc(path(owner)));
     assert.equal((await getDoc(source(owner))).data().attendance.合成缺席,'sick');
     await env.withSecurityRulesDisabled(c=>updateDoc(source(c.firestore()),{'attendance.合成缺席':'present'}));

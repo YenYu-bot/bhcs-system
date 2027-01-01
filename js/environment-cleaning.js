@@ -1,7 +1,7 @@
 // 分工是主管設定；教師只能寫自己的逐日完成紀錄。
 import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { staffLeaveRef } from './staff-leave.mjs?v=202701020130';
-import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=202701020130';
+import { staffLeaveRef } from './staff-leave.mjs?v=202701020230';
+import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=202701020230';
 
 const MAX_AREAS=6;
 const CLEANING_EXEMPT=new Set(['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']);
@@ -78,6 +78,26 @@ function context(root,o,admin){
   const alive=()=>own.get(root)===tag&&root.isConnected&&o.getUser()===o.user;
   root.classList.add('ec-grid');root.replaceChildren();
   return alive;
+}
+// 考核彙整用：某段期間每個人的打掃完成天數和逾期天數；facts 是 monthly-review.mjs 的計算
+export async function readCleaningMonth(db,{from,to,teachers,facts}){
+  const plan=await loadOffDays(db), staff=teachers.filter(t=>needsCleaning(t.userId));
+  let first=from;for(const t of staff){const d=lookback(plan,from,t.userId).at(-1);if(d<first)first=d;}
+  const days=[];for(let d=first;d<=to;d=shiftDay(d,1))days.push(d);
+  const done=new Map(staff.map(t=>[t.userId,new Set()]));
+  await Promise.all(days.map(async day=>{
+    for(const row of (await getDocsFromServer(collection(db,'environmentDays',day,'teachers'))).docs){
+      if(!done.has(row.id))continue;
+      const r=recordData(row.data());
+      if(finished(r,r.a))done.get(row.id).add(day);
+    }
+  }));
+  const out=new Map();
+  for(const t of staff){
+    const made=millis(t.createdAt), since=[CLEANING_BASELINE,made>0?schoolDate(new Date(made)):''].sort().at(-1);
+    const x=facts(done.get(t.userId),{from,to,plan,id:t.userId,since});if(x)out.set(t.userId,x);
+  }
+  return out;
 }
 export function resetEnvironmentCleaning(){
   clearTimeout(teacherTimer);

@@ -11,18 +11,21 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, si
 
 import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getDailyClassroomDuty, dailyJournalId } from './classroom-duty.mjs?v=202612150815';
 import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
-import { quizExemption, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
+import { quizExemption, quizProgress, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-direct';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-direct';
-import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202701020130';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202701020230';
+import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate, finishMakeup } from './makeup-followup.mjs?v=202701020230';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning, readCleaningMonth } from './environment-cleaning.js?v=202701020230';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails,reminderLog} from './assignment-controls.mjs?v=202701020040';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=202701020040';
 import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=202701020040';
-import { renderStaffLeave } from './staff-leave.mjs?v=202701020130';
+import { renderMonthlyReview, clearMonthlyReview, reviewRange, daysOf, journalFacts, reviewWeeks, quizFacts, cleaningFacts, assignmentFacts, textAssignmentItem, routineItem, taipeiOf } from './monthly-review.mjs?v=202701020230';
+import { classStreaks } from './quiz-streak.mjs?v=202701020230';
+import { ruleReady } from './rule-features.mjs?v=202701020040';
+import { renderStaffLeave } from './staff-leave.mjs?v=202701020230';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
-import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020040';
+import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, activePeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020040';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -376,6 +379,7 @@ window.logout = async function() {
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   clearAdminTodo(document.getElementById('adminTodo'));
+  clearMonthlyReview(document.getElementById('adminMonthlyReview'));
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
   for(const id of ['teacherStaffLeave','adminStaffLeave'])document.getElementById(id).replaceChildren();
   for(const id of ['teacherRoutineTasks','adminRoutineTasks'])clearRoutineTasks(document.getElementById(id));
@@ -672,6 +676,12 @@ async function readQuiz(classId,week,known) {
   });
   return {header,rows};
 }
+// 這個班連續未達標的學生；只讀最近幾週，沒有人還在連續中就不再往前讀
+async function streaksOf(cls,headers,today,alive) {
+  const known=new Map(headers.map(h=>[h.id,h]));
+  const rows=await classStreaks(headers.map(h=>({id:h.id,date:h.data().date||''})),today,id=>readQuiz(cls._id,id,known.get(id)),alive);
+  return rows.map(x=>({...x,classId:cls._id,className:cls.name||'未命名班級'}));
+}
 async function previousQuiz(classId,week) {
   const q=query(collection(db,'classes',classId,'weeklyQuizzes'),where('week','<',week),orderBy('week','desc'),limit(1));
   const first=(await getDocsFromServer(q)).docs[0];
@@ -796,7 +806,7 @@ async function forDashboardReads(values,alive,run) {
 }
 async function loadStudentTasks(user,today,alive) {
   const classes=await visibleDashboardClasses(user,today);
-  const items=[], weeks=[];let failures=0,homeworkFailures=0,makeupStart=null,makeupStatus='inactive';
+  const items=[], weeks=[], streaks=[];let failures=0,homeworkFailures=0,makeupStart=null,makeupStatus='inactive';
   if(classes.length&&alive()){
     try{
       makeupStart=await getMakeupLaunchDate(db);
@@ -821,6 +831,7 @@ async function loadStudentTasks(user,today,alive) {
     try{
       const headers=await getDocsFromServer(collection(db,'classes',cls._id,'weeklyQuizzes'));
       for(const header of headers.docs)weeks.push({cls,header});
+      streaks.push(...await streaksOf(cls,headers.docs,today,alive));
     }catch{failures++;}
   });
   await forDashboardReads(weeks,alive,async({cls,header})=>{
@@ -838,7 +849,8 @@ async function loadStudentTasks(user,today,alive) {
     }catch{failures++;}
   });
   if(alive()&&!homeworkFailures){homeworkNoticeTicket++;showHomeworkNotice(items.filter(item=>item.reminded).length,0);}
-  return {items,failures,classCount:classes.length,makeupStatus};
+  const canFinishMakeup=items.some(x=>x.type==='makeup')&&await ruleReady(db,'makeup-done');
+  return {items,failures,classCount:classes.length,makeupStatus,streaks,canFinishMakeup};
 }
 function dashboardStale(){
   const e=new Error('STALE');e.code='STALE';return e;
@@ -874,7 +886,8 @@ function showStudentDashboard(){
     planHomework:(task,plan,alive)=>saveHomeworkPlan({db,id:task.id,classId:task.classId,user,plan,expectedPlan:planOf(task),alive}),
     finishQuiz:(task,alive,file)=>finishDashboardQuiz(task,user,alive,file),
     openQuiz:task=>{quizFromJournal={classId:task.classId,day:task.date};window.switchTab('quiz',document.getElementById('teacherQuizTab'));},
-    saveMakeup:(task,day,alive)=>saveMakeupDate({db,user,task,day,alive})
+    saveMakeup:(task,day,alive)=>saveMakeupDate({db,user,task,day,alive}),
+    finishMakeup:(task,alive)=>finishMakeup({db,user,task,alive})
   });
 }
 let quizFromJournal=null;
@@ -2301,7 +2314,7 @@ window.adminSwitchTab = function(name, el, contactSection) {
     const user=currentUser;
     loadAdminJournalEntries().then(()=>{if(user===currentUser){adminPopulateFilters();adminRenderEntries();}});
   }
-  if (name==='stats')   adminRenderStats();
+  if (name==='stats')   { adminRenderStats(); showMonthlyReview(); }
   if (name==='accounts') { renderTeachers(); renderBackupAdmins(); }
   if (name==='student') renderAdminStudentPick();
   if (name==='filing') {
@@ -2613,6 +2626,92 @@ window.adminToggle = function(p) {
   document.getElementById('body-'+p).classList.toggle('open');
   document.getElementById('chev-'+p).classList.toggle('open');
 };
+
+// ── 每月考核彙整（老師統計頁）──
+function showMonthlyReview() {
+  const user=currentUser, root=document.getElementById('adminMonthlyReview');
+  if(!user?.isAdmin||!root)return;
+  const active=()=>currentUser===user&&document.getElementById('admin-tab-stats').style.display==='block';
+  const staff=teachers.filter(t=>t.userId&&t.userId!=='admin').sort((a,b)=>(a.name||'').localeCompare(b.name||'','zh-Hant'));
+  renderMonthlyReview(root,{ today:journalTaipeiDate(), teachers:staff, active, load:loadMonthlyReview, streaks:loadAllStreaks,
+    print:nodes=>{
+      const area=document.getElementById('printArea');
+      area.replaceChildren(...nodes.map(n=>n.cloneNode(true)));area.style.display='block';window.print();
+      setTimeout(()=>{area.style.display='none';area.replaceChildren();},1000);
+    }});
+}
+async function loadAllStreaks(alive) {
+  const items=[];let failures=0;
+  await forDashboardReads(allClasses.filter(c=>!c.archived&&!quizExemption(c)),alive,async cls=>{
+    try{
+      const headers=(await getDocsFromServer(collection(db,'classes',cls._id,'weeklyQuizzes'))).docs;
+      const teacher=teachers.find(t=>t.userId===cls.teacherId)?.name||'';
+      items.push(...(await streaksOf(cls,headers,journalTaipeiDate(),alive)).map(x=>({...x,teacher})));
+    }catch{failures++;}
+  });
+  return {items:items.sort((a,b)=>b.count-a.count||a.className.localeCompare(b.className,'zh-Hant')),failures};
+}
+async function loadMonthlyReview(month,alive) {
+  const today=journalTaipeiDate(), {from,to,partial}=reviewRange(month,today), days=daysOf(from,to);
+  const classes=allClasses.filter(c=>!c.archived||taipeiOf(c.archivedAt)>from);
+  const safe=async fn=>{try{return await fn();}catch(e){console.error('monthly review:',e);return null;}};
+  const closureRows=await safe(async()=>(await getDocsFromServer(collection(db,'closures'))).docs.map(d=>d.data()));
+  const dayClasses=new Map(days.map(d=>[d,effectiveClassDays(resolveScheduleSet(d))]));
+  const open=(id,day)=>(dayClasses.get(day)?.[id]||[]).includes(journalWeekday(day))&&!filingClosure(closureRows,id,day)
+    &&!classes.some(c=>c._id===id&&c.archived&&taipeiOf(c.archivedAt)<=day);
+  const ready=dutyOverviewState==='ready'&&closureRows!==null;
+  const journals=()=>safe(async()=>{
+    if(!ready)throw Error('schedule');
+    const snap=await getDocsFromServer(query(collection(db,'entries'),where('date','>=',from),where('date','<=',to)));
+    return journalFacts(classes,days,new Set(snap.docs.map(d=>d.data()).map(e=>e.classId+'|'+e.date)),open);
+  });
+  const quizzes=()=>safe(async()=>{
+    if(!ready)throw Error('schedule');
+    const weeks=reviewWeeks(from,to), states=new Map(), jobs=classes.filter(c=>!quizExemption(c)).flatMap(c=>weeks.map(w=>[c._id,w]));
+    let failed=false;
+    await forDashboardReads(jobs,alive,async([id,week])=>{
+      try{const r=await readQuiz(id,week);if(r)states.set(id+'|'+week,quizProgress(r).state);}catch{failed=true;}
+    });
+    if(failed)throw Error('quiz');
+    return quizFacts(classes,weeks,(id,w)=>states.get(id+'|'+w)||'',open,quizExemption);
+  });
+  // 這個月截止的那一期電訪
+  const contacts=()=>safe(async()=>{
+    for(let i=0;i<30&&typeof window.ctPeriodProgress!=='function';i++)await new Promise(r=>setTimeout(r,100));
+    return window.ctPeriodProgress(month);
+  });
+  const cleaning=()=>safe(()=>readCleaningMonth(db,{from,to,teachers,facts:cleaningFacts}));
+  const assignments=()=>safe(async()=>{
+    const [texts,tasks,subs]=await Promise.all([
+      getDocsFromServer(query(collection(db,'learningAssignments'),where('dueDate','>=',from),where('dueDate','<=',to))),
+      getDocsFromServer(collection(db,'tasks')),getDocsFromServer(collection(db,'taskSubs'))
+    ]);
+    const items=texts.docs.map(d=>textAssignmentItem(d.data())), all=subs.docs.map(d=>d.data()), inside=d=>d&&d>=from&&d<=to;
+    for(const d of tasks.docs){
+      const t={...d.data(),_id:d.id}, own=all.filter(s=>s.taskId===d.id), found=[];
+      if(isRoutine(t)){
+        for(const p of activePeriods(t,own).filter(p=>inside(periodDueDate(t,p))))for(const id of t.assignees||[])
+          found.push(routineItem(t,p,id,own.find(s=>s.teacherId===id&&s.period===p)));
+      }else if(!isTextTask(t)){
+        const periods=isMonthlyTask(t)?activePeriods(t,own).filter(p=>inside(monthlyDueDate(t,p))):inside(t.dueDate)?['']:[];
+        for(const p of periods){
+          const targets=taskTargets(t), pending=new Set(pendingHomeworkTargets(t,own,targets,p).map(x=>x.teacherId));
+          for(const id of new Set(targets.map(x=>x.teacherId))){
+            const mine=(p?subsInPeriod(t,own,p):own).filter(s=>s.teacherId===id);
+            found.push({teacherId:id,title:(t.title||'')+(p?'・'+periodLabel(p):''),due:p?monthlyDueDate(t,p):t.dueDate,state:pending.has(id)?'open':'done',
+              at:taipeiOf(Math.max(0,...mine.map(s=>s.submittedAt||0)))});
+          }
+        }
+      }
+      // 主任已經停止的工作，沒做完的不列
+      items.push(...found.filter(x=>t.status!=='closed'||x.state==='done'));
+    }
+    return assignmentFacts(items);
+  });
+  const [j,q,c,k,a]=await Promise.all([journals(),quizzes(),contacts(),cleaning(),assignments()]);
+  return {classes:allClasses.filter(x=>!x.archived),label:month.replace('-',' 年 ').replace(' 0',' ')+' 月'+(partial?'（算到 '+to.slice(5).replace('-','/')+'）':''),
+    note:partial?'這個月還沒結束，只算到昨天。':'',journals:j,quizzes:q,contacts:c&&c.rows,contactLabel:c?.label||'',cleaning:k,assignments:a};
+}
 
 function adminRenderStats() {
   if(adminJournalState().result!=='ready') {
