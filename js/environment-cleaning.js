@@ -1,6 +1,6 @@
 // 分工是主管設定；教師只能寫自己的逐日完成紀錄。
 import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=20270102-tracking';
+import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=202701020040';
 
 const MAX_AREAS=6;
 const CLEANING_EXEMPT=new Set(['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']);

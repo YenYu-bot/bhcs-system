@@ -1,7 +1,7 @@
 // 定期工作：沿用 tasks／taskSubs，同一筆任務依期別重新計算，用文字回報、不必上傳照片。
 // 每人每期一份回報，文件代號固定為「任務__期別__帳號」，重複按也不會多一筆。
 import { addDoc, collection, doc, getDocsFromServer, query, runTransaction, serverTimestamp, updateDoc, where } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { REPEATS, activePeriods, dueRuleLabel, firstPeriod, isRepeatTask, isTextTask, periodDueDate, periodLabel, taipeiDay, taskPeriod } from './task-repeat.mjs?v=20270102-tracking';
+import { REPEATS, activePeriods, dueRuleLabel, firstPeriod, isRepeatTask, isTextTask, periodDueDate, periodLabel, taipeiDay, taskPeriod } from './task-repeat.mjs?v=202701020040';
 export const DIRECTOR = 'admin';
 const MAX_NOTE = 400;
 const mounts = new WeakMap();
