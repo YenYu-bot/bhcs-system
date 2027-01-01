@@ -9,6 +9,13 @@ export function canRemind(stamp, now=Date.now()) {
 export function assignmentStampLabel(stamp) {
   return new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'short'}).format(stampMillis(stamp));
 }
+// 每一次催繳的日期；需要時可以當作提醒過的紀錄
+export function reminderLog(stamps) {
+  const box=document.createElement('details'),head=document.createElement('summary'),list=document.createElement('p');
+  box.className='la-edit';head.textContent='催繳紀錄（'+stamps.length+' 次）';
+  list.className='la-copy';list.textContent=stamps.map(assignmentStampLabel).join('\n');
+  box.append(head,list);return box;
+}
 export function sameAssignmentDetails(a,b,bodyKey) {
   return ['title',bodyKey,'dueDate'].every(k=>(a[k]??'')===(b[k]??''))
     && stampMillis(a.assignmentEditedAt)===stampMillis(b.assignmentEditedAt);

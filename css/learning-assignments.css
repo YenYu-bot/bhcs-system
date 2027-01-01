@@ -18,3 +18,12 @@
 .la-notice .la-note{margin:4px 0 0}
 .la-notice button{min-height:44px}
 .la-reminder{color:var(--yellow);font-weight:700}
+
+.la-late{color:var(--red)}
+.la-task-late{border-color:var(--red)}
+.rt-people{grid-column:1/-1;margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px}
+.rt-people label,.rt-pick{display:inline-flex;align-items:center;gap:4px;margin:4px 12px 4px 0;font-size:14px;min-height:32px}
+.rt-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0;font-size:14px}
+.rt-row .la-note{margin:0}
+.rt-row .la-edit{flex-basis:100%;margin:2px 0}
+.rt-period{margin-top:8px}

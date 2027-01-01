@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="css/student-dashboard.css?v=202612150815">
 <link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
 <link rel="stylesheet" href="css/admin-todo.css?v=20261227-admin-filing">
-<link rel="stylesheet" href="css/learning-assignments.css?v=202612150815">
+<link rel="stylesheet" href="css/learning-assignments.css?v=202701020040">
 <link rel="stylesheet" href="css/journal-workspace.css?v=20261215-leave-tile">
 </head>
 <body>
@@ -174,6 +174,7 @@
     <!-- TASKS (teacher) -->
     <div id="tab-tasks" class="workspace-panel" style="display:none;">
       <div id="teacherLearningAssignments"></div>
+      <div id="teacherRoutineTasks"></div>
       <div style="background:rgba(86,204,178,.07);border:1px solid rgba(86,204,178,.2);border-radius:var(--radius);padding:14px;margin-bottom:14px;">
         <div style="font-size:13px;color:var(--muted);line-height:1.6">
           <strong style="color:var(--teal)">作業抽查：</strong>主管派遣的抽查任務會顯示在這裡。點「📷 上傳作業」選擇班級後即可拍照上傳，手機會直接開啟相機。
@@ -388,8 +389,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20261231-closure-member-check"></script>
-<script type="module" src="js/contacts.js?v=20261231-closure-member-check"></script>
+<script type="module" src="js/app.js?v=202701020040"></script>
+<script type="module" src="js/contacts.js?v=202701020040"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -905,9 +906,11 @@
           <option value="homework">檢查作業</option>
           <option value="learning">調查學生學習表現</option>
           <option value="other">其他</option>
+          <option value="routine">定期工作</option>
         </select>
       </div>
       <div id="adminLearningAssignments" hidden></div>
+      <div id="adminRoutineTasks" hidden></div>
       <div id="adminHomeworkAssignments">
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
         <div style="font-size:15px;font-weight:700;margin-bottom:14px;">📸 派遣新的抽查任務</div>
@@ -1109,6 +1112,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20261231-closure-member-check"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=202701020040"></script>
 </body>
 </html>
