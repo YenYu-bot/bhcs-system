@@ -154,6 +154,17 @@ node test/contacts-admin.test.js                          # 單一檔
 - 今日未填日誌仍看清單下方原有的橫幅；每週小考、值日生、環境整潔沒有列入，仍在各自分頁。
 - 只用到主管原本就能讀的集合，不需部署 Firestore 規則或索引。程式在 `js/admin-todo.mjs`（畫面）、`js/app.js` 的 `showAdminTodo`（資料來源）、`js/contacts.js` 的 `ctTodoData`；測試 `test/admin-todo.test.js`（合成資料）。
 
+## 工作規則與常見問答
+
+老師的「工作規則」分頁：先選職務，再用四種方式查：遇到狀況（逐步引導）、流程勾選、常見問答、規則全文。點條號可直接看該條原文。勾選只存在該裝置。
+
+- **內容不在程式庫裡。** 這個 repo 是公開的；條文、問答、引導只存 Firestore，測試一律用合成條文。請勿把真正的內容寫進程式、測試、PR 或 commit。
+- `workRules/{id}`：一份文件一個版本，`content` 是 JSON 字串（`sections`／`faqs`／`guides`／`checks`，格式檢查在 `js/work-rules.mjs` 的 `parseRules`）。`workRulesMeta/current`：目前開放的版本與歷次開放日期。
+- 權限：老師只讀得到已開放的那一版；草稿與舊版限主管。開放過的版本不能再改內容或刪除，「修改內容」會另存草稿，按「開放給老師」才換版。
+- 主管操作：管理 → 工作規則 →「匯入內容檔」→ 檢查預覽 →「開放給老師」。「下載備份」可取回 JSON。
+- 上線：發布本專案的 `firestore.rules`（新增上述兩段），無需索引。未發布前頁面會顯示權限還沒開通，不影響其他功能。
+- 測試：`node test/work-rules.test.js`；規則 `test/work-rules-rules.cjs`（只接受 Firestore Emulator）。
+
 ## VocabMaster（英文單字系統，另一個 repo）
 
 [`YenYu-bot/vocabmaster`](https://github.com/YenYu-bot/vocabmaster) 共用這個 Firebase 專案與主管／老師帳號，資料全部放在 `vm_` 開頭的集合，規則在 `firestore.rules` 最後一段。學生是另一種 Auth 使用者（`{學號}@stu.bhcs.local`，`logins/{學號}` 查信箱、`vm_uids/{uid}` 對回學號），沒有 `teachers/{uid}`，所以教室日誌、電訪表、靈獸後台的資料學生都讀不到。集合說明見該 repo 的 README。

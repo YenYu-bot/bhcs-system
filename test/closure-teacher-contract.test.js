@@ -6,7 +6,7 @@ const {launch}=require('./helpers');
  const to=new Date(Date.now()+8*3600000+86400000).toISOString().slice(0,10);
  const earlier=new Date(Date.now()+8*3600000-2*86400000).toISOString().slice(0,10);
  for(const width of [390,1280]){
-   const t=await launch({viewport:{width,height:844}}),{page}=t;
+   const t=await launch({viewport:{width,height:844},timezoneId:'Asia/Taipei'}),{page}=t;
    try{
      await t.setupAdmin();await t.addTeacher('合成老師','owner');await t.logout();
      await page.evaluate(({from,to,earlier})=>{

@@ -824,6 +824,27 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 工作規則與常見問答：老師只讀得到主任已開放的那一版，草稿與舊版只有主管能讀。
+    // 開放過的版本不能再改內容或刪除，要改就另存新草稿再開放。
+    function workRulesShape(d) {
+      return d.keys().hasOnly(['label','date','content','createdAt','updatedAt','publishedAt'])
+        && d.label is string && d.label.size() > 0 && d.label.size() <= 60
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.content is string && d.content.size() > 0 && d.content.size() <= 800000
+        && d.publishedAt is number;
+    }
+    match /workRules/{id} {
+      allow get: if isAdmin()
+        || (isTeacher() && get(/databases/$(db)/documents/workRulesMeta/current).data.versionId == id);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && workRulesShape(request.resource.data) && request.resource.data.publishedAt == 0;
+      allow update: if isAdmin() && workRulesShape(request.resource.data)
+        && (resource.data.publishedAt == 0
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['publishedAt']));
+      allow delete: if isAdmin() && resource.data.publishedAt == 0;
+    }
+    match /workRulesMeta/{id} { allow get: if isStaff(); allow write: if isAdmin(); }
+
     match /archives/{id}       { allow read, write: if isAdmin(); }
     match /archiveChunks/{id}  { allow read, write: if isAdmin(); }
 

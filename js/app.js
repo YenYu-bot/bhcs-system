@@ -20,6 +20,7 @@ import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentClean
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261221-monthly-task';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261221-monthly-task';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261227-admin-filing';
+import { renderTeacherRules, renderAdminRules, clearWorkRules } from './work-rules.mjs?v=20270102-work-rules';
 import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodLabel, dueRuleLabel, taskPeriods, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20261221-monthly-task';
 
 // ── Firebase（bhcs-system）──
@@ -374,10 +375,11 @@ window.logout = async function() {
   resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   clearAdminTodo(document.getElementById('adminTodo'));
+  for(const id of ['teacherWorkRules','adminWorkRules'])clearWorkRules(document.getElementById(id));
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
-  if (['tab-quiz','tab-student-dashboard','tab-tasks','tab-report','tab-history'].some(id=>document.getElementById(id).style.display==='block')) {
+  if (['tab-quiz','tab-student-dashboard','tab-tasks','tab-report','tab-history','tab-rules'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
     document.getElementById('journalClassSelect').value='';
     window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
@@ -638,7 +640,7 @@ window.switchTab = function(name, el) {
     resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   }
   if(name!=='student-dashboard')clearStudentDashboard(document.getElementById('teacherStudentDashboard'));
-  ['journal','classes','history','report','tasks','contacts','quiz','student-dashboard'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
+  ['journal','classes','history','report','tasks','contacts','quiz','student-dashboard','rules'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
   document.querySelectorAll('#appPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-'+name).style.display = 'block';
   el.classList.add('active');
@@ -652,7 +654,15 @@ window.switchTab = function(name, el) {
   if (name === 'contacts') renderTeacherContacts();
   if (name === 'quiz') showTeacherQuiz();
   if (name === 'student-dashboard') showStudentDashboard();
+  if (name === 'rules') showWorkRules(false);
 };
+
+function showWorkRules(admin) {
+  const user=currentUser;
+  if(!user||!!user.isAdmin!==admin)return;
+  const root=document.getElementById(admin?'adminWorkRules':'teacherWorkRules');
+  (admin?renderAdminRules:renderTeacherRules)(root,{db,user,active:()=>currentUser===user});
+}
 
 function quizRef(classId,week) {
   return doc(db,'classes',classId,'weeklyQuizzes',week);
@@ -2314,6 +2324,7 @@ window.adminSwitchTab = function(name, el, contactSection) {
   if (name==='homework') renderHomeworkAdmin();
   if (name==='quiz') showAdminQuiz();
   if (name==='overview') showAdminTodo();
+  if (name==='rules') showWorkRules(true);
 };
 
 async function adminLoadAll() {
