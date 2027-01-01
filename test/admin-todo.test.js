@@ -78,6 +78,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await refresh();
   eq(await section('assign').locator('.at-name').allTextContents(), ['逾期的交辦', '逾期的抽查', '要延期的交辦', '待驗收的交辦', '今天的交辦'], 'assignment order');
   includes(await section('assign').textContent(), '王老師·國一英文');
+  await section('assign').locator('summary').click();
   await section('assign').getByRole('button', { name: '處理 逾期的交辦' }).click(); await page.waitForTimeout(400);
   eq(await page.locator('#adminAssignmentType').inputValue(), 'other', 'opens the matching list');
   await page.evaluate(() => { window.__store.learningAssignments = {}; delete window.__store.tasks.k2; });

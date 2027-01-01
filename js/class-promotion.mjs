@@ -1,7 +1,8 @@
 // Firestore may retry this callback. Keep every ID and the approved roster fixed
 // across retries, and never archive a class on stale or missing information.
 export async function stageClassPromotion(tx, plan) {
-  const { sourceRef, destinationRef, teacherRef, source, teacher, students, name, now, today, active } = plan;
+  const { sourceRef, destinationRef, teacherRef, source, teacher, students, name, now, active,
+    today = new Date(now + 8 * 3600000).toISOString().slice(0, 10) } = plan;
   const [oldSnap, newSnap, teacherSnap] = await Promise.all([
     tx.get(sourceRef), tx.get(destinationRef), tx.get(teacherRef)
   ]);

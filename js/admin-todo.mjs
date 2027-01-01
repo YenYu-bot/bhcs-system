@@ -3,7 +3,7 @@
 const SECTIONS=[
   {key:'closures',icon:'🚫',title:'停課申請待審核',unit:'件',empty:'沒有待審核的停課申請。',go:'到停課管理'},
   {key:'flags',icon:'🚩',title:'電訪「需主管關注」',unit:'筆',empty:'沒有待處理的電訪標記。',go:'到電訪紀錄'},
-  {key:'assign',icon:'📋',title:'交辦',unit:'件',empty:'沒有逾期、待驗收或今天到期的交辦。',go:'到主管交辦'},
+  {key:'assign',icon:'📋',title:'交辦',unit:'件',empty:'沒有逾期、待驗收或今天到期的交辦。',go:'看全部交辦'},
   {key:'homework',icon:'📒',title:'學生缺繳作業',unit:'筆',empty:'沒有待補交的作業。',go:'到未繳交作業'},
   {key:'tasks',icon:'📸',title:'抽查照片待審核',unit:'件',empty:'沒有待審核的抽查照片。',go:'到任務派遣審核'},
   {key:'contacts',icon:'📞',title:'本期電訪未完成',unit:'組',empty:'本期電訪都完成了。',go:'到未填回報'}
