@@ -48,7 +48,7 @@
 
 ## 百宏靈獸（課堂加分 × 本命靈獸）
 
-`beasts.html`（老師／主管）＋ `beast.html?t=<token>`（學生 QR，無登入、唯讀）。同一個 Firebase 專案、同一組老師帳號、同一份 `classes` 名單。設定文件（規則與數值）：<https://claude.ai/artifact/DvcTpCWrMjF71RCzrwxoVy>。
+`beasts.html`（老師／主管）＋ `beast.html?t=<token>`（學生 QR，無登入、唯讀）。老師入口在百宏官網的教師專區（<https://www.bhcs.com.tw/jiaoshi.html>），教室日誌不放入口；網址和登入帳號不變。同一個 Firebase 專案、同一組老師帳號、同一份 `classes` 名單。設定文件（規則與數值）：<https://claude.ai/artifact/DvcTpCWrMjF71RCzrwxoVy>。
 
 | 檔案 | 內容 |
 |---|---|
