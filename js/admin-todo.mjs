@@ -3,6 +3,7 @@
 const SECTIONS=[
   {key:'closures',icon:'🚫',title:'停課申請待審核',unit:'件',empty:'沒有待審核的停課申請。',go:'到停課管理'},
   {key:'flags',icon:'🚩',title:'電訪「需主管關注」',unit:'筆',empty:'沒有待處理的電訪標記。',go:'到電訪紀錄'},
+  {key:'assign',icon:'📋',title:'交辦',unit:'件',empty:'沒有逾期、待驗收或今天到期的交辦。',go:'看全部交辦'},
   {key:'homework',icon:'📒',title:'學生缺繳作業',unit:'筆',empty:'沒有待補交的作業。',go:'到未繳交作業'},
   {key:'tasks',icon:'📸',title:'抽查照片待審核',unit:'件',empty:'沒有待審核的抽查照片。',go:'到任務派遣審核'},
   {key:'contacts',icon:'📞',title:'本期電訪未完成',unit:'組',empty:'本期電訪都完成了。',go:'到未填回報'}
@@ -174,6 +175,19 @@ export function renderAdminTodo(root,{today,active,sources,actions}) {
     }
     return list;
   }
+  function assignBody(items) {
+    const names={overdue:'逾期',extension:'申請延期',review:'待驗收',today:'今天到期'};
+    const list=el('ul','','at-list');
+    for(const item of items) {
+      const li=el('li','','at-row'), open=button('處理');
+      li.append(el('span',names[item.state],'tag '+(item.state==='overdue'?'tag-red':'tag-yellow')),el('span',item.title,'at-name'),
+        el('span',[item.who,item.detail,item.due&&'截止 '+item.due].filter(Boolean).join(' · '),'at-meta'));
+      open.setAttribute('aria-label','處理 '+item.title);
+      open.onclick=()=>actions.openAssignment(item.kind);
+      li.append(open);list.append(li);
+    }
+    return list;
+  }
   function contactsBody(data) {
     const box=el('div');
     const left=daysBetween(today,data.deadline);
@@ -189,6 +203,7 @@ export function renderAdminTodo(root,{today,active,sources,actions}) {
   function sectionBody(key,data) {
     if(key==='homework')return homeworkBody(data);
     if(key==='tasks')return taskBody(data);
+    if(key==='assign')return assignBody(data);
     if(key==='contacts')return contactsBody(data);
     const list=el('ul','','at-list');
     for(const item of data)list.append(key==='closures'?closureCard(item):flagCard(item));
@@ -223,7 +238,7 @@ export function renderAdminTodo(root,{today,active,sources,actions}) {
       } else if(status==='ready') {
         box.append(count?sectionBody(def.key,data):el('p',def.empty,'at-note'));
         const go=button(def.go+' →');
-        go.onclick=()=>actions.go(def.key);
+        go.onclick=()=>def.key==='assign'?actions.openAssignment(data[0]?.kind||'other'):actions.go(def.key);
         box.append(go);
       }
       chip.onclick=()=>{box.open=true;box.scrollIntoView({behavior:'smooth',block:'nearest'});};

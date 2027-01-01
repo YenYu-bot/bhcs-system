@@ -1,4 +1,4 @@
-import { stageClassPromotion } from './class-promotion.mjs?v=202612150815';
+import { stageClassPromotion } from './class-promotion.mjs?v=202701020040';
 import {setupJournalArchive} from './journal-archive.mjs?v=20261215-homework-reminder-r1';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
 import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261218-homework-photo-r2';
@@ -16,12 +16,13 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-direct';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-direct';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=20261215-duty-filing-reminders-r1';
-import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails} from './assignment-controls.mjs?v=20261221-monthly-task';
-import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments } from './learning-assignments.mjs?v=20261221-monthly-task';
-import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=20261227-admin-filing';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202701020040';
+import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails,reminderLog} from './assignment-controls.mjs?v=202701020040';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=202701020040';
+import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=202701020040';
+import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
+import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020040';
 import { renderTeacherRules, renderAdminRules, clearWorkRules } from './work-rules.mjs?v=20270102-work-rules-2';
-import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodLabel, dueRuleLabel, taskPeriods, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20261221-monthly-task';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -377,6 +378,7 @@ window.logout = async function() {
   clearAdminTodo(document.getElementById('adminTodo'));
   for(const id of ['teacherWorkRules','adminWorkRules'])clearWorkRules(document.getElementById(id));
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
+  for(const id of ['teacherRoutineTasks','adminRoutineTasks'])clearRoutineTasks(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
   if (['tab-quiz','tab-student-dashboard','tab-tasks','tab-report','tab-history','tab-rules'].some(id=>document.getElementById(id).style.display==='block')) {
@@ -1166,7 +1168,7 @@ window.saveClass = async function() {
       const idx = myClasses.findIndex(c => c._id === classId);
       if (idx >= 0) myClasses[idx] = {...myClasses[idx], name, students};
     } else {
-      const ref = await addDoc(collection(db,'classes'), {teacherId:currentUser.id, name, students, createdAt:Date.now()});
+      const ref = await addDoc(collection(db,'classes'), {teacherId:currentUser.id, name, students, teacherStarts:[teacherStart(currentUser.id,students)], createdAt:Date.now()});
       myClasses.push({_id:ref.id, teacherId:currentUser.id, name, students, createdAt:Date.now()});
     }
     invalidateCache('teacherToday');
@@ -2384,6 +2386,43 @@ async function contactsTodoData() {
   for (let i = 0; i < 30 && typeof window.ctTodoData !== 'function'; i++) await new Promise(r => setTimeout(r, 100));
   return window.ctTodoData();
 }
+// 交辦待辦：逾期、延期申請、待驗收、今天到期；含文字交辦、作業抽查與定期工作
+async function assignmentTodoData(today, nameOf) {
+  const [texts, tasks, subs] = await Promise.all([
+    getDocsFromServer(query(collection(db,'learningAssignments'), where('status','in',['assigned','returned','submitted']))),
+    getDocsFromServer(collection(db,'tasks')), getDocsFromServer(collection(db,'taskSubs'))
+  ]);
+  const out = [];
+  for (const d of texts.docs) {
+    const x = d.data(), base = { title:x.title||'', who:x.teacherName||nameOf(x.teacherId), kind:x.kind==='other'?'other':'learning' };
+    if (x.extension==='asked' && x.status!=='submitted') out.push({ ...base, state:'extension', due:x.dueDate, detail:'申請延到 '+x.progress?.expected });
+    else if (assignmentOverdue(x,today)) out.push({ ...base, state:'overdue', due:x.dueDate });
+    else if (x.status==='submitted') out.push({ ...base, state:'review', due:x.dueDate||'' });
+    else if (x.dueDate===today) out.push({ ...base, state:'today', due:x.dueDate });
+  }
+  const allSubs = subs.docs.map(d => d.data());
+  for (const d of tasks.docs) {
+    const t = { ...d.data(), _id:d.id };
+    if (t.status==='closed') continue;
+    const own = allSubs.filter(s => s.taskId===d.id);
+    if (isTextTask(t)) {
+      if (isRoutine(t)) for (const id of t.assignees||[]) for (const x of openRoutinePeriods(t,own,id)) {
+        const due = periodDueDate(t,x.period);
+        if (x.late || due===today) out.push({ title:t.title||'', who:id===DIRECTOR?'主任':nameOf(id), kind:'routine', state:x.late?'overdue':'today', due, detail:periodLabel(x.period) });
+      }
+      continue;
+    }
+    const due = effectiveDueDate(t);
+    const periods = isMonthlyTask(t) ? [...new Set([...overduePeriods(t,own), ...(due===today?[taskPeriod(t)]:[])])] : due && due<=today ? [''] : [];
+    for (const p of periods) {
+      const pending = pendingHomeworkTargets(t,own,taskTargets(t),p), on = p ? monthlyDueDate(t,p) : due;
+      if (pending.length) out.push({ title:t.title||'', who:[...new Set(pending.map(x => (x.teacherName||nameOf(x.teacherId))+(x.className?'·'+x.className:'')))].join('、'),
+        kind:'homework', state:on<today?'overdue':'today', due:on, detail:p?periodLabel(p):'' });
+    }
+  }
+  const rank = { overdue:0, extension:1, review:2, today:3 };
+  return out.sort((a,b) => rank[a.state]-rank[b.state] || a.due.localeCompare(b.due));
+}
 function showAdminTodo() {
   const user = currentUser, root = document.getElementById('adminTodo');
   if (!user?.isAdmin || !root) return;
@@ -2405,6 +2444,7 @@ function showAdminTodo() {
         return list;
       },
       contacts: async () => (await contactsTodoData()).contacts,
+      assign: () => assignmentTodoData(today, nameOfT),
       homework: async () => {
         const snap = await getDocsFromServer(query(collection(db,'homeworkFollowups'), where('status','==','pending')));
         return snap.docs.map(d => ({ id:d.id, ...d.data() }))
@@ -2423,7 +2463,7 @@ function showAdminTodo() {
           getDocs(query(collection(db,'taskSubs'), where('status','==','submitted'))),
           getDocs(collection(db,'tasks'))
         ]);
-        const titles = new Map(tasks.docs.map(d => [d.id, d.data().title || '']));
+        const titles = new Map(tasks.docs.filter(d => !isTextTask(d.data())).map(d => [d.id, d.data().title || '']));
         return subs.docs.map(d => d.data()).filter(s => titles.has(s.taskId))
           .sort((a,b) => (a.updatedAt||0) - (b.updatedAt||0))
           .map(s => ({ title: titles.get(s.taskId) || s.taskTitle || '', className: s.className || '', student: s.studentName || '',
@@ -2441,6 +2481,10 @@ function showAdminTodo() {
         if (key === 'flags') { window.ctGoFlagged(); return; }
         if(key==='tasks')document.getElementById('adminAssignmentType').value='homework';
         adminGoTab({ closures:'closures', homework:'homework', tasks:'tasks', contacts:'contacts' }[key]);
+      },
+      openAssignment: kind => {
+        document.getElementById('adminAssignmentType').value=kind;
+        adminGoTab('tasks');
       }
     }
   });
@@ -4296,7 +4340,7 @@ window.executePromote = async function() {
   const plan = {
     sourceRef:doc(db,'classes',source._id), destinationRef:doc(collection(db,'classes')),
     teacherRef:doc(db,'teachers',teacher._id), source, teacher:{...teacher}, name, students,
-    now:Date.now(), active:()=>currentUser===user && promoteSource===source
+    now:Date.now(), today:journalTaipeiDate(), active:()=>currentUser===user && promoteSource===source
   };
   const submit = document.getElementById('promoteSubmit');
   promoteBusy = submit.disabled = true;
@@ -4570,6 +4614,7 @@ window.esc = esc;
 const journalActions = new Set([
   'adminToggle',
   'archiveClass',
+  'fillTeacherStart',
   'ctDeleteContact',
   'ctDeleteStudent',
   'ctOpenForm',
@@ -4751,7 +4796,7 @@ async function loadTaskPhotos(taskId) {
 async function loadTasks() {
   try {
     const snap = await getDocs(collection(db,'tasks'));
-    allTasks = snap.docs.map(d => ({_id:d.id, ...d.data()}))
+    allTasks = snap.docs.map(d => ({_id:d.id, ...d.data()})).filter(t => !isTextTask(t))
       .sort((a,b) => (b.createdAt||0)-(a.createdAt||0));
   } catch(e) { console.error('loadTasks:', e); allTasks = []; }
 }
@@ -4786,7 +4831,14 @@ function homeworkProgress(task,subs,teacherId,period=taskPeriod(task)){
   const done=ids?.length?ids.every(id=>photos(id)>=need):photos()>=need;
   return {need,photos,rejected,done};
 }
+// 這位老師還沒處理完的作業抽查或定期工作
+function homeworkOpen(task,subs,userId){
+  if(isTextTask(task))return isRoutine(task)&&openRoutinePeriods(task,subs,userId).length>0;
+  const {done,rejected}=homeworkProgress(task,subs,userId);
+  return !done||rejected;
+}
 function hasHomeworkReminder(task,subs,userId){
+  if(isTextTask(task))return false;
   const {done}=homeworkProgress(task,subs,userId);
   return !done&&reminderActive(task)&&task.reminderTeacherIds?.includes(userId);
 }
@@ -4810,9 +4862,10 @@ function paintAssignmentNotice(state){
   const n=(state.text??0)+(state.homework??0), partial=state.text===null||state.homework===null;
   box.hidden=!n&&!partial;
   title.textContent=n?'主管交辦：'+n+' 件待你處理':'暫時無法確認主管交辦';
-  const reminded=(state.textReminders||0)+(state.homeworkReminders||0);
+  const reminded=(state.textReminders||0)+(state.homeworkReminders||0), overdue=(state.textOverdue||0)+(state.homeworkOverdue||0);
   hint.textContent=partial?'部分交辦讀取失敗，請開啟交辦清單再查。':
-    reminded?'主管已催繳 '+reminded+' 件，請優先處理。':'包含待回報及需要補充或補件的交辦。';
+    reminded?'主管已催繳 '+reminded+' 件，請優先處理。'+(overdue?'有 '+overdue+' 件已逾期。':''):
+    overdue?'其中 '+overdue+' 件已逾期，請優先處理。':'包含待回報及需要補充或補件的交辦。';
   open.onclick=()=>{
     const tab=document.getElementById('teacherAssignmentsTab');
     tab.click();
@@ -4827,9 +4880,11 @@ function setNoticeRows(state,type,rows,rev){
   state[type+'Reminders']=rows===null?0:type==='text'?rows.filter(r=>r.status==='assigned'&&r.remindedAt).length:
     rows.tasks.filter(t=>hasHomeworkReminder(t,rows.subs.filter(s=>s.taskId===t._id),state.user.id)).length;
   state[type]=rows===null?null:type==='text'?rows.filter(r=>r.status==='assigned'||r.status==='returned').length:
+    rows.tasks.filter(t=>homeworkOpen(t,rows.subs.filter(s=>s.taskId===t._id),state.user.id)).length;
+  state[type+'Overdue']=rows===null?0:type==='text'?rows.filter(r=>assignmentOverdue(r)).length:
     rows.tasks.filter(t=>{
-      const {done,rejected}=homeworkProgress(t,rows.subs.filter(s=>s.taskId===t._id),state.user.id);
-      return !done||rejected;
+      const subs=rows.subs.filter(s=>s.taskId===t._id);
+      return isTextTask(t)?isRoutine(t)&&openRoutinePeriods(t,subs,state.user.id).some(x=>x.late):isOverdue(t)&&homeworkOpen(t,subs,state.user.id);
     }).length;
   paintAssignmentNotice(state);
 }
@@ -4867,7 +4922,9 @@ window.renderTeacherTasks = async function() {
     const rows=await readTeacherHomework(user);
     setNoticeRows(state,'homework',rows,homeworkRev);
     if(!active()||homeworkRev!==state.homeworkRev)return;
-    myTasks=rows.tasks;taskSubsCache._mine=rows.subs;
+    renderRoutineTeacher(document.getElementById('teacherRoutineTasks'),{db,user,tasks:rows.tasks,subs:rows.subs,
+      reload:async()=>{if(active())await renderTeacherTasks();},toast:showToast});
+    myTasks=rows.tasks.filter(t=>!isTextTask(t));taskSubsCache._mine=rows.subs;
   }catch{
     setNoticeRows(state,'homework',null,homeworkRev);
     if(active()&&homeworkRev===state.homeworkRev){
@@ -4878,7 +4935,7 @@ window.renderTeacherTasks = async function() {
 
   // 把自己已繳交任務的照片抓進快取，才能顯示縮圖
   if (PHOTO_BACKEND === 'firestore') {
-    const taskIdsWithSubs = [...new Set((taskSubsCache._mine||[]).map(x => x.taskId))];
+    const taskIdsWithSubs = [...new Set((taskSubsCache._mine||[]).filter(x => x.photos?.length).map(x => x.taskId))];
     await Promise.all(taskIdsWithSubs.map(id => loadTaskPhotos(id)));
   }
 
@@ -5098,9 +5155,21 @@ async function showAdminAssignments(){
   if(!user?.isAdmin)return;
   const picker=document.getElementById('adminAssignmentType');
   picker.onchange=showAdminAssignments;
-  const rev=++adminAssignmentRev, kind=picker.value, textMode=kind!=='homework', root=document.getElementById('adminLearningAssignments');
-  root.hidden=!textMode;document.getElementById('adminHomeworkAssignments').hidden=textMode;
-  if(!textMode){clearLearningAssignments(root);return window.renderAdminTasks();}
+  const rev=++adminAssignmentRev, kind=picker.value, routine=kind==='routine', textMode=kind!=='homework'&&!routine, root=document.getElementById('adminLearningAssignments');
+  const routineRoot=document.getElementById('adminRoutineTasks');
+  root.hidden=!textMode;routineRoot.hidden=!routine;document.getElementById('adminHomeworkAssignments').hidden=kind!=='homework';
+  clearRoutineTasks(routineRoot);
+  if(kind==='homework'){clearLearningAssignments(root);return window.renderAdminTasks();}
+  if(routine){
+    clearLearningAssignments(root);routineRoot.textContent='正在讀取老師…';
+    const shown=()=>currentUser===user&&adminAssignmentRev===rev&&picker.value===kind&&document.getElementById('admin-tab-tasks').style.display!=='none';
+    try{
+      const staff=await getDocsFromServer(collection(db,'teachers'));
+      if(shown())renderRoutineAdmin(routineRoot,{db,user,active:shown,toast:showToast,confirm:m=>confirm(m),
+        teachers:staff.docs.map(d=>d.data()).filter(t=>typeof t.userId==='string'&&typeof t.name==='string')});
+    }catch{if(shown())routineRoot.textContent='無法讀取老師，請退出交辦分頁再試。';}
+    return;
+  }
   clearLearningAssignments(root);
   root.textContent=kind==='other'?'正在讀取老師…':'正在讀取班級與老師…';
   const active=()=>currentUser===user&&adminAssignmentRev===rev&&picker.value===kind&&document.getElementById('admin-tab-tasks').style.display!=='none';
@@ -5119,8 +5188,9 @@ function pendingHomeworkTargets(task,subs,targets=taskTargets(task),period=taskP
     byTeacher.get(sub.teacherId).push(sub);
   }
   return targets.filter(t=>{
-    const {need,photos}=homeworkProgress(task,byTeacher.get(t.teacherId)||[],t.teacherId,period);
-    return photos(t.classId||undefined)<need;
+    const own=byTeacher.get(t.teacherId)||[], {need,photos}=homeworkProgress(task,own,t.teacherId,period);
+    // 被要求補件、還沒補的，不算交齊
+    return photos(t.classId||undefined)<need||subsInPeriod(task,own,period).some(s=>s.status==='rejected'&&(!t.classId||s.classId===t.classId));
   });
 }
 function pendingHomeworkTeachers(task,subs) {
@@ -5148,6 +5218,7 @@ function addHomeworkAssignmentControls(host,task,subs,subsVerified,user){
   const note=document.createElement('p');note.className='la-note';note.setAttribute('role','status');
   if(task.remindedAt)note.textContent='上次站內催繳：'+assignmentStampLabel(task.remindedAt);
   if(!subsVerified)note.textContent='無法確認繳交狀態，暫不能催繳。';
+  if(task.remindHistory?.length)host.append(reminderLog(task.remindHistory.map(x=>x.at)));
   if(task.status!=='closed'&&subsVerified&&pending.length){
     const button=document.createElement('button');button.type='button';button.className='btn btn-ghost btn-sm';
     button.textContent='提醒未回報（'+pending.length+' 位）';button.disabled=!canRemind(task.remindedAt);
@@ -5162,7 +5233,8 @@ function addHomeworkAssignmentControls(host,task,subs,subsVerified,user){
           const ref=doc(db,'tasks',task._id),snap=await tx.get(ref),current=snap.exists()?snap.data():null;
           if(!active()||!current||current.status==='closed'||!canRemind(current.remindedAt))throw stale();
           const ids=pendingHomeworkTeachers(current,fresh.docs.map(d=>d.data()));
-          if(ids.length)tx.update(ref,{remindedAt:serverTimestamp(),reminderTeacherIds:ids,...(isMonthlyTask(current)?{reminderPeriod:taskPeriod(current)}:{})});
+          if(ids.length)tx.update(ref,{remindedAt:serverTimestamp(),reminderTeacherIds:ids,
+            remindHistory:[...(current.remindHistory||[]),{at:Date.now(),teacherIds:ids,...(isMonthlyTask(current)?{period:taskPeriod(current)}:{})}],...(isMonthlyTask(current)?{reminderPeriod:taskPeriod(current)}:{})});
           return ids.length;
         });
         if(active()){
@@ -5498,6 +5570,8 @@ window.openAdminClassModal = function(classId) {
         <p id="admClassQuizStatus" role="status" style="font-size:14px;margin:8px 0 0"></p>
         <p style="font-size:12px;color:var(--muted);margin:8px 0 0">手動勾選後，即使更改班名仍免排。免排不會刪掉原紀錄；已安排的小考練習、輔導可在「學生待辦」照常結案。</p>
       </fieldset>` : ''}
+      ${cls ? `<div style="font-size:13px;color:var(--muted);margin-bottom:14px"><span id="admClassStart" role="status">${esc(teacherStartText(cls))}</span>
+        ${currentTeacherStart(cls)?'':`<button type="button" class="btn btn-ghost btn-sm" ${journalAction('click','fillTeacherStart',cls._id)}>用這學期第一份日誌補登</button>`}</div>` : ''}
       <button class="btn btn-teal" style="width:100%;padding:12px" onclick="saveAdminClass()">
         ${cls ? '💾 儲存變更' : '✅ 建立班級'}
       </button>
@@ -5525,6 +5599,44 @@ window.closeAdminClassModal = function() {
   if (p) p.remove();
 };
 
+// 接班人數：老師開始帶這個班那天的學生數，學期末結算人數時用來比較
+function teacherStart(teacherId, students, date=journalTaipeiDate()) {
+  return { teacherId, date, count:students.length };
+}
+// 現任老師的接班紀錄；同一位老師離開又回來時取最後一次
+function currentTeacherStart(cls) {
+  return (cls?.teacherStarts||[]).filter(x => x.teacherId === cls.teacherId).at(-1) || null;
+}
+// 一份日誌登記了幾位學生
+function journalRosterCount(entry) {
+  return (Array.isArray(entry?.students)?entry.students:Object.keys(entry?.attendance||{})).length;
+}
+// 這學期的第一天：上學期 8/1，下學期 2/1
+function semesterStart(iso=journalTaipeiDate()) {
+  const y=Number(iso.slice(0,4)), m=Number(iso.slice(5,7));
+  return m>=8 ? y+'-08-01' : m>=2 ? y+'-02-01' : (y-1)+'-08-01';
+}
+// 沒有接班紀錄的舊班級：用這學期第一份日誌上的名單人數補登
+window.fillTeacherStart = async function(classId) {
+  const user=currentUser, cls=allClasses.find(c=>c._id===classId), el=document.getElementById('admClassStart');
+  if(!user?.isAdmin||!cls||currentTeacherStart(cls))return;
+  if(el)el.textContent='正在找這學期的第一份日誌…';
+  try{
+    const from=semesterStart(), snap=await getDocsFromServer(query(collection(db,'entries'),where('classId','==',classId)));
+    const first=journalRecords(snap).filter(e=>validJournalISO(e.date)&&e.date>=from&&journalRosterCount(e)>0).sort((a,b)=>a.date.localeCompare(b.date))[0];
+    if(currentUser!==user)return;
+    if(!first){if(el)el.textContent='這學期還沒有日誌，無法補登接班人數。';return;}
+    const item={teacherId:cls.teacherId,date:first.date,count:journalRosterCount(first),source:'journal'};
+    await updateDoc(doc(db,'classes',classId),{teacherStarts:[...(cls.teacherStarts||[]),item]});
+    cls.teacherStarts=[...(cls.teacherStarts||[]),item];
+    if(el&&adminEditClassId===classId)el.textContent=teacherStartText(cls);
+  }catch(e){console.error(e);if(el)el.textContent='沒有補登成功，請重試。';}
+};
+function teacherStartText(cls) {
+  const x=currentTeacherStart(cls);
+  return x ? `接班人數：${x.count} 人（${x.date}${x.source==='journal'?'，依這學期第一份日誌':''}），目前 ${(cls.students||[]).length} 人。` : '還沒有接班人數。';
+}
+
 window.saveAdminClass = async function() {
   const name      = document.getElementById('admClassName').value.trim();
   const teacherId = document.getElementById('admClassTeacher').value;
@@ -5537,15 +5649,17 @@ window.saveAdminClass = async function() {
   showLoading('儲存中...');
   try {
     if (adminEditClassId) {
+      const before = allClasses.find(c => c._id === adminEditClassId);
       await updateDoc(doc(db,'classes',adminEditClassId), {
         name,teacherId,students,updatedAt:Date.now(),
+        ...(before && before.teacherId !== teacherId ? { teacherStarts:[...(before.teacherStarts||[]), teacherStart(teacherId,students)] } : {}),
         dutyExempt:document.getElementById('admClassDutyExempt').checked,
         weeklyQuizExempt:document.getElementById('admClassQuizExempt').checked
       });
       showToast('💾 班級已更新');
     } else {
       await addDoc(collection(db,'classes'), {
-        teacherId, name, students, members:[], memberIds:[], createdAt:Date.now()
+        teacherId, name, students, members:[], memberIds:[], teacherStarts:[teacherStart(teacherId,students)], createdAt:Date.now()
       });
       showToast('✅ 班級已建立，記得到上方設定周課表');
     }

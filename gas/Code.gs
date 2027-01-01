@@ -4,7 +4,8 @@
  *   1. 當天有排課但沒填日誌的班級
  *   2. 本月電訪未填（每位老師 × 配對學生）
  *   3. 教師整潔完成、未到期與待打掃
- *   4. 停課、抽查任務逾期
+ *   4. 停課
+ *   5. 交辦、作業抽查與定期工作逾期
  * 結果推播到 LINE。
  * ────────────────────────────────────────────────────────────
  * 授權方式：本腳本綁定 Firebase 專案 bhcs-system 的 GCP 專案，
@@ -380,13 +381,13 @@ function dailyCheckCore_() {
     lines.push('⏳ 有 ' + pending.length + ' 筆停課申請待確認');
   }
 
-  // 4. 抽查任務逾期
+  // 4. 交辦、作業抽查與定期工作逾期
   try {
     var overdue = taskOverdueSummary_(iso, teachers);
     if (overdue) { lines.push(''); lines.push(overdue); }
   } catch (e) {
     Logger.log('任務檢查略過：' + e.message);
-    lines.push(''); lines.push('📸 抽查任務逾期：無法讀取，請到主管頁核對。');
+    lines.push(''); lines.push('📋 交辦與抽查任務逾期：無法讀取，請到主管頁核對。');
   }
 
   var msg = lines.join('\n');
@@ -513,29 +514,38 @@ function environmentPreviousDay_(iso) {
   return new Date(Date.parse(iso+'T00:00:00Z')-86400000).toISOString().slice(0,10);
 }
 
-function environmentWorkday_(iso) {
-  var day = new Date(iso+'T00:00:00Z').getUTCDay();
-  return day >= 1 && day <= 5;
+// 打掃期限不計入的國定假日；和網站 js/off-days.mjs 的 HOLIDAYS 要一致。補假日由主任在網站標示。
+var ENVIRONMENT_HOLIDAYS = ['2026-12-25','2027-01-01','2027-02-04','2027-02-05','2027-02-06','2027-02-07','2027-02-08','2027-02-28',
+  '2027-04-04','2027-04-05','2027-05-01','2027-06-09','2027-09-15','2027-09-28','2027-10-10','2027-10-25','2027-12-25'];
+var ENVIRONMENT_MAX_LOOKBACK = 21;
+/** 主任在網站標示的不計入日期：{ off:[{date, teacherId}]（teacherId 空白＝全部）, work:[date] } */
+function environmentOffDays_() {
+  var row = fsList_('scheduleConfig').filter(function (c) { return c._id === 'cleaningDays'; })[0] || {};
+  return { off: Array.isArray(row.off) ? row.off : [], work: Array.isArray(row.work) ? row.work : [] };
 }
-
-function environmentAfterWorkdays_(iso, count) {
+function environmentWorkday_(iso, config, teacherId) {
+  var day = new Date(iso+'T00:00:00Z').getUTCDay();
+  if (day < 1 || day > 5) return false;
+  config = config || { off: [], work: [] };
+  if (config.off.some(function (x) { return x && x.date === iso && (!x.teacherId || x.teacherId === teacherId); })) return false;
+  return ENVIRONMENT_HOLIDAYS.indexOf(iso) === -1 || config.work.indexOf(iso) !== -1;
+}
+function environmentAfterWorkdays_(iso, count, config, teacherId) {
   while (count > 0) {
     iso = new Date(Date.parse(iso+'T00:00:00Z')+86400000).toISOString().slice(0,10);
-    if (environmentWorkday_(iso)) count--;
+    if (environmentWorkday_(iso, config, teacherId)) count--;
   }
   return iso;
 }
-
-function environmentHistoryDays_(iso) {
+function environmentHistoryDays_(iso, config, teacherId) {
   var out = [], count = 2;
-  while (count > 0) {
+  while (count > 0 && out.length < ENVIRONMENT_MAX_LOOKBACK) {
     iso = environmentPreviousDay_(iso);
     out.push(iso);
-    if (environmentWorkday_(iso)) count--;
+    if (environmentWorkday_(iso, config, teacherId)) count--;
   }
   return out;
 }
-
 function environmentSameAreas_(left, right) {
   return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
     left.every(function (x) { return right.indexOf(x) !== -1; }) &&
@@ -543,7 +553,10 @@ function environmentSameAreas_(left, right) {
 }
 
 function environmentSummary_(iso, teachers) {
-  if (!environmentWorkday_(iso)) return '🧹 教師環境整潔：週六、週日不計入清掃期限，不發逾期提醒。';
+  var weekday = new Date(iso+'T00:00:00Z').getUTCDay();
+  if (weekday < 1 || weekday > 5) return '🧹 教師環境整潔：週六、週日不計入清掃期限，不發逾期提醒。';
+  var config = environmentOffDays_();
+  if (!environmentWorkday_(iso, config)) return '🧹 教師環境整潔：今天是國定假日或不計入的日期，不發逾期提醒。';
   var baseline = '2026-12-04'; // Same start date as the teacher home page; no retroactive overdue flags.
   var names = Object.create(null), starts = Object.create(null);
   var exempt = ['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013'];
@@ -562,7 +575,12 @@ function environmentSummary_(iso, teachers) {
     if (names[r._id] && r.teacherId === r._id && Array.isArray(r.areas)) areasById[r._id] = r.areas;
   });
   var plan = Object.keys(names).map(function (id) { return {_id:id, areas:areasById[id] || []}; });
-  var historyDays = environmentHistoryDays_(iso);
+  // 每個人請假的日子不同，往回看的天數取最長的
+  var historyDays = environmentHistoryDays_(iso, config);
+  plan.forEach(function (r) {
+    var own = environmentHistoryDays_(iso, config, r._id);
+    if (own.length > historyDays.length) historyDays = own;
+  });
   function byDay(day) {
     var out = Object.create(null);
     fsList_('environmentDays/' + day + '/teachers').forEach(function (r) {
@@ -574,19 +592,23 @@ function environmentSummary_(iso, teachers) {
     return row && environmentSameAreas_(row.areas,areas) && environmentSameAreas_(row.completed,areas);
   }
   var now = byDay(iso), prior = historyDays.map(byDay);
-  var finished = 0, resting = 0, missing = [], changed = [], overdue = [];
+  var finished = 0, resting = 0, leave = 0, missing = [], changed = [], overdue = [];
   plan.forEach(function (r) {
     var row = now[r._id];
     if (done(row,r.areas)) { finished++; return; }
+    if (!environmentWorkday_(iso, config, r._id)) { leave++; return; }
     if (row && !environmentSameAreas_(row.areas,r.areas)) { changed.push(names[r._id]); return; }
     var anchor = starts[r._id] > baseline ? starts[r._id] : baseline;
+    // 長假或長期請假時，往回看的範圍內不滿兩個計入日，就從範圍的第一天起算
+    var own = environmentHistoryDays_(iso, config, r._id);
+    if (own.filter(function (d) { return environmentWorkday_(d, config, r._id); }).length < 2 && own[own.length-1] > anchor) anchor = own[own.length-1];
     for (var i = 0; i < prior.length; i++) {
       if (done(prior[i][r._id],r.areas)) {
         if (historyDays[i] > anchor) anchor = historyDays[i];
         break;
       }
     }
-    var dueOn = environmentAfterWorkdays_(anchor,2);
+    var dueOn = environmentAfterWorkdays_(anchor,2,config,r._id);
     if (iso < dueOn) resting++;
     else if (iso === dueOn) missing.push(names[r._id]);
     else overdue.push(names[r._id]);
@@ -610,7 +632,7 @@ function environmentSummary_(iso, teachers) {
       (extra ? '；另有 ' + extra + ' 位，請至主管頁看完整名單' : '');
   }
   return '🧹 教師環境整潔：今日完成 ' + finished + ' 位、未到期 ' + resting + ' 位、待打掃 ' +
-    missing.length + ' 位、逾期 ' + overdue.length + ' 位' +
+    missing.length + ' 位、逾期 ' + overdue.length + ' 位' + (leave ? '、請假 ' + leave + ' 位' : '') +
     (changed.length ? '、分工調整待確認 ' + changed.length + ' 位' : '') + '。' +
     overdueLine(overdue) + nameLine('待打掃',missing) + nameLine('分工調整待確認',changed);
 }
@@ -750,46 +772,123 @@ function resolveScheduleSet_(iso, classes) {
   return { name: '常態課表', classDays: effectiveClassDays_({ days: legacy }, classes) };
 }
 
-/** 檢查已逾期且仍有人未繳的抽查任務 */
-function taskOverdueSummary_(iso, teachers) {
-  var tasks = fsList_('tasks').filter(function (t) {
-    return t.status !== 'closed' && t.dueDate && t.dueDate < iso;
-  });
-  if (!tasks.length) return '';
-
-  var subs = fsList_('taskSubs');
-  var nameOf = {};
-  teachers.forEach(function (t) { nameOf[t.userId] = t.name; });
-
-  var out = ['📸 抽查任務逾期未繳'];
-  tasks.forEach(function (task) {
-    var target = (task.targets && task.targets.length)
-      ? task.targets
-      : ((task.assignees && task.assignees.length)
-          ? task.assignees
-          : teachers.map(function (t) { return t.userId; })
-        ).map(function (id) {
-          return { classId: '', className: '', teacherId: id, teacherName: nameOf[id] || id };
-        });
-
-    var done = {};
-    subs.forEach(function (s) {
-      if (s.taskId !== task._id) return;
-      done[s.classId ? s.classId : 'T:' + s.teacherId] = true;
-    });
-
-    var miss = target.filter(function (x) {
-      return !done[x.classId ? x.classId : 'T:' + x.teacherId];
-    });
-    if (miss.length) {
-      out.push('　「' + task.title + '」（截止 ' + task.dueDate + '）未繳 ' + miss.length + ' 個班級：');
-      out.push('　　' + miss.map(function (x) {
-        var n = x.teacherName || nameOf[x.teacherId] || x.teacherId;
-        return x.className ? (n + '·' + x.className) : n;
-      }).join('、'));
+// ── 交辦、作業抽查與定期工作 ───────────────────────────────────
+// 期別與截止日的算法和網站 js/task-repeat.mjs 一致（test/task-overdue-report.test.js 會逐日比對）。
+var REPEATS = ['weekly','monthly','quarterly','semester','yearly'];
+var TASK_REPORT_LINES = 15;   // 每一類最多列幾項，其餘只寫件數
+function dayAdd_(iso, n) { return new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+function monthEnd_(month) {
+  return month + '-' + pad2_(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate());
+}
+function taskPeriodOfDay_(repeat, iso) {
+  var y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7));
+  if (repeat === 'weekly') return dayAdd_(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  if (repeat === 'monthly') return iso.slice(0, 7);
+  if (repeat === 'quarterly') return y + '-Q' + Math.ceil(m / 3);
+  if (repeat === 'semester') return m >= 8 ? y + '-S1' : (y - 1) + (m === 1 ? '-S1' : '-S2');
+  if (repeat === 'yearly') return String(y);
+  return '';
+}
+function taskPeriodRange_(repeat, period) {
+  var y = Number(period.slice(0, 4));
+  if (repeat === 'weekly') return { from: period, to: dayAdd_(period, 6) };
+  if (repeat === 'monthly') return { from: period + '-01', to: monthEnd_(period) };
+  if (repeat === 'quarterly') {
+    var first = (Number(period.slice(-1)) - 1) * 3 + 1;
+    return { from: y + '-' + pad2_(first) + '-01', to: monthEnd_(y + '-' + pad2_(first + 2)) };
+  }
+  if (repeat === 'semester') return period.slice(-2) === 'S1'
+    ? { from: y + '-08-01', to: (y + 1) + '-01-31' } : { from: (y + 1) + '-02-01', to: (y + 1) + '-07-31' };
+  return { from: y + '-01-01', to: y + '-12-31' };
+}
+function taskPeriodDue_(task, period) {
+  var range = taskPeriodRange_(task.repeat, period);
+  if (task.repeat === 'monthly') {
+    return task.dueDay >= 1 && task.dueDay <= 28 && Math.floor(task.dueDay) === task.dueDay ? period + '-' + pad2_(task.dueDay) : range.to;
+  }
+  if (task.repeat === 'weekly') return dayAdd_(range.from, (task.dueDay >= 1 && task.dueDay <= 7 ? task.dueDay : 5) - 1);
+  var md = (task.dueDates || {})[task.repeat === 'semester' ? period.slice(-2) : 'Y'] || '';
+  if (/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(md)) {
+    var years = [range.from.slice(0, 4), range.to.slice(0, 4)];
+    for (var i = 0; i < 2; i++) {
+      var day = years[i] + '-' + md;
+      if (day <= monthEnd_(day.slice(0, 7)) && day >= range.from && day <= range.to) return day;
     }
+  }
+  return range.to;
+}
+function taskPeriodLabel_(repeat, period) {
+  var y = Number(period.slice(0, 4));
+  if (repeat === 'weekly') return period.slice(5).replace('-', '/') + ' 那週';
+  if (repeat === 'monthly') return Number(period.slice(5)) + ' 月';
+  if (repeat === 'quarterly') return y + ' 年第 ' + period.slice(-1) + ' 季';
+  if (repeat === 'semester') return (y - 1911) + ' 學年' + (period.slice(-2) === 'S1' ? '上' : '下') + '學期';
+  return y + ' 年';
+}
+/** 已過截止日的期別，新到舊；最多往回 60 期，不早於派出的那一期 */
+function taskOverduePeriods_(task, iso, subs) {
+  var period = taskPeriodOfDay_(task.repeat, iso), start = task.startPeriod || '', out = [];
+  if (!start) {   // 早期的每月任務沒有記開始月份：從有繳交的最早一期算起
+    subs.forEach(function (s) { if (s.period && (!start || s.period < start)) start = s.period; });
+    if (!start) start = period;
+  }
+  for (var n = 0; n <= 60 && period >= start; n++) {
+    if (taskPeriodDue_(task, period) < iso) out.push(period);
+    period = taskPeriodOfDay_(task.repeat, dayAdd_(taskPeriodRange_(task.repeat, period).from, -1));
+  }
+  return out;
+}
+/** 交辦逾期、延期申請、作業抽查未交齊（含每月任務、張數不足與退件）、定期工作逾期 */
+function taskOverdueSummary_(iso, teachers) {
+  var nameOf = { admin: '主任' };
+  teachers.forEach(function (t) { nameOf[t.userId] = t.name; });
+  var tasks = fsList_('tasks').filter(function (t) { return t.status !== 'closed'; });
+  var bySub = Object.create(null);
+  if (tasks.length) fsList_('taskSubs').forEach(function (s) { (bySub[s.taskId] = bySub[s.taskId] || []).push(s); });
+  var photo = [], routine = [], text = [], asked = 0, blocks = [];
+
+  tasks.forEach(function (task) {
+    var subs = bySub[task._id] || [], repeat = REPEATS.indexOf(task.repeat) >= 0;
+    var periods = repeat ? taskOverduePeriods_(task, iso, subs) : task.dueDate && task.dueDate < iso ? [''] : [];
+    if (task.proof === 'text') {
+      periods.forEach(function (p) {
+        var miss = (task.assignees || []).filter(function (id) {
+          return !subs.some(function (s) { return s.teacherId === id && s.period === p && s.status !== 'rejected'; });
+        });
+        if (miss.length) routine.push('　「' + task.title + '」' + taskPeriodLabel_(task.repeat, p) + '：' + miss.map(function (id) { return nameOf[id] || id; }).join('、'));
+      });
+      return;
+    }
+    var target = (task.targets && task.targets.length) ? task.targets
+      : ((task.assignees && task.assignees.length) ? task.assignees : teachers.map(function (t) { return t.userId; }))
+        .map(function (id) { return { classId: '', className: '', teacherId: id, teacherName: nameOf[id] || id }; });
+    var need = task.minPhotos || 1;
+    periods.forEach(function (p) {
+      var miss = target.filter(function (x) {
+        var own = subs.filter(function (s) { return s.teacherId === x.teacherId && (!p || s.period === p) && (!x.classId || s.classId === x.classId); });
+        var photos = own.reduce(function (n, s) { return n + (s.photos || []).length; }, 0);
+        return photos < need || own.some(function (s) { return s.status === 'rejected'; });
+      });
+      if (miss.length) photo.push('　「' + task.title + '」（截止 ' + (p ? taskPeriodDue_(task, p) : task.dueDate) + '）未交齊 ' + miss.length + ' 個：' +
+        miss.map(function (x) { var n = nameOf[x.teacherId] || x.teacherName || x.teacherId; return x.className ? n + '·' + x.className : n; }).join('、'));
+    });
   });
-  return out.length > 1 ? out.join('\n') : '';
+  fsList_('learningAssignments').filter(function (x) { return x.status === 'assigned' || x.status === 'returned'; })
+    .sort(function (a, b) { return String(a.dueDate || '').localeCompare(String(b.dueDate || '')); })
+    .forEach(function (x) {
+      if (x.extension === 'asked') asked++;
+      if (x.dueDate && x.dueDate < iso) text.push('　「' + x.title + '」（截止 ' + x.dueDate + '）' + (nameOf[x.teacherId] || x.teacherName || x.teacherId) + (x.extension === 'asked' ? '，已申請延期' : ''));
+    });
+  function block(title, list) {
+    if (!list.length) return;
+    blocks.push(title + '（' + list.length + ' 件）\n' + list.slice(0, TASK_REPORT_LINES).join('\n') +
+      (list.length > TASK_REPORT_LINES ? '\n　另有 ' + (list.length - TASK_REPORT_LINES) + ' 件，請到主管交辦查看' : ''));
+  }
+  block('📋 交辦逾期', text);
+  if (asked) blocks.push('⏳ 有 ' + asked + ' 件交辦申請延期，等你決定');
+  block('📸 作業抽查逾期未交齊', photo);
+  block('🔁 定期工作逾期', routine);
+  return blocks.join('\n');
 }
 
 // ── 一鍵安裝／移除觸發器 ─────────────────────────────────────

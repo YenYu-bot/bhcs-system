@@ -156,10 +156,10 @@ node test/contacts-admin.test.js                          # 單一檔
 
 ## 工作規則與常見問答
 
-老師的「工作規則」分頁：先選職務，再用四種方式查：遇到狀況（逐步引導）、流程勾選、常見問答、規則全文。點條號可直接看該條原文。勾選只存在該裝置。
+老師的「工作規則」分頁最上方是可收起的「快速上手」；先選職務，再用四種方式查：遇到狀況（逐步引導）、流程勾選、常見問答、規則全文。點條號可直接看該條原文。勾選只存在該裝置。
 
 - **內容不在程式庫裡。** 這個 repo 是公開的；條文、問答、引導只存 Firestore，測試一律用合成條文。請勿把真正的內容寫進程式、測試、PR 或 commit。
-- `workRules/{id}`：一份文件一個版本，`content` 是 JSON 字串（`sections`／`faqs`／`guides`／`checks`，格式檢查在 `js/work-rules.mjs` 的 `parseRules`）。`workRulesMeta/current`：目前開放的版本與歷次開放日期。
+- `workRules/{id}`：一份文件一個版本，`content` 是 JSON 字串（`sections`／`faqs`／`guides`／`checks`，加上選填的 `start`＝快速上手依職務列出的項目，格式檢查在 `js/work-rules.mjs` 的 `parseRules`）。`workRulesMeta/current`：目前開放的版本與歷次開放日期。
 - 權限：老師只讀得到已開放的那一版；草稿與舊版限主管。開放過的版本不能再改內容或刪除，「修改內容」會另存草稿，按「開放給老師」才換版。
 - 主管操作：管理 → 工作規則 →「匯入內容檔」→ 檢查預覽 →「開放給老師」。「下載備份」可取回 JSON。
 - 上線：發布本專案的 `firestore.rules`（新增上述兩段），無需索引。未發布前頁面會顯示權限還沒開通，不影響其他功能。

@@ -1,5 +1,6 @@
 // 分工是主管設定；教師只能寫自己的逐日完成紀錄。
 import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=202701020040';
 
 const MAX_AREAS=6;
 const CLEANING_EXEMPT=new Set(['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']);
@@ -12,34 +13,24 @@ const offsetDay=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISO
 // Start new overdue counting on the first weekday after rollout; don't retroactively flag old blanks.
 const CLEANING_BASELINE='2026-12-04';
 const finished=(row,areas)=>row&&equalAreas(row.a,areas)&&equalAreas(row.c,areas);
-const weekday=day=>{const n=new Date(day+'T00:00:00Z').getUTCDay();return n>=1&&n<=5;};
-function afterWorkdays(day,n){
-  while(n>0){day=offsetDay(day,1);if(weekday(day))n--;}
-  return day;
-}
-function historyWindow(day){
-  if(!weekday(day))return [];
-  const out=[];
-  let remaining=2;
-  while(remaining>0){
-    day=offsetDay(day,-1);
-    out.push(day);
-    if(weekday(day))remaining--;
-  }
-  return out;
-}
-function cleanState(areas,day,today,history,createdAt){
+// days：不計入日期的設定；history 由近到遠
+function cleanState(areas,day,today,history,createdAt,days,id){
   if(finished(today,areas))return 'done';
-  if(!weekday(day))return 'weekend';
+  const off=offReason(days,day,id);
+  if(off)return off==='weekend'?'weekend':'off';
   if(today&&!equalAreas(today.a,areas))return 'changed';
   const last=history.find(([,row])=>finished(row,areas))?.[0];
   const accountStart=Number.isFinite(createdAt)&&createdAt>0?offsetDay(schoolDate(new Date(createdAt)),-1):'';
-  const anchor=[last||'',CLEANING_BASELINE,accountStart].sort().at(-1);
-  const dueOn=afterWorkdays(anchor,2);
+  // 長假或長期請假時，往回看的範圍內不滿兩個計入日，就從範圍的第一天起算，不當成逾期
+  const need=lookback(days,day,id), short=need.filter(d=>!offReason(days,d,id)).length<2;
+  const anchor=[last||'',CLEANING_BASELINE,accountStart,short?need.at(-1):''].sort().at(-1);
+  const dueOn=addWorkdays(days,anchor,2,id);
   if(day<dueOn)return 'tomorrow';
   if(day===dueOn)return 'due';
   return 'overdue';
 }
+const offText={closed:'今天是主任標示的不計入日期，不催掃。若已打掃，仍可登記。',leave:'你今天請假，不計入清掃期限。',holiday:'今天是國定假日，不計入清掃期限，不催掃。若已打掃，仍可登記。'};
+const offConfig=db=>doc(db,'scheduleConfig','cleaningDays');
 export function schoolDate(date=new Date()){
   const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date).map(x=>[x.type,x.value]));
   return p.year+'-'+p.month+'-'+p.day;
@@ -100,7 +91,7 @@ export function renderTeacherEnvironment(root,o){
   panel.append(content);root.append(panel);
   let rev=0;
   const load=async()=>{
-    const run=++rev, day=schoolDate(), days=[day,...historyWindow(day)];
+    const run=++rev, day=schoolDate();
     clearTimeout(teacherTimer);
     const nextMidnight=Date.parse(offsetDay(day,1)+'T00:00:00+08:00');
     teacherTimer=setTimeout(()=>{if(alive())void load();},Math.max(1000,nextMidnight-Date.now()+1000));
@@ -112,6 +103,9 @@ export function renderTeacherEnvironment(root,o){
       const config=await getDocFromServer(assigned(db,id));
       if(!fresh())return;
       const areas=config.exists()?readAreas(config.data().areas):[];
+      const offDoc=await getDocFromServer(offConfig(db));
+      if(!fresh())return;
+      const plan=readOffDays(offDoc.data()), days=[day,...lookback(plan,day,id)];
       const docs=await Promise.all(days.map(date=>getDocFromServer(workDay(db,date,id))));
       if(!fresh())return;
       if(day!==schoolDate()){void load();return;}
@@ -120,17 +114,17 @@ export function renderTeacherEnvironment(root,o){
         const row=d.data();if(row.teacherId!==id||row.date!==days[i])throw Error('紀錄不相符');
         return recordData(row);
       });
-      const state=cleanState(areas,day,current[0],days.slice(1).map((date,i)=>[date,current[i+1]]),user.createdAt);
+      const state=cleanState(areas,day,current[0],days.slice(1).map((date,i)=>[date,current[i+1]]),user.createdAt,plan,id);
       panel.dataset.state=state;
       const list=node('ul',undefined,'ec-areas');
       for(const area of areas)list.append(node('li',area));
       if(areas.length)content.append(list);
-      if(state==='done'){say(feedback,'今天已完成，下次提醒：'+afterWorkdays(day,2)+'。');return;}
+      if(state==='done'){say(feedback,'今天已完成，下次提醒：'+addWorkdays(plan,day,2,id)+'。');return;}
       if(state==='changed'){say(feedback,'今天已留有舊分工紀錄，主管已調整區域。原紀錄保留，請從明天起按新分工登記。');return;}
       const urgent='已超過 2 個工作日未登記清掃，今天務必完成打掃工作！';
       const weekend='週六、週日不計入清掃期限，今天不催掃。若已打掃，仍可登記。';
-      say(feedback,state==='overdue'?urgent:state==='weekend'?weekend:state==='tomorrow'
-        ?'尚未到期，下次提醒：'+afterWorkdays(day,1)+'。':'今天需要清掃。請選擇是否已完成所有負責區域。');
+      say(feedback,state==='overdue'?urgent:state==='weekend'?weekend:state==='off'?offText[offReason(plan,day,id)]:state==='tomorrow'
+        ?'尚未到期，下次提醒：'+addWorkdays(plan,day,1,id)+'。':'今天需要清掃。請選擇是否已完成所有負責區域。');
       if(needsReminder(state)){
         const notice=await getDocFromServer(reminder(db,day,id)).catch(()=>null);
         if(!fresh()||day!==schoolDate())return;
@@ -142,7 +136,7 @@ export function renderTeacherEnvironment(root,o){
       later.onclick=()=>{
         if(!fresh())return;
         if(day!==schoolDate()){void load();return;}
-        say(feedback,state==='overdue'?urgent:state==='weekend'?weekend:'至少每兩天要打掃一次唷！週六、週日不計。');
+        say(feedback,state==='overdue'?urgent:state==='weekend'?weekend:state==='off'?offText[offReason(plan,day,id)]:'至少每兩天要打掃一次唷！週六、週日不計。');
       };
       actions.append(save,later,refresh);content.append(actions);
       save.onclick=async()=>{
@@ -186,12 +180,13 @@ export function renderAdminEnvironment(root,o){
   const editor=node('textarea',undefined,'field-input');editor.rows=4;editor.maxLength=365;editor.placeholder='例如：二樓走廊\n三樓洗手台';editor.disabled=true;
   const save=btn('儲存分工','teal');save.disabled=true;const saveNote=status(settings);
   settings.append(label('老師',teacher),label('負責區域（每行一個）',editor),save);
-  const report=card('查看教師完成情況','依週一至週五計算，逾期會高亮；過去只顯示已登記的紀錄。');
+  const report=card('查看教師完成情況','依週一至週五計算，扣掉國定假日和下方標示的日期，逾期會高亮；過去只顯示已登記的紀錄。');
   const controls=node('div',undefined,'ec-toolbar'),date=dayInput(),refresh=btn('重新讀取');
   controls.append(label('查詢日期',date),refresh);report.append(controls);
   const msg=status(report),rows=node('div',undefined,'ec-summary');report.append(rows);
   const editBox=node('details',undefined,'ec-admin-settings');editBox.append(node('summary','設定清潔分工'),settings);
-  root.append(report,editBox);
+  const offBox=node('details',undefined,'ec-admin-settings');offBox.append(node('summary','設定不計入打掃期限的日期'));
+  root.append(report,offBox,editBox);
   let roster=new Map(), profiles=new Map(), accountStarts=new Map(), assignRev=0, reportRev=0;
   function fieldBusy(b){teacher.disabled=editor.disabled=save.disabled=b;}
   function displayAssignments(areas){editor.value=areas.join('\n');}
@@ -212,7 +207,11 @@ export function renderAdminEnvironment(root,o){
     say(msg,'讀取完成狀態…');
     try{
       const today=day===schoolDate();
-      const historyDays=today?historyWindow(day):[];
+      const offDoc=today?await getDocFromServer(offConfig(db)):null;
+      if(!alive()||rev!==reportRev)return;
+      const plan=readOffDays(offDoc?.data());
+      // 每位老師要往回看的天數不同（有人請假），取最長的一段
+      const historyDays=today?[...roster.keys()].map(id=>lookback(plan,day,id)).reduce((a,b)=>b.length>a.length?b:a,lookback(plan,day,'')):[];
       const [records,assigns,...prior]=await Promise.all([
         getDocsFromServer(collection(db,'environmentDays',day,'teachers')),
         today?getDocsFromServer(collection(db,'environmentAssignments')):null,
@@ -231,14 +230,14 @@ export function renderAdminEnvironment(root,o){
         if(currentAreas.has(doc.id))currentAreas.set(doc.id,readAreas(doc.data().areas));
       }
       for(const [id,a] of currentAreas){
-        map.set(id,{a,c:[],registered:false,state:cleanState(a,day,null,history(id),accountStarts.get(id))});
+        map.set(id,{a,c:[],registered:false,state:cleanState(a,day,null,history(id),accountStarts.get(id),plan,id)});
       }
       for(const row of records.docs){
         if(!needsCleaning(row.id))continue;
         const d=row.data();if(d.teacherId!==row.id||d.date!==day)throw Error('紀錄不相符');
         const record=recordData(d), active=currentAreas.get(row.id)??[];
         const changed=today&&!equalAreas(record.a,active);
-        const state=today?cleanState(active,day,record,history(row.id),accountStarts.get(row.id)):null;
+        const state=today?cleanState(active,day,record,history(row.id),accountStarts.get(row.id),plan,row.id):null;
         map.set(row.id,{...record,registered:true,changed,state,updatedAt:d.updatedAt});
       }
       let total=0,complete=0,done=0,tomorrow=0,due=0,overdue=0;
@@ -248,9 +247,9 @@ export function renderAdminEnvironment(root,o){
         if(x.state)article.dataset.state=x.state;
         const last=typeof x.updatedAt?.toDate==='function'?x.updatedAt.toDate():Number.isFinite(x.updatedAt)?new Date(x.updatedAt):null;
         const time=last&&Number.isFinite(+last)?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(last):'';
-        const badge={done:'今天已完成',tomorrow:'未到期',due:'今天應打掃',overdue:'逾期｜今天務必完成',weekend:'週末不催掃',changed:'分工調整待確認'};
+        const badge={done:'今天已完成',tomorrow:'未到期',due:'今天應打掃',overdue:'逾期｜今天務必完成',weekend:'週末不催掃',off:'今天不計入',changed:'分工調整待確認'};
         article.append(node('h4',roster.get(key)||key),node('p',(badge[x.state]||(x.registered?'已登記':'未登記'))+(x.registered&&time?' '+time:'')+(x.a.length?' · '+x.c.length+'／'+x.a.length+' 個區域完成':''),'ec-help'));
-        if(currentAreas.has(key)){if(x.state==='done')done++;else if(x.state==='tomorrow')tomorrow++;else if(x.state==='overdue')overdue++;else if(x.state!=='weekend')due++;}
+        if(currentAreas.has(key)){if(x.state==='done')done++;else if(x.state==='tomorrow')tomorrow++;else if(x.state==='overdue')overdue++;else if(x.state!=='weekend'&&x.state!=='off')due++;}
         if(x.changed)article.append(node('p','分工已調整；此卡保留登記當時的分工。','ec-help'));
         const list=node('ul');
         for(const area of x.a)list.append(node('li',area+'：'+(x.c.includes(area)?'已完成':x.registered?'未勾選':'未登記')));
@@ -276,7 +275,7 @@ export function renderAdminEnvironment(root,o){
                   if(d.data().teacherId!==key||d.data().date!==[day,...historyDays][i])throw Error('STALE');
                   return recordData(d.data());
                 });
-                if(!needsReminder(cleanState(areas,day,records[0],historyDays.map((d,i)=>[d,records[i+1]]),teacher.data().createdAt)))return 'skip';
+                if(!needsReminder(cleanState(areas,day,records[0],historyDays.map((d,i)=>[d,records[i+1]]),teacher.data().createdAt,plan,key)))return 'skip';
                 if(old.exists()&&Date.now()-millis(old.data().at)<cooldown)return 'recent';
                 tx.set(ref,{at:serverTimestamp()});
                 return 'sent';
@@ -291,11 +290,65 @@ export function renderAdminEnvironment(root,o){
         }
         article.append(list);rows.append(article);total+=x.a.length;complete+=x.c.length;
       }
-      say(msg,today?(weekday(day)?'今日完成 '+done+' 位、未到期 '+tomorrow+' 位、待打掃或待確認 '+due+' 位、逾期 '+overdue+' 位。'
+      const closedDay=today&&offReason(plan,day,'');
+      say(msg,today?(closedDay&&closedDay!=='weekend'?'今天不計入清掃期限（'+(closedDay==='holiday'?HOLIDAYS[day]:'主任標示')+'），今日自願登記 '+done+' 位。':!closedDay?'今日完成 '+done+' 位、未到期 '+tomorrow+' 位、待打掃或待確認 '+due+' 位、逾期 '+overdue+' 位。'
         :'週末不計入清掃期限，今日自願登記 '+done+' 位。')
         :map.size?map.size+' 位老師已登記'+(total?'，'+complete+'／'+total+' 項教師分工已完成。':'。'):'這天沒有整潔紀錄。');
     }catch(e){if(alive()&&rev===reportRev)say(msg,friendly(e,'無法讀取完成狀態，請按「重新讀取」。'),true);}
   };
+  // 主任標示不計入的日期：全部人，或某位老師請假
+  function offEditor(){
+    const box=card('不計入打掃期限的日期','週六、週日和國定假日已自動扣掉。補假、停班或某位老師請假，在這裡加日期。');
+    const from=node('input',undefined,'field-input'),to=node('input',undefined,'field-input'),who=node('select',undefined,'select-input');
+    from.type=to.type='date';
+    who.append(new Option('全部的人',''),...[...roster].map(([id,name])=>new Option(name+' 請假',id)));
+    const add=btn('加入','teal'),info=status(box),list=node('div',undefined,'ec-summary');
+    const bar=node('div',undefined,'ec-toolbar');bar.append(label('第一天',from),label('最後一天（選填）',to),label('適用',who),add);
+    box.append(bar,list);offBox.append(box);
+    const change=async edit=>{
+      add.disabled=true;say(info,'正在儲存…');
+      try{
+        await runTransaction(db,async tx=>{
+          const live=await tx.get(offConfig(db));
+          if(!alive())throw Error('STALE');
+          const next=readOffDays(live.data());edit(next);
+          next.off.sort((a,b)=>a.date.localeCompare(b.date)||a.teacherId.localeCompare(b.teacherId));
+          tx.set(offConfig(db),{off:next.off,work:next.work,updatedAt:serverTimestamp()});
+        });
+        if(!alive())return;
+        await show();say(info,'已儲存。');void reportLoad();
+      }catch(e){if(alive())say(info,friendly(e,'沒有確認存檔，請重新讀取後再試。'),true);}
+      finally{add.disabled=false;}
+    };
+    const show=async()=>{
+      const plan=readOffDays((await getDocFromServer(offConfig(db))).data());
+      if(!alive())return;
+      list.replaceChildren();
+      const since=shiftDay(schoolDate(),-14);
+      // 同一人連續的日期併成一列，方便閱讀
+      const groups=[];
+      for(const x of [...plan.off].filter(x=>x.date>=since).sort((a,b)=>a.teacherId.localeCompare(b.teacherId)||a.date.localeCompare(b.date))){
+        const last=groups.at(-1);
+        if(last&&last.teacherId===x.teacherId&&shiftDay(last.to,1)===x.date)last.to=x.date;
+        else groups.push({teacherId:x.teacherId,from:x.date,to:x.date});
+      }
+      for(const g of groups){
+        const row=node('div',undefined,'ec-toolbar'),del=btn('移除');
+        row.append(node('span',g.from+(g.to===g.from?'':' 到 '+g.to)+'｜'+(g.teacherId?(roster.get(g.teacherId)||g.teacherId)+' 請假':'全部的人')),del);
+        del.onclick=()=>{del.disabled=true;void change(n=>{n.off=n.off.filter(x=>!(x.teacherId===g.teacherId&&x.date>=g.from&&x.date<=g.to));});};
+        list.append(row);
+      }
+      if(!groups.length)list.append(node('p','目前沒有另外標示的日期。','ec-help'));
+    };
+    add.onclick=()=>{
+      const first=from.value,last=to.value||from.value;
+      const span=first&&last?Math.round((Date.parse(last)-Date.parse(first))/86400000):-1;
+      if(span<0||span>200){say(info,'請選擇正確的起訖日期，一次最多 200 天。',true);return;}
+      const teacherId=who.value;
+      void change(n=>{for(let i=0;i<=span;i++){const date=shiftDay(first,i);if(!n.off.some(x=>x.date===date&&x.teacherId===teacherId))n.off.push({date,teacherId});}});
+    };
+    void show().catch(()=>{if(alive())say(info,'讀不到已標示的日期，請重新開啟。',true);});
+  }
   teacher.onchange=select;date.onchange=refresh.onclick=reportLoad;
   save.onclick=async()=>{
     const id=teacher.value;
@@ -324,6 +377,7 @@ export function renderAdminEnvironment(root,o){
         const option=node('option',name+'（'+id+'）');option.value=id;teacher.append(option);
       }
       teacher.disabled=!roster.size;
+      offEditor();
       say(saveNote,roster.size?'請先選擇一位老師。':'尚無教師帳號。');
       await reportLoad();
     }catch(e){if(alive()){say(saveNote,friendly(e,'無法讀取教師名冊。請離開本頁後重新開啟。'),true);say(msg,'名冊未讀取，無法顯示完成狀態。',true);}}

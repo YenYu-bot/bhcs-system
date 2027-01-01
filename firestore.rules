@@ -138,7 +138,7 @@ service cloud.firestore {
       }
       allow update: if (isAdmin() && validClassExemptions(request.resource.data) && validHomeworkReminderEdit()) || (isTeacher()
         && resource.data.get('archived', false) == false
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt', 'homeworkReminder'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archived', 'archivedAt', 'archivedNote', 'dutyExempt', 'weeklyQuizExempt', 'homeworkReminder', 'teacherStarts'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['name', 'subject']) ||
             (classroomDutyExemption(resource.data) == classroomDutyExemption(request.resource.data)
              && weeklyQuizExemption(resource.data) == weeklyQuizExemption(request.resource.data)))
@@ -761,6 +761,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // 網頁用來確認「這份規則已經發布」：讀得到就代表支援該功能，還沒發布時畫面不顯示新按鈕。
+    match /ruleFeatures/{key} {
+      allow get: if isStaff() && key in ['assignment-tracking'];
+      allow list, write: if false;
+    }
+
     // 學習觀察含學生資料，獨立於所有職員可讀的舊作業抽查。
     match /learningAssignments/{id} {
       function textLimit(s, low, high) { return s is string && s.size() >= low && s.size() <= high; }
@@ -815,12 +821,43 @@ service cloud.firestore {
           }]);
       }
       function validAssignmentReminder() {
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['remindedAt'])
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['remindedAt','remindHistory'])
+          // 前幾次催繳只能往後加，不能改掉
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['remindHistory'])
+            || request.resource.data.remindHistory == resource.data.get('remindHistory',[]).concat([resource.data.remindedAt]))
           && resource.data.status == 'assigned' && request.resource.data.remindedAt == request.time
           && (resource.data.get('remindedAt',null) == null || resource.data.remindedAt + duration.value(15,'m') <= request.time);
       }
+      // 老師回報進度；預計完成日晚於截止日時是延期申請，只有主管能決定
+      function validProgressHistory(before, after) {
+        return before.keys().hasAny(['progress'])
+          ? after.progressHistory == before.get('progressHistory',[]).concat([{
+              'note':before.progress.note,'expected':before.progress.expected,'at':before.progressAt,'extension':before.get('extension','')}])
+          : after.progressHistory == [];
+      }
+      function validAssignmentProgress(before, after) {
+        return after.diff(before).affectedKeys().hasOnly(['progress','progressAt','progressHistory','extension'])
+          && before.status in ['assigned','returned'] && after.progressAt == request.time
+          && after.progress.keys().hasOnly(['note','expected']) && after.progress.keys().hasAll(['note','expected'])
+          && textLimit(after.progress.note,1,400) && after.progress.note.matches('(?s).*\\S.*')
+          && (after.progress.expected == '' || (journalDateKey(after.progress.expected) && journalDateValue(after.progress.expected) is timestamp))
+          && after.extension == (before.dueDate != '' && after.progress.expected > before.dueDate ? 'asked' : '')
+          && validProgressHistory(before, after);
+      }
+      function validExtensionDecision(before, after) {
+        return before.get('extension','') == 'asked' && before.status in ['assigned','returned'] && after.extensionAt == request.time
+          && ((after.extension == 'declined' && after.diff(before).affectedKeys().hasOnly(['extension','extensionAt']))
+            || (after.extension == 'approved' && after.dueDate == before.progress.expected
+              && after.diff(before).affectedKeys().hasOnly(['extension','extensionAt','dueDate','assignmentEditedAt','assignmentEditHistory'])
+              && after.assignmentEditedAt == request.time
+              && after.assignmentEditHistory == before.get('assignmentEditHistory',[]).concat([{
+                'title':before.title,'body':before.instructions,'dueDate':before.dueDate,'editedAt':before.get('assignmentEditedAt',null)
+              }])));
+      }
+      allow update: if isTeacher() && resource.data.teacherId == me() && validAssignmentProgress(resource.data,request.resource.data);
       allow update: if isAdmin() && (validAssignmentReview()
-        || validAssignmentEdit(resource.data,request.resource.data) || validAssignmentReminder());
+        || validAssignmentEdit(resource.data,request.resource.data) || validAssignmentReminder()
+        || validExtensionDecision(resource.data,request.resource.data));
       allow delete: if false;
     }
 
