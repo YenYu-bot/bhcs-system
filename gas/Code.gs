@@ -7,6 +7,7 @@
  *   4. 停課
  *   5. 交辦、作業抽查與定期工作逾期
  * 結果推播到 LINE。
+ * 另外每 10 分鐘執行 leaveSync：有新假單就用 LINE 通知主任，並把已核准的請假同步到教室日誌（不含假別與原因）。
  * ────────────────────────────────────────────────────────────
  * 授權方式：本腳本綁定 Firebase 專案 bhcs-system 的 GCP 專案，
  * 以執行者（專案擁有者）的 Google 帳號呼叫 Firestore REST；
@@ -521,7 +522,11 @@ var ENVIRONMENT_MAX_LOOKBACK = 21;
 /** 主任在網站標示的不計入日期：{ off:[{date, teacherId}]（teacherId 空白＝全部）, work:[date] } */
 function environmentOffDays_() {
   var row = fsList_('scheduleConfig').filter(function (c) { return c._id === 'cleaningDays'; })[0] || {};
-  return { off: Array.isArray(row.off) ? row.off : [], work: Array.isArray(row.work) ? row.work : [] };
+  var off = Array.isArray(row.off) ? row.off.slice() : [];
+  // 請假系統核准的整天假，也不計入本人的期限
+  var leave = fsList_('scheduleConfig').filter(function (c) { return c._id === 'staffLeave'; })[0] || {};
+  (Array.isArray(leave.items) ? leave.items : []).forEach(function (x) { if (x && x.teacherId && !x.start) off.push({ date: x.date, teacherId: x.teacherId }); });
+  return { off: off, work: Array.isArray(row.work) ? row.work : [] };
 }
 function environmentWorkday_(iso, config, teacherId) {
   var day = new Date(iso+'T00:00:00Z').getUTCDay();
@@ -891,17 +896,117 @@ function taskOverdueSummary_(iso, teachers) {
   return blocks.join('\n');
 }
 
+// ── 請假系統：新假單通知與同步 ─────────────────────────────────
+// 請假系統是另一個 Firebase 專案；執行者要同時是兩個專案的擁有者。這裡只讀請假專案，不寫入。
+var LEAVE_PROJECT_ID = 'bhcs-leave';
+var LEAVE_KEEP_DAYS = 21, LEAVE_AHEAD_DAYS = 90;
+function leaveBase_() { return 'https://firestore.googleapis.com/v1/projects/' + LEAVE_PROJECT_ID + '/databases/(default)/documents'; }
+/** 這段期間的正式假單；讀取失敗會丟出錯誤，不當成沒有假單 */
+function leaveRequests_(from, to) {
+  var field = function (path, op, value) { return { fieldFilter: { field: { fieldPath: path }, op: op, value: { stringValue: value } } }; };
+  var body = fsFetch_(leaveBase_() + ':runQuery', { method: 'post', contentType: 'application/json', payload: JSON.stringify({ structuredQuery: {
+    from: [{ collectionId: 'leaveRequests' }],
+    where: { compositeFilter: { op: 'AND', filters: [field('scope', 'EQUAL', 'production'), field('date', 'GREATER_THAN_OR_EQUAL', from), field('date', 'LESS_THAN_OR_EQUAL', to)] } },
+    orderBy: [{ field: { fieldPath: 'date' }, direction: 'DESCENDING' }], limit: 1000
+  } }) });
+  var rows = (body || []).filter(function (r) { return r.document; }).map(function (r) {
+    var o = decodeFields_(r.document.fields || {}); o._id = r.document.name.split('/').pop(); return o;
+  });
+  if (rows.length >= 1000) throw new Error('假單筆數達查詢上限，這次不同步。');
+  return rows;
+}
+/** 請假帳號 → 教室日誌帳號 */
+function leaveAccounts_() {
+  var out = Object.create(null), token = '';
+  do {
+    var body = fsFetch_(leaveBase_() + '/leaveMembers?pageSize=300' + (token ? '&pageToken=' + token : ''));
+    (body.documents || []).forEach(function (d) {
+      var o = decodeFields_(d.fields || {});
+      if (o.journalUserId) out[d.name.split('/').pop()] = o.journalUserId;
+    });
+    token = body.nextPageToken || '';
+  } while (token);
+  return out;
+}
+function leaveDates_(list) {
+  return list.map(function (x) { return Number(x.date.slice(5, 7)) + '/' + Number(x.date.slice(8)) + (x.start ? ' ' + x.start + '–' + x.end : ' 整天'); }).join('、');
+}
+/** 新假單的通知文字：只有姓名、日期、時段和代理人 */
+function leaveNoticeText_(rows) {
+  var groups = [], byKey = Object.create(null);
+  rows.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (x) {
+    var key = x.owner + '|' + (x.createdAt || '');
+    if (!byKey[key]) { byKey[key] = { name: x.employeeLabel || '（未知姓名）', deputy: x.deputy || '', rows: [] }; groups.push(byKey[key]); }
+    byKey[key].rows.push(x);
+  });
+  return '📝 有新的請假申請\n' + groups.map(function (g) {
+    return '　' + g.name + '：' + leaveDates_(g.rows) + (g.deputy ? '（代理：' + String(g.deputy).slice(0, 40) + '）' : '');
+  }).join('\n') + '\n請到薪資系統的「請假登記」審核。';
+}
+function fsEncode_(v) {
+  if (typeof v === 'string') return { stringValue: v };
+  if (typeof v === 'number') return { integerValue: String(v) };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(fsEncode_) } };
+  var fields = {}; Object.keys(v).forEach(function (k) { fields[k] = fsEncode_(v[k]); });
+  return { mapValue: { fields: fields } };
+}
+function leaveSync() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  var props = PropertiesService.getScriptProperties(), iso = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  try {
+    leaveSyncCore_(iso, Date.now(), props);
+    props.deleteProperty('LEAVE_ALERT');
+  } catch (e) {
+    Logger.log('leaveSync 失敗：' + e.stack);
+    // 每天最多通知一次，避免每 10 分鐘重複寄信
+    if (props.getProperty('LEAVE_ALERT') !== iso && notifyFailure_('請假同步失敗 ' + iso, '錯誤：' + e.message + '\n新假單可能沒有通知，請先到薪資系統的「請假登記」查看。')) props.setProperty('LEAVE_ALERT', iso);
+    throw e;
+  } finally { lock.releaseLock(); }
+}
+function leaveSyncCore_(iso, now, props) {
+  var rows = leaveRequests_(dayAdd_(iso, -LEAVE_KEEP_DAYS), dayAdd_(iso, LEAVE_AHEAD_DAYS));
+  // 1. 已核准的請假寫到教室日誌；內容沒變就不寫，但至少每 6 小時更新一次同步時間
+  var account = leaveAccounts_();
+  var items = rows.filter(function (x) { return ['approved', 'applied', 'manual'].indexOf(x.status) >= 0; }).map(function (x) {
+    return { date: x.date, teacherId: account[x.owner] || '', name: String(x.employeeLabel || ''), start: x.start || '', end: x.end || '', deputy: String(x.deputy || '').slice(0, 40) };
+  }).sort(function (a, b) { return (a.date + a.name + a.start) < (b.date + b.name + b.start) ? -1 : 1; });
+  var digest = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(items), Utilities.Charset.UTF_8));
+  if (props.getProperty('LEAVE_DIGEST') !== digest || now - Number(props.getProperty('LEAVE_WRITTEN') || 0) > 6 * 3600000) {
+    fsFetch_(fsBase_() + '/scheduleConfig/staffLeave', { method: 'patch', contentType: 'application/json', payload: JSON.stringify(fsEncode_({ items: items, syncedAt: now }).mapValue) });
+    props.setProperty('LEAVE_DIGEST', digest); props.setProperty('LEAVE_WRITTEN', String(now));
+  }
+  // 2. 還沒通知過的待審假單；只傳給一對一的主任，不傳到群組
+  var pending = rows.filter(function (x) { return x.status === 'pending' && x.date >= dayAdd_(iso, -LEAVE_KEEP_DAYS); });
+  var told = JSON.parse(props.getProperty('LEAVE_NOTIFIED') || '[]');
+  var fresh = pending.filter(function (x) { return told.indexOf(x._id) < 0; });
+  if (fresh.length) {
+    if (!monthlyContactPrivateTarget_()) throw new Error('LINE_TARGET 不是一對一對象，新假單沒有通知。');
+    linePush_(leaveNoticeText_(fresh));
+  }
+  var ids = pending.map(function (x) { return x._id; }).slice(0, 350);   // 單一屬性上限 9 KB
+  if (JSON.stringify(ids) !== JSON.stringify(told)) props.setProperty('LEAVE_NOTIFIED', JSON.stringify(ids));
+  return { approved: items.length, pending: pending.length, notified: fresh.length };
+}
+/** 手動測試：確認讀得到請假專案，不推播、不寫入，也不把姓名寫進記錄 */
+function testLeaveAccess() {
+  var iso = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  var rows = leaveRequests_(dayAdd_(iso, -LEAVE_KEEP_DAYS), dayAdd_(iso, LEAVE_AHEAD_DAYS));
+  Logger.log('✅ 讀得到請假系統：' + rows.length + ' 張假單，' + Object.keys(leaveAccounts_()).length + ' 個帳號對應');
+}
+
 // ── 一鍵安裝／移除觸發器 ─────────────────────────────────────
 function installTrigger() {
   removeTriggers();
   ScriptApp.newTrigger('dailyCheck').timeBased().atHour(22).nearMinute(0).everyDays(1).inTimezone(TZ).create();
   ScriptApp.newTrigger('healthCheck').timeBased().atHour(23).nearMinute(30).everyDays(1).inTimezone(TZ).create();
-  Logger.log('✅ 已安裝觸發器：dailyCheck 每日 22:00、healthCheck 每日 23:30（Asia/Taipei）');
+  ScriptApp.newTrigger('leaveSync').timeBased().everyMinutes(10).create();
+  Logger.log('✅ 已安裝觸發器：dailyCheck 每日 22:00、healthCheck 每日 23:30、leaveSync 每 10 分鐘（Asia/Taipei）');
 }
 function removeTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var f = t.getHandlerFunction();
-    if (f === 'dailyCheck' || f === 'healthCheck') ScriptApp.deleteTrigger(t);
+    if (f === 'dailyCheck' || f === 'healthCheck' || f === 'leaveSync') ScriptApp.deleteTrigger(t);
   });
 }
 /** 測試失敗通知（會真的寄一封 Email、推一則 LINE） */

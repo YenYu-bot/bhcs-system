@@ -16,10 +16,11 @@ import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } fro
 import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-direct';
 import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20261218-homework-direct';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate } from './makeup-followup.mjs?v=202612150815';
-import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202701020040';
+import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning } from './environment-cleaning.js?v=202701020130';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails,reminderLog} from './assignment-controls.mjs?v=202701020040';
 import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=202701020040';
 import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=202701020040';
+import { renderStaffLeave } from './staff-leave.mjs?v=202701020130';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
 import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020040';
 
@@ -376,6 +377,7 @@ window.logout = async function() {
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   clearAdminTodo(document.getElementById('adminTodo'));
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
+  for(const id of ['teacherStaffLeave','adminStaffLeave'])document.getElementById(id).replaceChildren();
   for(const id of ['teacherRoutineTasks','adminRoutineTasks'])clearRoutineTasks(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
@@ -963,6 +965,8 @@ function renderEnvironmentHome(admin) {
   const root = document.getElementById(admin?'adminEnvironment':'teacherEnvironment');
   if (!root || !currentUser || !!currentUser.isAdmin !== admin) return;
   (admin ? renderAdminEnvironment : renderTeacherEnvironment)(root,{db,user:currentUser,getUser:()=>currentUser});
+  const user=currentUser;
+  if(!admin)void renderStaffLeave(document.getElementById('teacherStaffLeave'),{db,today:journalTaipeiDate(),active:()=>currentUser===user});
 }
 
 // 僅讀畫面狀態，不加 Firestore 查詢。檢查不搶正在編輯的欄位焦點。
@@ -2375,6 +2379,26 @@ async function contactsTodoData() {
   for (let i = 0; i < 30 && typeof window.ctTodoData !== 'function'; i++) await new Promise(r => setTimeout(r, 100));
   return window.ctTodoData();
 }
+// 某位老師那天要上的班，以及已經設好的代課老師
+function leaveClassesOn(teacherId, date) {
+  const days = effectiveClassDays(resolveScheduleSet(date)), weekday = journalWeekday(date);
+  return allClasses.filter(c => !c.archived && c.teacherId === teacherId && (days[c._id]||[]).includes(weekday)).map(c => ({
+    id:c._id, name:c.name||c._id,
+    sub:(c.members||[]).filter(m => m.type==='sub' && m.to && (!m.from || m.from<=date) && date<=m.to).map(m => m.teacherName).join('、')
+  }));
+}
+// 帶出代課設定，日期和代理人先填好，由主任確認後按加入
+function openLeaveSub(classId, item) {
+  adminGoTab('promote');
+  openMemberPanel(classId);
+  const teacher=document.getElementById('memberTeacherSel'), type=document.getElementById('memberTypeSel');
+  if(!teacher||!type)return;
+  type.value='sub';toggleMemberDates();
+  document.getElementById('memberFrom').value=item.date;document.getElementById('memberTo').value=item.date;
+  const match=[...teacher.options].find(o=>o.dataset.name===item.deputy);
+  if(match)teacher.value=match.value;
+  showToast(item.deputy&&!match?'請選擇代課老師；名單裡沒有「'+item.deputy+'」。':'已帶入日期，請確認代課老師後按「加入」。');
+}
 // 交辦待辦：逾期、延期申請、待驗收、今天到期；含文字交辦、作業抽查與定期工作
 async function assignmentTodoData(today, nameOf) {
   const [texts, tasks, subs] = await Promise.all([
@@ -2418,6 +2442,7 @@ function showAdminTodo() {
   const today = journalTaipeiDate();
   const nameOfT = id => teachers.find(t => t.userId === id)?.name || id || '';
   let flagCount = 0;
+  void renderStaffLeave(document.getElementById('adminStaffLeave'), { db, today, days:14, active: () => currentUser === user, classesOn:leaveClassesOn, openSub:openLeaveSub });
   renderAdminTodo(root, {
     today, active: () => currentUser === user,
     sources: {

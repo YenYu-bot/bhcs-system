@@ -171,7 +171,7 @@ for(const target of ['', 'C'+'b'.repeat(32), 'R'+'d'.repeat(32), 'U123', 'U'+'z'
   ctx.ScriptApp.deleteTrigger=t=>deleted.push(t.getHandlerFunction());
   ctx.ScriptApp.newTrigger=name=>{
     const builder={
-      timeBased:()=>builder,atHour:()=>builder,nearMinute:()=>builder,everyDays:()=>builder,
+      timeBased:()=>builder,everyMinutes:n=>{assert.equal(n,10);return builder;},atHour:()=>builder,nearMinute:()=>builder,everyDays:()=>builder,
       inTimezone:tz=>{assert.equal(tz,'Asia/Taipei');return builder;},
       create:()=>created.push(name)
     };
@@ -179,6 +179,6 @@ for(const target of ['', 'C'+'b'.repeat(32), 'R'+'d'.repeat(32), 'U123', 'U'+'z'
   };
   ctx.installTrigger();
   assert.deepEqual(deleted,['dailyCheck','healthCheck']);
-  assert.deepEqual(created,['dailyCheck','healthCheck']);
+  assert.deepEqual(created,['dailyCheck','healthCheck','leaveSync']);
 }
 console.log('line-report-health.test OK');

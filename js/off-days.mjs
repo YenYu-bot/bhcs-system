@@ -9,8 +9,12 @@ export const HOLIDAYS = {
 const DAY = /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 export const MAX_LOOKBACK = 21;
 export const shiftDay = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
-export function readOffDays(data) {
+// leave：scheduleConfig/staffLeave，已核准的整天假也不計入本人的期限
+export function readOffDays(data, leave) {
   const off = (Array.isArray(data?.off) ? data.off : []).filter(x => DAY.test(x?.date || '')).map(x => ({ date:x.date, teacherId:typeof x.teacherId === 'string' ? x.teacherId : '' }));
+  for (const x of Array.isArray(leave?.items) ? leave.items : []) {
+    if (DAY.test(x?.date || '') && typeof x.teacherId === 'string' && x.teacherId && !x.start) off.push({ date:x.date, teacherId:x.teacherId });
+  }
   const work = (Array.isArray(data?.work) ? data.work : []).filter(d => DAY.test(d));
   return { off, work };
 }
