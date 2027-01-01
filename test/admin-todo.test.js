@@ -11,7 +11,7 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
 
   // 沒有資料：全部 0、顯示沒有待辦
   await page.click('#adminTab0'); await page.waitForTimeout(400);
-  eq(await todo.locator('.at-chip-num').allTextContents(), ['0', '0', '0', '0', '0'], 'empty counts');
+  eq(await todo.locator('.at-chip-num').allTextContents(), ['0', '0', '0', '0', '0', '0'], 'empty counts');
   includes(await todo.textContent(), '目前沒有待辦事項');
 
   // 塞合成資料
@@ -64,6 +64,25 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
   await section('contacts').locator('summary').click();
   const ct = await section('contacts').textContent();
   includes(ct, '王老師'); includes(ct, '已完成 1 / 2'); includes(ct, '李老師'); includes(ct, '已完成 0 / 1');
+
+  // 交辦：逾期排最前面，延期申請、待驗收、今天到期依序；沒到期的不列
+  await page.evaluate(({ today, old }) => {
+    const base = { kind: 'other', teacherId: 't1', teacherName: '王老師', instructions: 'x', createdAt: 1 };
+    window.__store.learningAssignments = {
+      a1: { ...base, title: '今天的交辦', status: 'assigned', dueDate: today }, a2: { ...base, title: '待驗收的交辦', status: 'submitted', dueDate: old },
+      a3: { ...base, title: '逾期的交辦', status: 'assigned', dueDate: old }, a4: { ...base, title: '未到期的交辦', status: 'assigned', dueDate: '2099-01-01' },
+      a5: { ...base, title: '要延期的交辦', status: 'assigned', dueDate: old, extension: 'asked', progress: { note: 'n', expected: '2099-01-02' } }
+    };
+    window.__store.tasks.k2 = { title: '逾期的抽查', status: 'open', dueDate: old, targets: [{ classId: 'c1', className: '國一英文', teacherId: 't1', teacherName: '王老師' }] };
+  }, dates);
+  await refresh();
+  eq(await section('assign').locator('.at-name').allTextContents(), ['逾期的交辦', '逾期的抽查', '要延期的交辦', '待驗收的交辦', '今天的交辦'], 'assignment order');
+  includes(await section('assign').textContent(), '王老師·國一英文');
+  await section('assign').getByRole('button', { name: '處理 逾期的交辦' }).click(); await page.waitForTimeout(400);
+  eq(await page.locator('#adminAssignmentType').inputValue(), 'other', 'opens the matching list');
+  await page.evaluate(() => { window.__store.learningAssignments = {}; delete window.__store.tasks.k2; });
+  await page.click('#adminTab0'); await page.waitForTimeout(500);
+  eq(await chip('交辦'), '0', 'assignments cleared');
 
   // 就地處理：電訪旗標
   await section('flags').getByRole('button', { name: '✓ 標記已處理' }).click(); await page.waitForTimeout(300);
