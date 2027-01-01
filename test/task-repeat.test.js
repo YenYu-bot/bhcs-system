@@ -43,5 +43,30 @@ const assert=require('node:assert/strict');
   assert.ok(!m.sameSubmissionSlot(monthly,subs[0],slot));
   assert.ok(m.sameSubmissionSlot(monthly,subs[1],slot));
   assert.ok(m.sameSubmissionSlot(once,subs[0],slot),'one-off tasks still merge by class + student');
+  // 漏交的月份保留在清單（從派出那個月起）
+  const started={...monthly,startPeriod:'2026-10'};
+  assert.deepEqual(m.taskPeriods(started,[],at('2027-01-03T04:00:00Z')),['2027-01','2026-12','2026-11','2026-10']);
+  assert.deepEqual(m.overduePeriods(started,[],at('2027-01-03T04:00:00Z')),['2026-12','2026-11','2026-10']);
+  // 每週、每季、每學期、每年
+  const day=d=>at(d+'T04:00:00Z');
+  const weekly={repeat:'weekly',dueDay:3}, semester={repeat:'semester',dueDates:{S1:'09-14',S2:'02-24'}}, yearly={repeat:'yearly',dueDates:{Y:'01-31'}}, quarterly={repeat:'quarterly'};
+  assert.equal(m.taskPeriod(weekly,day('2027-01-03')),'2026-12-28','Sunday belongs to the week that began on Monday');
+  assert.equal(m.effectiveDueDate(weekly,day('2027-01-03')),'2026-12-30');
+  assert.equal(m.taskPeriod(semester,day('2027-01-31')),'2026-S1');
+  assert.equal(m.taskPeriod(semester,day('2027-02-01')),'2026-S2');
+  assert.equal(m.taskPeriod(semester,day('2027-08-01')),'2027-S1');
+  assert.equal(m.effectiveDueDate(semester,day('2027-01-31')),'2026-09-14');
+  assert.equal(m.effectiveDueDate(semester,day('2027-02-01')),'2027-02-24');
+  assert.equal(m.effectiveDueDate({repeat:'semester'},day('2027-02-01')),'2027-07-31');
+  assert.equal(m.effectiveDueDate({repeat:'semester',dueDates:{S1:'01-10'}},day('2026-12-01')),'2027-01-10');
+  assert.equal(m.periodLabel('2026-S1'),'115 學年上學期');
+  assert.equal(m.effectiveDueDate(yearly,day('2027-06-01')),'2027-01-31');
+  assert.equal(m.effectiveDueDate(quarterly,day('2027-02-10')),'2027-03-31');
+  assert.equal(m.effectiveDueDate({repeat:'yearly',dueDates:{Y:'02-29'}},day('2027-06-01')),'2027-12-31','a date missing this year falls back to the last day');
+  // 派出時這一期已過期限，就從下一期開始，不會一派出就逾期
+  assert.equal(m.firstPeriod({repeat:'monthly',dueDay:5},day('2027-01-20')),'2027-02');
+  assert.equal(m.firstPeriod({repeat:'monthly',dueDay:5},day('2027-01-05')),'2027-01');
+  assert.equal(m.firstPeriod(semester,day('2027-01-02')),'2026-S2');
+  assert.deepEqual(m.activePeriods({repeat:'monthly',startPeriod:'2027-02'},[],day('2027-01-20')),[]);
   console.log('• test OK: monthly period, Taipei rollover, due days, per-month submissions and reminders');
 })().catch(e=>{console.error(e);process.exitCode=1;});

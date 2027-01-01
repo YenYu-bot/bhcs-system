@@ -51,7 +51,10 @@ export async function getDocs(q) {
   if (q.name === 'contacts' && Array.isArray(window.__contactQueries)) window.__contactQueries.push({clauses:clone(q.clauses||[]),count:docs.length});
   return { docs, empty: !docs.length, size: docs.length };
 }
-export async function getDoc(ref) { return snap(ref.id, col(ref.name)[ref.id]); }
+export async function getDoc(ref) {
+  if ((window.__mockDeniedDocs || []).includes(ref.name)) throw Object.assign(new Error('mock permission denied'),{code:'permission-denied'});
+  return snap(ref.id, col(ref.name)[ref.id]);
+}
 // 支援 'a.b' 點路徑（updateDoc / transaction.update）
 function applyPatch(target, patch) {
   for (const [k, v] of Object.entries(patch)) {
