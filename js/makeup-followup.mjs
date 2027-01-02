@@ -52,12 +52,13 @@ export async function loadMakeupTasks(db,cls,alive,start) {
     }
   }
   // An attendance correction removes the prompt but doesn't delete any stored registration.
-  return Promise.all(candidates.map(async task=>{
+  return (await Promise.all(candidates.map(async task=>{
     const id=await recordId(task.entryId,task.student);
     const row=tracked.get(id);
+    if(sameRecord(row,task)&&row.status==='done')return null;
     const day=sameRecord(row,task)&&row.status==='registered'&&validDay(row.makeupDate)?row.makeupDate:'';
     return {...task,key:'makeup:'+id,id,actionDate:day};
-  }));
+  }))).filter(Boolean);
 }
 export async function saveMakeupDate({db,task,user,day,alive}) {
   if(!validDay(day)||day<task.date)throw issue('INPUT','補課日期不得早於原缺課日，請選有效日期。');
@@ -74,5 +75,15 @@ export async function saveMakeupDate({db,task,user,day,alive}) {
     if((old?.makeupDate||'')!==(task.actionDate||''))throw issue('STALE');
     if(old?.makeupDate===day)return;
     tx.set(ref,{entryId:task.entryId,date:task.date,student:task.student,status:'registered',makeupDate:day,updatedBy:user.id,updatedAt:serverTimestamp()});
+  });
+}
+// 老師確認補課上完了；日期和原缺課紀錄都不改，只多記「已完成」
+export async function finishMakeup({db,task,user,alive}) {
+  if(!task.actionDate||task.actionDate>makeupToday())throw issue('INPUT','還沒到補課日期，不能確認完成。');
+  const ref=recordRef(db,task.classId,task.id);
+  await runTransaction(db,async tx=>{
+    const snap=await tx.get(ref), old=snap.exists()?snap.data():null;
+    if(!alive()||!sameRecord(old,task)||old.status!=='registered'||old.makeupDate!==task.actionDate)throw issue('STALE');
+    tx.update(ref,{status:'done',doneAt:serverTimestamp(),updatedBy:user.id,updatedAt:serverTimestamp()});
   });
 }

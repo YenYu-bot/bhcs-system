@@ -1,4 +1,5 @@
 import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261218-homework-direct';
+import {STREAK_STEP} from './quiz-streak.mjs?v=202701020230';
 import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150815';
 import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150815';
 // UI and sorting for teachers' open work. Data is always read from the original records.
@@ -28,7 +29,7 @@ export function orderStudentTasks(items,today) {
 export function clearStudentDashboard(root){
   if(root){contexts.delete(root);root.replaceChildren();}
 }
-export function renderStudentDashboard(root,{today,active,load,closeHomework,finishQuiz,planHomework,openQuiz,saveMakeup}){
+export function renderStudentDashboard(root,{today,active,load,closeHomework,finishQuiz,planHomework,openQuiz,saveMakeup,finishMakeup}){
   const ticket={};contexts.set(root,ticket);
   const alive=()=>contexts.get(root)===ticket&&active();
   const panel=el('section','','card sd-panel');
@@ -37,7 +38,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
   const feedback=statusLine();
   panel.append(header,el('p','集中查看自己負責班級尚未完成的項目，不限原登記日期。完成後會從這裡移除，原紀錄仍保留。','sd-note'),feedback,body);
   root.replaceChildren(panel);
-  let busy=false, current=[], failures=0, hadLoad=false, makeupStatus='inactive';
+  let busy=false, current=[], failures=0, hadLoad=false, makeupStatus='inactive', streaks=[], canFinishMakeup=false;
   const isPending=task=>task.type!=='makeup'||!task.actionDate;
   const remove=task=>{current=current.filter(x=>x.key!==task.key);draw();refresh.focus();};
   const run=async(task,fn,onError,success)=>{
@@ -94,6 +95,28 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     };
     form.append(label,save,note);box.append(form);sync();return box;
   }
+  function makeupDone(task){
+    const done=button('確認已補課'), note=statusLine(), box=el('div');
+    done.setAttribute('aria-label','確認 '+task.student+' 已補課');
+    done.onclick=async()=>{
+      if(busy||!alive()||!window.confirm('確定「'+task.student+'」已在 '+task.actionDate+' 補完課？確認後不能再改日期。'))return;
+      done.disabled=true;note.textContent='正在儲存…';
+      await run(task,()=>finishMakeup(task,alive),message=>{note.textContent=message;},task.student+'的補課已完成。');
+      if(alive()&&done.isConnected)done.disabled=false;
+    };
+    box.append(done,note);return box;
+  }
+  function streakBox(){
+    const box=el('section','','sd-group sd-streaks'), list=el('ul','','sd-list');
+    box.append(el('h3','連續未達標（'+streaks.length+'）'));
+    for(const x of [...streaks].sort((a,b)=>b.count-a.count||zh(a.className,b.className))){
+      const li=el('li','','sd-task'), main=el('div','','sd-info');
+      main.append(el('strong',x.student),el('span',x.className,'sd-class'));
+      li.append(main,el('p','每週小考連續 '+x.count+' 次未達標（'+x.from+' 到 '+x.last+'）','sd-note'),el('p',STREAK_STEP[x.level],'sd-due'));
+      list.append(li);
+    }
+    box.append(list);return box;
+  }
   function taskCard(task){
     const li=el('li','','sd-task');
     const main=el('div','','sd-info');
@@ -102,6 +125,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     li.append(main,el('p',(task.type==='homework'?'登記日期 ':task.type==='makeup'?'原缺課日 ':'小考日期 ')+task.date+(task.detail?' · '+task.detail:''),'sd-note'));
     if(task.type==='makeup'){
       li.append(el('p',task.actionDate?'補課日期｜'+task.actionDate:'待登記補課日期','sd-due'),makeupControls(task));
+      if(canFinishMakeup&&task.actionDate&&task.actionDate<=today)li.append(makeupDone(task));
       return li;
     }
     if(task.type==='homework'){
@@ -146,6 +170,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     body.replaceChildren();
     if(failures)body.append(el('p','部分班級或週次無法讀取，以下清單不完整。請重新整理再確認。','sd-warning'));
     if(!hadLoad)return;
+    if(streaks.length)body.append(streakBox());
     const groups=el('div','','sd-groups');
     for(const [key,label] of Object.entries(types)){
       const group=el('section','','sd-group'), entries=orderStudentTasks(current.filter(x=>x.type===key&&isPending(x)),today);
@@ -180,7 +205,7 @@ export function renderStudentDashboard(root,{today,active,load,closeHomework,fin
     try{
       const result=await load(alive);
       if(!alive())return;
-      current=result.items;failures=result.failures;makeupStatus=result.makeupStatus;hadLoad=true;
+      current=result.items;failures=result.failures;makeupStatus=result.makeupStatus;streaks=result.streaks||[];canFinishMakeup=Boolean(result.canFinishMakeup);hadLoad=true;
       if(result.classCount===0&&!failures){
         feedback.textContent='尚未分配班級，請聯絡主管。';
         return;

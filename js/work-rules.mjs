@@ -1,8 +1,9 @@
 // 工作規則與常見問答：互動式查詢頁（老師與主管共用）＋主管版本管理。
 // 程式庫是公開的：條文、問答、引導內容都不寫在這裡，只存在登入後才讀得到的 Firestore。
 //   workRules/{版本id}   { label, date, content(JSON 字串), createdAt, updatedAt, publishedAt }
-//   workRulesMeta/current { versionId, label, date, publishedAt, history:[{label,date,publishedAt}] }
-import {addDoc,collection,deleteDoc,doc,getDocFromServer,getDocsFromServer,runTransaction,updateDoc} from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+//   workRules/{版本id}/reads/{老師 uid} { versionId, label, uid, userId, name, at }  老師按「我已看過」的紀錄，不能改也不能刪
+//   workRulesMeta/current { versionId, label, date, publishedAt, history:[{versionId,label,date,publishedAt}] }
+import {addDoc,collection,deleteDoc,doc,getDocFromServer,getDocsFromServer,query,runTransaction,serverTimestamp,setDoc,updateDoc,where} from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 
 const FORMAT='bhcs-work-rules-1';
 const MAX_CONTENT=800000;
@@ -399,6 +400,57 @@ function versionLine(meta){
   return box;
 }
 
+// ── 看過確認 ──
+const OWNER_ID='bhcst0001';   // 老闆的老師帳號，不列入還沒確認的名單
+const readTime=at=>typeof at==='number'?at:at?.toMillis?.()??0;
+const stampLabel=(at,time)=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'numeric',day:'numeric',...(time?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{})}).format(new Date(readTime(at)));
+// 重設密碼會換 uid、改名會換姓名，兩個有一個相同就是同一個人；帳號轉給別人時兩個都不同
+const sameReader=(r,who)=>r.userId===who.userId&&(r.uid===who.uid||r.name===who.name);
+// 老師端：opts { label, mine（自己的紀錄或 null）, renewed（換過版本）, confirm() → 紀錄 }
+export function renderReadBox(host,{label,mine,renewed,confirm}){
+  const box=el('section','','wr-read'),msg=note();box.setAttribute('aria-label','看過確認');host.replaceChildren(box);
+  const draw=record=>{
+    if(record){box.classList.add('wr-read-done');box.replaceChildren(el('p','✓ 已在 '+stampLabel(record.at)+' 確認看過「'+label+'」'));return;}
+    const go=btn('我已看過工作規則','wr-btn wr-primary');
+    go.addEventListener('click',async()=>{
+      go.disabled=true;msg.textContent='記錄中…';
+      try{const saved=await confirm();draw(saved);}
+      catch(e){go.disabled=false;msg.textContent='沒有記錄：'+(e?.code==='permission-denied'?'資料庫權限還沒開通，或版本剛換過。請重新整理再試。':e?.code?'請檢查網路後重試。':e.message);}
+    });
+    box.replaceChildren(el('p',renewed?'工作規則已換成「'+label+'」，看過後請再確認一次。':'看過「'+label+'」後，請按確認。','wr-read-ask'),go,
+      el('p','會記下你的帳號、姓名、版本和時間，主任看得到。','wr-note'),msg);
+  };
+  draw(mine);
+}
+// 主管端：opts { versions:[{id,label,date,live}], people:[{userId,uid,name}], load(版本id) → 紀錄[] }
+export function renderReadList(host,{versions,people,load}){
+  const box=el('details','','wr-card wr-reads'),sum=el('summary'),body=el('div');
+  box.append(sum,body);host.replaceChildren(box);
+  let current=versions.find(v=>v.live)||versions[0],turn=0;
+  const list=(title,rows,empty)=>{
+    const ul=el('ul','','wr-readers');
+    for(const r of rows){const li=el('li');li.append(el('span',r.name+'（'+r.userId+'）'));if(r.at)li.append(el('span',stampLabel(r.at,true),'wr-count'));ul.append(li);}
+    return [el('h3',title+' '+rows.length+' 人','wr-group'),rows.length?ul:note(empty)];
+  };
+  async function draw(){
+    const my=++turn,v=current;sum.replaceChildren(el('strong','誰看過了'),el('span','讀取中…','wr-count'));
+    const pick=el('select','','select-input');pick.setAttribute('aria-label','選擇要看確認紀錄的版本');
+    pick.append(...versions.map(x=>new Option(x.label+'（'+dateLabel(x.date)+'）'+(x.live?'・老師看到的版本':''),x.id)));pick.value=v.id;
+    pick.addEventListener('change',()=>{current=versions.find(x=>x.id===pick.value);draw();});
+    const again=btn('重新整理');again.addEventListener('click',()=>draw());
+    const tools=el('div','','wr-row');tools.append(pick,again);body.replaceChildren(tools);
+    let reads;
+    try{reads=await load(v.id);}
+    catch(e){if(my!==turn)return;sum.lastChild.textContent='讀不到';body.append(note(e?.code==='permission-denied'?'資料庫權限還沒開通，發布新的 Firestore 規則後才有紀錄。':'讀取失敗，請檢查網路後重試。'));return;}
+    if(my!==turn)return;
+    const done=[...reads].sort((a,b)=>readTime(a.at)-readTime(b.at)),waiting=people.filter(p=>p.userId!==OWNER_ID&&!reads.some(r=>sameReader(r,p))).sort((a,b)=>a.userId.localeCompare(b.userId));
+    sum.lastChild.textContent=v.label+'：看過 '+done.length+' 人，還沒 '+waiting.length+' 人';
+    if(!v.live)body.append(note('這是舊版本。「還沒確認」是現在的老師裡，沒有這一版紀錄的人。'));
+    body.append(...list('還沒確認',waiting,'都確認了。'),...list('已確認',done,'還沒有人確認。'));
+  }
+  draw();
+}
+
 // ── 載入 ──
 const metaRef=db=>doc(db,'workRulesMeta','current');
 async function readLive(db){
@@ -414,7 +466,31 @@ function failText(e){
 }
 export function clearWorkRules(root){if(root){mounts.delete(root);root.replaceChildren();}}
 
-export async function renderTeacherRules(root,{db,user,active}){
+// 看過確認：每位老師每個版本一筆，時間由伺服器記
+const readsOf=(db,versionId)=>collection(db,'workRules',versionId,'reads');
+const wasRenewed=meta=>(meta.history||[]).some(h=>h.versionId&&h.versionId!==meta.versionId);
+async function myRead(db,user,versionId){
+  const s=await getDocsFromServer(query(readsOf(db,versionId),where('userId','==',user.id)));
+  return s.docs.map(d=>d.data()).find(r=>sameReader(r,{userId:user.id,uid:user.uid,name:user.name}))||null;
+}
+async function confirmRead(db,user,meta){
+  let failed;
+  try{await setDoc(doc(db,'workRules',meta.versionId,'reads',user.uid),{versionId:meta.versionId,label:meta.label,uid:user.uid,userId:user.id,name:user.name,at:serverTimestamp()});}
+  catch(e){failed=e;}   // 可能已在別的裝置按過，先看有沒有紀錄
+  const saved=await myRead(db,user,meta.versionId).catch(e=>{throw failed||e;});
+  if(!saved)throw failed||new Error('請重新整理再試。');
+  return saved;
+}
+// 登入後的提醒：已開放、自己還沒確認 → { label, renewed }；其他情況（含規則還沒發布）→ null
+export async function pendingRead(db,user){
+  try{
+    const m=await getDocFromServer(metaRef(db)),meta=m.exists()?m.data():null;
+    if(!meta?.versionId||await myRead(db,user,meta.versionId))return null;
+    return {label:meta.label,renewed:wasRenewed(meta)};
+  }catch{return null;}
+}
+
+export async function renderTeacherRules(root,{db,user,active,onRead}){
   const ticket={};mounts.set(root,ticket);
   const alive=()=>mounts.get(root)===ticket&&active();
   const body=el('div'),panel=el('section','','wr-panel');
@@ -423,10 +499,15 @@ export async function renderTeacherRules(root,{db,user,active}){
   try{
     const live=await readLive(db);if(!alive())return;
     if(!live){body.replaceChildren(note('工作規則還沒開放，請先問主任。'));return;}
-    renderViewer(body,live.data,{userKey:user.uid||user.id,version:live.meta});
+    const ask=el('div'),view=el('div');body.replaceChildren(ask,view);
+    renderViewer(view,live.data,{userKey:user.uid||user.id,version:live.meta});
+    try{
+      const mine=await myRead(db,user,live.meta.versionId);if(!alive())return;
+      renderReadBox(ask,{label:live.meta.label,mine,renewed:wasRenewed(live.meta),confirm:async()=>{const r=await confirmRead(db,user,live.meta);onRead?.();return r;}});
+    }catch(e){if(alive())ask.replaceChildren(note(e?.code==='permission-denied'?'確認功能還沒開通。':'讀不到你的確認紀錄，請檢查網路後重新整理。'));}
   }catch(e){
     if(!alive())return;
-    const retry=btn('重試');retry.addEventListener('click',()=>renderTeacherRules(root,{db,user,active}));
+    const retry=btn('重試');retry.addEventListener('click',()=>renderTeacherRules(root,{db,user,active,onRead}));
     body.replaceChildren(note(failText(e)),retry);
   }
 }
@@ -438,8 +519,8 @@ export async function renderAdminRules(root,{db,user,active,openId}){
   isEditing.delete(root);
   const ticket={};mounts.set(root,ticket);
   const alive=()=>mounts.get(root)===ticket&&active();
-  const panel=el('section','','wr-panel'),manage=el('div','','wr-manage'),feedback=note(),preview=el('div');
-  panel.append(el('h2','📖 工作規則與常見問答','wr-title'),manage,feedback,preview);root.replaceChildren(panel);
+  const panel=el('section','','wr-panel'),manage=el('div','','wr-manage'),feedback=note(),readers=el('div'),preview=el('div');
+  panel.append(el('h2','📖 工作規則與常見問答','wr-title'),manage,feedback,readers,preview);root.replaceChildren(panel);
   const viewState={};
   let versions=[],meta=null,shown=null,busy=false;
   const reload=id=>renderAdminRules(root,{db,user,active,openId:id||shown?.id||' '});
@@ -524,9 +605,9 @@ export async function renderAdminRules(root,{db,user,active,openId}){
       const current=await tx.get(metaRef(db)),draft=await tx.get(doc(db,'workRules',v.id));
       if(!draft.exists())throw new Error('這個版本已經被刪除，請重新整理。');
       const d=draft.data();parseRules(d.content);
-      const now=Date.now(),entry={label:d.label,date:d.date,publishedAt:now};
+      const now=Date.now(),entry={versionId:v.id,label:d.label,date:d.date,publishedAt:now};
       const history=[...(current.exists()?current.data().history||[]:[]),entry].slice(-100);
-      tx.set(metaRef(db),{versionId:v.id,...entry,history});
+      tx.set(metaRef(db),{...entry,history});
       tx.update(doc(db,'workRules',v.id),{publishedAt:now});
     }),()=>{shown=v;reload();});
   }
@@ -637,4 +718,13 @@ export async function renderAdminRules(root,{db,user,active,openId}){
   }
   shown=versions.find(v=>v.id===openId)||versions.find(isLive)||versions[0]||null;
   drawManage();drawPreview();
+  const opened=versions.filter(v=>v.publishedAt);
+  if(opened.length){
+    try{
+      const t=await getDocsFromServer(collection(db,'teachers'));if(!alive())return;
+      renderReadList(readers,{versions:opened.map(v=>({id:v.id,label:v.label,date:v.date,live:isLive(v)})),
+        people:t.docs.map(d=>({uid:d.id,userId:d.data().userId||'',name:d.data().name||''})).filter(p=>p.userId),
+        load:async id=>(await getDocsFromServer(readsOf(db,id))).docs.map(d=>d.data())});
+    }catch{if(alive())readers.replaceChildren(note('讀不到老師名單，請重新整理。'));}
+  }
 }

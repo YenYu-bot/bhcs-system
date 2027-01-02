@@ -646,10 +646,18 @@ service cloud.firestore {
           && journalDateKey(d.makeupDate) && journalDateValue(d.makeupDate) >= journalDateValue(d.date)
           && wasAbsent(d);
       }
+      // 老師確認補完課：補課日已到，日期和原缺課紀錄都不變；確認後不能再改
+      function validMakeupDone(before, after) {
+        return before.status == 'registered' && after.status == 'done'
+          && after.diff(before).affectedKeys().hasOnly(['status','doneAt','updatedBy','updatedAt'])
+          && after.doneAt == request.time && after.updatedAt == request.time && canCloseHomework(classId,after.updatedBy)
+          && journalDateValue(before.makeupDate) <= journalTaipeiToday();
+      }
       allow get, list: if canSeeHomework(classId);
       allow create: if validMakeupRegistration(request.resource.data);
-      allow update: if resource.data.status == 'registered' && validMakeupRegistration(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['makeupDate','updatedBy','updatedAt']);
+      allow update: if (resource.data.status == 'registered' && validMakeupRegistration(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['makeupDate','updatedBy','updatedAt']))
+        || validMakeupDone(resource.data, request.resource.data);
       allow delete: if false;
     }
 
@@ -763,7 +771,7 @@ service cloud.firestore {
 
     // 網頁用來確認「這份規則已經發布」：讀得到就代表支援該功能，還沒發布時畫面不顯示新按鈕。
     match /ruleFeatures/{key} {
-      allow get: if isStaff() && key in ['assignment-tracking'];
+      allow get: if isStaff() && key in ['assignment-tracking', 'makeup-done'];
       allow list, write: if false;
     }
 
@@ -879,6 +887,20 @@ service cloud.firestore {
         && (resource.data.publishedAt == 0
           || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['publishedAt']));
       allow delete: if isAdmin() && resource.data.publishedAt == 0;
+    }
+    // 老師按「我已看過」：只能替自己、替目前開放的版本記一筆，時間由伺服器記；誰都不能改或刪。
+    match /workRules/{version}/reads/{uid} {
+      allow read: if isAdmin() || (isTeacher() && resource.data.userId == me());
+      allow create: if isTeacher() && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['versionId','label','uid','userId','name','at'])
+        && request.resource.data.versionId == version
+        && request.resource.data.uid == uid
+        && request.resource.data.userId == me()
+        && request.resource.data.name == get(/databases/$(db)/documents/teachers/$(uid)).data.name
+        && request.resource.data.at == request.time
+        && get(/databases/$(db)/documents/workRulesMeta/current).data.versionId == version
+        && get(/databases/$(db)/documents/workRulesMeta/current).data.label == request.resource.data.label;
+      allow update, delete: if false;
     }
     match /workRulesMeta/{id} { allow get: if isStaff(); allow write: if isAdmin(); }
 

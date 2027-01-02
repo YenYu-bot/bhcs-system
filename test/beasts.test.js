@@ -11,6 +11,13 @@ const { launch } = require('./helpers'); const { eq, ok, includes } = require('.
     window.__store.logins = { t1: { authEmail: 't1@bhcs.local', uid: 'uidT' } };
     window.__store.classes = { c1: { teacherId: 't1', name: '國一英文', students: ['甲', '乙', '丙'] }, c2: { teacherId: 't2', name: '國一數學', students: ['甲'] } };
   });
+  // 入口在百宏官網：靈獸頁不需要先經過教室日誌，頁內連結回官網，教室日誌不放靈獸連結
+  ok(await visible('#loginPage'), 'beasts.html opens its own login');
+  const SITE = 'https://www.bhcs.com.tw/jiaoshi.html';
+  eq(await page.locator('#loginPage .login-foot a').getAttribute('href'), SITE, 'login page links back to the website');
+  eq(await page.locator('#appPage .header a').getAttribute('href'), SITE, 'header links back to the website');
+  eq(await page.locator('a[href^="index.html"]').count(), 0, 'no link into the journal');
+  ok(!/href="beasts\.html/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8')), 'journal has no beasts entry');
   const login = async (u, p) => { await page.fill('#loginUser', u); await page.fill('#loginPass', p); await page.click('#loginPage button:has-text("登入")'); await wait(500); };
   await login('t1', 'teach123');
   ok(await visible('#appPage'), 'teacher logged in');

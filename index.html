@@ -13,8 +13,8 @@
 <link rel="stylesheet" href="css/student-dashboard.css?v=202612150815">
 <link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
 <link rel="stylesheet" href="css/admin-todo.css?v=20261227-admin-filing">
-<link rel="stylesheet" href="css/learning-assignments.css?v=202701020040">
-<link rel="stylesheet" href="css/work-rules.css?v=20270102-work-rules-2">
+<link rel="stylesheet" href="css/learning-assignments.css?v=202701020230">
+<link rel="stylesheet" href="css/work-rules.css?v=20270102-work-rules-3">
 <link rel="stylesheet" href="css/journal-workspace.css?v=20261215-leave-tile">
 </head>
 <body>
@@ -96,7 +96,6 @@
     <div style="display:flex;align-items:center;gap:8px;">
       <span class="badge badge-teal" id="teacherBadge">老師</span>
       <button class="btn btn-ghost btn-sm" title="重新載入資料" onclick="teacherRefresh()">🔄</button>
-      <a class="btn btn-ghost btn-sm" href="beasts.html" style="text-decoration:none">🐉 靈獸</a>
       <button class="btn btn-ghost btn-sm" onclick="changeMyPassword()">🔑 改密碼</button>
       <button class="btn btn-ghost btn-sm" onclick="logout()">登出</button>
     </div>
@@ -121,6 +120,10 @@
         <p id="teacherAssignmentNoticeHint" class="la-note"></p>
       </div>
       <button type="button" id="teacherAssignmentNoticeOpen" class="btn btn-teal btn-sm">查看交辦</button>
+    </aside>
+    <aside id="teacherRulesNotice" class="card la-notice" aria-label="工作規則提醒" hidden>
+      <div><strong id="teacherRulesNoticeText" role="status"></strong></div>
+      <button type="button" id="teacherRulesNoticeOpen" class="btn btn-teal btn-sm">看工作規則</button>
     </aside>
     <aside id="teacherHomeworkNotice" class="card la-notice" aria-label="主管作業提醒" hidden>
       <div><strong id="teacherHomeworkNoticeText" role="status"></strong>
@@ -201,6 +204,7 @@
           <a class="workspace-task workspace-task-leave" id="todayLeaveEntry" href="https://bhcs-leave.web.app/" target="_blank" rel="noopener noreferrer" aria-label="請假：送假單、看進度（另開分頁）"><strong>📅 請假</strong><span>送假單、看進度</span></a>
         </div>
       </section>
+      <div id="teacherStaffLeave"></div>
       <div id="teacherEnvironment" class="ec-home"></div>
       <div class="card">
         <div class="card-title">選擇班級</div>
@@ -393,8 +397,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20270102-work-rules-2"></script>
-<script type="module" src="js/contacts.js?v=20270102-work-rules-2"></script>
+<script type="module" src="js/app.js?v=20270102-work-rules-3"></script>
+<script type="module" src="js/contacts.js?v=20270102-work-rules-3"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -532,7 +536,6 @@
     <div style="display:flex;align-items:center;gap:8px;">
       <span class="admin-badge">主管</span>
       <button class="btn btn-ghost btn-sm" onclick="changeMyPassword()">🔑 改密碼</button>
-      <a class="btn btn-ghost btn-sm" href="beasts.html" style="text-decoration:none">🐉 靈獸</a>
       <button class="btn btn-ghost btn-sm" onclick="adminRefresh()">🔄 更新</button>
       <button class="btn btn-ghost btn-sm" onclick="logout()">登出</button>
     </div>
@@ -719,6 +722,7 @@
     <!-- OVERVIEW -->
     <div id="admin-tab-overview" class="workspace-panel">
       <div id="adminTodo"></div>
+      <div id="adminStaffLeave"></div>
       <details class="ec-home ec-admin-home" id="adminEnvironmentPanel">
         <summary>教師環境整潔</summary><div id="adminEnvironment"></div>
       </details>
@@ -745,6 +749,7 @@
     <!-- STATS -->
     <div id="admin-tab-rules" class="workspace-panel" style="display:none;"><div id="adminWorkRules"></div></div>
     <div id="admin-tab-stats" class="workspace-panel" style="display:none;">
+      <div id="adminMonthlyReview"></div>
       <div id="statsList"></div>
     </div>
 
@@ -1119,6 +1124,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20270102-work-rules-2"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20270102-work-rules-3"></script>
 </body>
 </html>

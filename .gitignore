@@ -3,3 +3,4 @@ test/fixtures/*.pdf
 node_modules/
 package-lock.json
 assets/beasts-src/
+firestore-debug.log

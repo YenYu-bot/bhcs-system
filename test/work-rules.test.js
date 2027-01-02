@@ -20,7 +20,7 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       page.setDefaultTimeout(6000);
       await page.clock.setFixedTime(new Date('2030-01-05T04:00:00Z'));
       const fits=async what=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),what+' fits '+width);
-      await t.setupAdmin();await t.addTeacher('合成老師','rules_t');
+      await t.setupAdmin();await t.addTeacher('合成老師','rules_t');await t.addTeacher('合成乙','rules_u');await t.addTeacher('合成老闆','bhcst0001');
       const adminTab=page.locator('#adminPage [aria-controls=admin-tab-rules]'),A=page.locator('#adminWorkRules');
       await adminTab.click();await A.getByText('還沒有內容').waitFor();
       // 錯的檔案不會存
@@ -37,15 +37,24 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await fits('admin draft');
       await t.logout();
       // 草稿：老師看不到
+      const N=page.locator('#teacherRulesNotice');
       const openTeacher=async()=>{await t.login('rules_t','teach123');await t.revealTeacherMore();await page.click('#teacherRulesTab');};
       const T=page.locator('#teacherWorkRules');
-      await openTeacher();await T.getByText('工作規則還沒開放').waitFor();assert.equal(await T.getByText('合成').count(),0);
+      await openTeacher();await T.getByText('工作規則還沒開放').waitFor();assert.equal(await T.getByText('合成').count(),0);assert.ok(await N.isHidden());
       await t.logout();await t.login('admin','admin123');await adminTab.click();
       await A.getByRole('button',{name:'開放給老師'}).click();await A.getByText('以下是老師看到的畫面').waitFor();
       let s=await t.store();assert.equal(s.workRulesMeta.current.versionId,v1);assert.equal(s.workRulesMeta.current.history.length,1);
       assert.equal(await A.getByRole('button',{name:'編輯'}).count(),0);
       await t.logout();await openTeacher();
       await T.getByText('合成第一版・2030/1/2').waitFor();
+      // 看過確認：首頁有提醒，按了記一筆，重新打開還在
+      assert.ok((await N.innerText()).includes('「合成第一版」開放了'));
+      await T.getByText('看過「合成第一版」後，請按確認。').waitFor();await fits('read ask');
+      await T.getByRole('button',{name:'我已看過工作規則'}).click();await T.getByText('✓ 已在 2030/1/5 確認看過「合成第一版」').waitFor();assert.ok(await N.isHidden());
+      s=await t.store();const key='workRules/'+v1+'/reads',mine=Object.values(s[key]);assert.equal(mine.length,1);
+      assert.deepEqual({...mine[0],uid:0},{versionId:v1,label:'合成第一版',uid:0,userId:'rules_t',name:'合成老師',at:Date.parse('2030-01-05T04:00:00Z')});assert.equal(Object.keys(s[key])[0],mine[0].uid);
+      await page.evaluate(()=>{window.switchTab('journal',document.querySelector('#teacherQuickNav .tab'));window.switchTab('rules',document.getElementById('teacherRulesTab'));});
+      await T.getByText('✓ 已在 2030/1/5').waitFor();assert.equal(await T.getByRole('button',{name:'我已看過工作規則'}).count(),0);
       const press=name=>T.getByRole('button',{name,exact:true}).click();
       // 引導：職務會篩掉選項，走到結論後點條號看原文
       // 快速上手：選職務後才列出該看的項目，點了就到；收起來會記得
@@ -112,6 +121,9 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await t.logout();assert.equal(await T.locator('*').count(),0);
       // 主任改內容：另存草稿，老師看到的不變；開放後才換，舊版日期保留
       await t.login('admin','admin123');await adminTab.click();
+      // 誰看過了：老闆不列入還沒確認
+      const R=A.locator('.wr-reads');await R.getByText('合成第一版：看過 1 人，還沒 1 人').waitFor();await R.locator('summary').click();
+      assert.deepEqual(await R.locator('.wr-readers li').allInnerTexts().then(x=>x.map(s=>s.replace(/\s+/g,' '))),['合成乙（rules_u）','合成老師（rules_t） 2030/1/5 12:00']);await fits('readers');
       await A.getByRole('button',{name:'修改內容'}).click();await A.getByText('以下是草稿預覽').waitFor();
       await A.getByRole('button',{name:'常見問答',exact:true}).click();
       await A.locator('[data-faq=q1] summary').click();await A.locator('[data-faq=q1]').getByRole('button',{name:'編輯'}).click();
@@ -141,8 +153,13 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await A.getByRole('button',{name:'儲存'}).click();await A.getByText('在別的地方改過了').waitFor();await A.getByRole('button',{name:'取消'}).click();
       await A.getByRole('button',{name:'開放給老師'}).click();await A.getByText('以下是老師看到的畫面').waitFor();
       await t.logout();await openTeacher();
+      // 換新版：提醒重新確認，舊紀錄還在
+      assert.ok((await N.innerText()).includes('已換成「合成第二版」'));await T.getByText('工作規則已換成「合成第二版」，看過後請再確認一次。').waitFor();
+      await page.evaluate(()=>window.switchTab('journal',document.querySelector('#teacherQuickNav .tab')));await N.getByRole('button',{name:'看工作規則'}).click();
       await T.getByText('合成第二版・2030/2/1').click();await T.getByText('合成第一版（2030/1/2）').waitFor();
       await t.logout();await t.login('admin','admin123');await adminTab.click();
+      await R.getByText('合成第二版：看過 0 人，還沒 2 人').waitFor();await R.locator('summary').click();await R.getByLabel('選擇要看確認紀錄的版本').selectOption(v1);
+      await R.getByText('合成第一版：看過 1 人，還沒 1 人').waitFor();await R.getByText('這是舊版本').waitFor();
       await A.getByRole('button',{name:'先不給老師看'}).click();await A.getByText('老師現在還看不到').waitFor();
       await t.logout();await openTeacher();await T.getByText('工作規則還沒開放').waitFor();
       t.log('work-rules.test OK '+width);

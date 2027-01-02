@@ -48,7 +48,7 @@
 
 ## 百宏靈獸（課堂加分 × 本命靈獸）
 
-`beasts.html`（老師／主管）＋ `beast.html?t=<token>`（學生 QR，無登入、唯讀）。同一個 Firebase 專案、同一組老師帳號、同一份 `classes` 名單。設定文件（規則與數值）：<https://claude.ai/artifact/DvcTpCWrMjF71RCzrwxoVy>。
+`beasts.html`（老師／主管）＋ `beast.html?t=<token>`（學生 QR，無登入、唯讀）。老師入口在百宏官網的教師專區（<https://www.bhcs.com.tw/jiaoshi.html>），教室日誌不放入口；網址和登入帳號不變。同一個 Firebase 專案、同一組老師帳號、同一份 `classes` 名單。設定文件（規則與數值）：<https://claude.ai/artifact/DvcTpCWrMjF71RCzrwxoVy>。
 
 | 檔案 | 內容 |
 |---|---|
@@ -160,6 +160,7 @@ node test/contacts-admin.test.js                          # 單一檔
 
 - **內容不在程式庫裡。** 這個 repo 是公開的；條文、問答、引導只存 Firestore，測試一律用合成條文。請勿把真正的內容寫進程式、測試、PR 或 commit。
 - `workRules/{id}`：一份文件一個版本，`content` 是 JSON 字串（`sections`／`faqs`／`guides`／`checks`，加上選填的 `start`＝快速上手依職務列出的項目，格式檢查在 `js/work-rules.mjs` 的 `parseRules`）。`workRulesMeta/current`：目前開放的版本與歷次開放日期。
+- `workRules/{版本}/reads/{老師 uid}`：老師按「我已看過工作規則」的紀錄（版本、帳號、姓名、伺服器時間），每人每版一筆，不能改或刪；換新版後會提醒重新確認。主管在「誰看過了」依版本看名單；老闆帳號不列入還沒確認的名單。
 - 權限：老師只讀得到已開放的那一版；草稿與舊版限主管。開放過的版本不能再改內容或刪除，「修改內容」會另存草稿，按「開放給老師」才換版。
 - 主管操作：管理 → 工作規則 →「匯入內容檔」→ 檢查預覽 →「開放給老師」。「下載備份」可取回 JSON。
 - 上線：發布本專案的 `firestore.rules`（新增上述兩段），無需索引。未發布前頁面會顯示權限還沒開通，不影響其他功能。

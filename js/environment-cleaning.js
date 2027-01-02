@@ -1,6 +1,7 @@
 // 分工是主管設定；教師只能寫自己的逐日完成紀錄。
 import { collection, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
-import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=202701020040';
+import { staffLeaveRef } from './staff-leave.mjs?v=202701020230';
+import { HOLIDAYS, addWorkdays, lookback, offReason, readOffDays, shiftDay } from './off-days.mjs?v=202701020230';
 
 const MAX_AREAS=6;
 const CLEANING_EXEMPT=new Set(['admin','bhcst0001','bhcst0011','bhcst0012','bhcst0013']);
@@ -31,6 +32,10 @@ function cleanState(areas,day,today,history,createdAt,days,id){
 }
 const offText={closed:'今天是主任標示的不計入日期，不催掃。若已打掃，仍可登記。',leave:'你今天請假，不計入清掃期限。',holiday:'今天是國定假日，不計入清掃期限，不催掃。若已打掃，仍可登記。'};
 const offConfig=db=>doc(db,'scheduleConfig','cleaningDays');
+async function loadOffDays(db){
+  const [set,leave]=await Promise.all([getDocFromServer(offConfig(db)),getDocFromServer(staffLeaveRef(db)).catch(()=>null)]);
+  return readOffDays(set.data(),leave?.data());
+}
 export function schoolDate(date=new Date()){
   const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date).map(x=>[x.type,x.value]));
   return p.year+'-'+p.month+'-'+p.day;
@@ -74,6 +79,26 @@ function context(root,o,admin){
   root.classList.add('ec-grid');root.replaceChildren();
   return alive;
 }
+// 考核彙整用：某段期間每個人的打掃完成天數和逾期天數；facts 是 monthly-review.mjs 的計算
+export async function readCleaningMonth(db,{from,to,teachers,facts}){
+  const plan=await loadOffDays(db), staff=teachers.filter(t=>needsCleaning(t.userId));
+  let first=from;for(const t of staff){const d=lookback(plan,from,t.userId).at(-1);if(d<first)first=d;}
+  const days=[];for(let d=first;d<=to;d=shiftDay(d,1))days.push(d);
+  const done=new Map(staff.map(t=>[t.userId,new Set()]));
+  await Promise.all(days.map(async day=>{
+    for(const row of (await getDocsFromServer(collection(db,'environmentDays',day,'teachers'))).docs){
+      if(!done.has(row.id))continue;
+      const r=recordData(row.data());
+      if(finished(r,r.a))done.get(row.id).add(day);
+    }
+  }));
+  const out=new Map();
+  for(const t of staff){
+    const made=millis(t.createdAt), since=[CLEANING_BASELINE,made>0?schoolDate(new Date(made)):''].sort().at(-1);
+    const x=facts(done.get(t.userId),{from,to,plan,id:t.userId,since});if(x)out.set(t.userId,x);
+  }
+  return out;
+}
 export function resetEnvironmentCleaning(){
   clearTimeout(teacherTimer);
   for(const root of own.keys())root.replaceChildren();
@@ -103,9 +128,9 @@ export function renderTeacherEnvironment(root,o){
       const config=await getDocFromServer(assigned(db,id));
       if(!fresh())return;
       const areas=config.exists()?readAreas(config.data().areas):[];
-      const offDoc=await getDocFromServer(offConfig(db));
+      const plan=await loadOffDays(db);
       if(!fresh())return;
-      const plan=readOffDays(offDoc.data()), days=[day,...lookback(plan,day,id)];
+      const days=[day,...lookback(plan,day,id)];
       const docs=await Promise.all(days.map(date=>getDocFromServer(workDay(db,date,id))));
       if(!fresh())return;
       if(day!==schoolDate()){void load();return;}
@@ -207,9 +232,8 @@ export function renderAdminEnvironment(root,o){
     say(msg,'讀取完成狀態…');
     try{
       const today=day===schoolDate();
-      const offDoc=today?await getDocFromServer(offConfig(db)):null;
+      const plan=today?await loadOffDays(db):readOffDays();
       if(!alive()||rev!==reportRev)return;
-      const plan=readOffDays(offDoc?.data());
       // 每位老師要往回看的天數不同（有人請假），取最長的一段
       const historyDays=today?[...roster.keys()].map(id=>lookback(plan,day,id)).reduce((a,b)=>b.length>a.length?b:a,lookback(plan,day,'')):[];
       const [records,assigns,...prior]=await Promise.all([
@@ -298,7 +322,7 @@ export function renderAdminEnvironment(root,o){
   };
   // 主任標示不計入的日期：全部人，或某位老師請假
   function offEditor(){
-    const box=card('不計入打掃期限的日期','週六、週日和國定假日已自動扣掉。補假、停班或某位老師請假，在這裡加日期。');
+    const box=card('不計入打掃期限的日期','週六、週日和國定假日已自動扣掉。請假系統核准的整天假也會扣掉。補假、停班或其他情形，在這裡加日期。');
     const from=node('input',undefined,'field-input'),to=node('input',undefined,'field-input'),who=node('select',undefined,'select-input');
     from.type=to.type='date';
     who.append(new Option('全部的人',''),...[...roster].map(([id,name])=>new Option(name+' 請假',id)));
