@@ -746,8 +746,10 @@ service cloud.firestore {
         && (a.size() <= 10 || (a.size() >= 20 ? validTaskPhoto1(a) : validTaskPhotoRange(a, a.size(), 10)))
         && (a.size() <= 20 || (a.size() == 30 ? validTaskPhoto2(a) : validTaskPhotoRange(a, a.size(), 20)));
     }
+    // 繳交名單和照片有學生姓名與作業：只有上傳的老師本人和主管能讀（存檔前會先讀自己那一筆是否存在）
     match /taskSubs/{id} {
-      allow read: if isStaff();
+      allow get: if isAdmin() || (isTeacher() && (resource == null || resource.data.teacherId == me()));
+      allow list: if isAdmin() || (isTeacher() && resource.data.teacherId == me());
       allow create: if validTaskSubPhotos(request.resource.data)
                       && (isAdmin() || (isTeacher() && request.resource.data.teacherId == me()
                         && request.resource.data.get('status', '') == 'submitted'));
@@ -760,7 +762,8 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
     match /taskPhotos/{id} {
-      allow read: if isStaff();
+      allow get: if isAdmin() || (isTeacher() && (resource == null || resource.data.teacherId == me()));
+      allow list: if isAdmin() || (isTeacher() && resource.data.teacherId == me());
       allow create: if validTaskPhotoData(request.resource.data)
                       && (isAdmin() || (isTeacher() && request.resource.data.teacherId == me()));
       allow update: if isAdmin()

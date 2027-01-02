@@ -1,7 +1,7 @@
 // 抽查照片 Firestore 規則測試：taskPhotos 僅接受 data:image/(jpeg|png|webp);base64；taskSubs.photos 僅接受 {kind:'doc', id} 並拒絕 kind:'url' 與 javascript:
 const fs = require('node:fs');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, updateDoc, writeBatch } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch } = require('firebase/firestore');
 
 (async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw Error('Use only the Firestore emulator.');
@@ -80,6 +80,35 @@ const { doc, setDoc, updateDoc, writeBatch } = require('firebase/firestore');
     await assertSucceeds(save(admin, full, 'students1__2027-02__c1__t1'));
     await assertFails(save(t2, list, 'students1__2027-01__c1__t1'));
     await assertFails(save(t2, list, 'students1__2027-01__c1__t2', 'stu_3'));
+
+    // 讀取：上傳的老師和主管可以，其他老師不行；老師的查詢要限定自己
+    const key = 'students1__2027-01__c1__t1';
+    for (const db of [t1, admin]) { await assertSucceeds(getDoc(doc(db, 'taskSubs', key))); await assertSucceeds(getDoc(doc(db, 'taskPhotos', 'stu_1'))); }
+    for (const db of [t2, guest]) { await assertFails(getDoc(doc(db, 'taskSubs', key))); await assertFails(getDoc(doc(db, 'taskPhotos', 'stu_1'))); }
+    await assertSucceeds(getDoc(doc(t2, 'taskSubs', 'not_yet')));
+    for (const name of ['taskSubs', 'taskPhotos']) {
+      await assertSucceeds(getDocs(query(collection(t1, name), where('taskId', '==', 'students1'), where('teacherId', '==', 't1'))));
+      await assertSucceeds(getDocs(collection(admin, name)));
+      await assertFails(getDocs(query(collection(t2, name), where('taskId', '==', 'students1'))));
+    }
+
+    // 共同授課與換老師：同一班、同一任務的兩位老師各讀各的；接手的老師交自己的，離開的老師仍讀得到自己交過的
+    const both = { ...list, taskId: 'shared1', checks: [], roster: [] };
+    for (const [db, id] of [[t1, 't1'], [t2, 't2']]) {
+      await assertSucceeds(setDoc(doc(db, 'taskPhotos', 'shared_' + id), { taskId: 'shared1', teacherId: id, classId: 'c1', data: validJpeg, createdAt: 1 }));
+      await assertSucceeds(setDoc(doc(db, 'taskSubs', 'shared1__2027-01__c1__' + id), { ...both, teacherId: id, photos: [{ kind: 'doc', id: 'shared_' + id }] }));
+    }
+    await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'classes', 'c1'), { name: '合成一班', teacherId: 't2', students: [], members: [], memberIds: [] }));
+    for (const [db, id] of [[t1, 't1'], [t2, 't2']]) {
+      // 主管交辦頁與登入提醒用的查詢：只帶自己的 teacherId
+      const subs = await assertSucceeds(getDocs(query(collection(db, 'taskSubs'), where('teacherId', '==', id))));
+      if (subs.docs.some(d => d.data().teacherId !== id) || !subs.docs.some(d => d.id === 'shared1__2027-01__c1__' + id)) throw Error('老師查詢結果不對：' + id);
+      const photos = await assertSucceeds(getDocs(query(collection(db, 'taskPhotos'), where('taskId', '==', 'shared1'), where('teacherId', '==', id))));
+      if (photos.docs.map(d => d.id).join() !== 'shared_' + id) throw Error('老師照片查詢結果不對：' + id);
+      await assertSucceeds(updateDoc(doc(db, 'taskSubs', 'shared1__2027-01__c1__' + id), { note: '合成備註', status: 'submitted', updatedAt: 30 }));
+    }
+    await assertFails(getDoc(doc(t2, 'taskPhotos', 'shared_t1')));
+    await assertFails(getDocs(collection(t1, 'taskSubs')));
 
     // 4. taskSubs：kind:'url'（含 javascript: 與 https:）、夾帶多餘欄位、非法 id、超過 30 張、深層索引非法項一律拒絕
     await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_url_js'),  { ...baseSub, photos: [{ kind: 'url', url: 'javascript:alert(1)' }] }));
