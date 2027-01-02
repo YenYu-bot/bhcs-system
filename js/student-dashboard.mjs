@@ -1,4 +1,4 @@
-import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20261218-homework-direct';
+import {renderHomeworkPhotoClose} from './homework-followup.mjs?v=20270102-student-photos';
 import {STREAK_STEP} from './quiz-streak.mjs?v=202701020230';
 import {followupStatus, followupCloseBlock} from './followup-plan.mjs?v=202612150815';
 import {renderFollowupPlanEditor, renderTutoringPhotoClose} from './followup-plan-ui.mjs?v=202612150815';

@@ -43,6 +43,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   assert.match(text,/🔁 定期工作逾期（2 件）\n　「盤點耗材」1 月：合成甲、主任\n　「盤點耗材」12 月：主任/);
   assert.doesNotMatch(text,/已結束|已送出|沒期限|今天到期/);
   assert.match(report('2027-02-20'),/截止 2027-02-10[\s\S]*截止 2027-01-10/,'missed months stay in the report');
+  // 每位學生各一格：交齊、沒交齊、補查日已過、後來才加入的班
+  rows.tasks=[{_id:'s',title:'每月講義檢查',status:'open',proof:'students',repeat:'monthly',dueDay:10,startPeriod:'2026-12',dueDate:'',minPhotos:1,
+    targets:[target('a','c1'),target('b','c2'),{...target('b','c3'),since:'2027-01'},target('a','c4')]}];
+  const list=(teacherId,classId,period,complete,checks)=>sub('s',teacherId,classId,complete?1:0,{period,complete,checks,roster:checks.map(c=>c.student)});
+  const ok={student:'合成生甲',photos:['p']}, late={student:'合成生乙',photos:[],reason:'沒帶',recheck:'2027-01-15'};
+  rows.taskSubs=[...['2026-12','2027-01'].flatMap(p=>[list('a','c1',p,true,[ok]),list('b','c2',p,p==='2026-12',[ok])]),list('a','c4','2026-12',true,[ok]),list('a','c4','2027-01',true,[ok,late])];
+  assert.match(report('2027-01-20'),/作業抽查逾期未交齊（1 件）\n　「每月講義檢查」（截止 2027-01-10）未交齊 3 個：合成乙·合成c2、合成乙·合成c3、合成甲·合成c4/);
+  assert.match(report('2027-01-15'),/未交齊 2 個：合成乙·合成c2、合成乙·合成c3/,'the recheck day itself is not late');
   rows.learningAssignments=Array.from({length:20},(_,i)=>({title:'第'+i,teacherId:'a',status:'assigned',dueDate:'2027-01-01'}));
   assert.match(report('2027-01-20'),/交辦逾期（20 件）[\s\S]*另有 5 件/);
   console.log('• test OK: nightly overdue report matches website periods');
