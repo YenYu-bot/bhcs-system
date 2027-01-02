@@ -27,6 +27,7 @@ import { renderStaffLeave } from './staff-leave.mjs?v=202701020230';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
 import { renderStudentPhotosAdmin, renderStudentPhotosTeacher, clearStudentPhotos, studentUploadsPending, dueStudentTargets, openStudentPeriods, studentClassDone, studentPhotoIds } from './student-photos.mjs?v=20270102-student-photos';
 import { isMonthlyTask, isStudentTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, activePeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20270102-student-photos';
+import { renderTeacherRules, renderAdminRules, clearWorkRules, pendingRead } from './work-rules.mjs?v=20270102-work-rules-6';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -322,6 +323,7 @@ async function enterApp(user) {
     hideLoading();
     showPage('teacher');
     void refreshAssignmentNotice(currentUser);
+    void checkRulesNotice(currentUser);
     renderEnvironmentHome(false);
     document.getElementById('teacherBadge').textContent = t.name;
     if (t.mustChangePassword) { showForcePasswordModal(); }
@@ -382,6 +384,8 @@ window.logout = async function() {
   resetWeeklyQuiz(document.getElementById('adminWeeklyQuiz'));
   clearAdminTodo(document.getElementById('adminTodo'));
   clearMonthlyReview(document.getElementById('adminMonthlyReview'));
+  document.getElementById('teacherRulesNotice').hidden=true;
+  for(const id of ['teacherWorkRules','adminWorkRules'])clearWorkRules(document.getElementById(id));
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
   for(const id of ['teacherStaffLeave','adminStaffLeave'])document.getElementById(id).replaceChildren();
   clearStudentPhotos(document.getElementById('teacherStudentPhotos'));
@@ -389,7 +393,7 @@ window.logout = async function() {
   for(const id of ['teacherRoutineTasks','adminRoutineTasks'])clearRoutineTasks(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
-  if (['tab-quiz','tab-student-dashboard','tab-tasks','tab-report','tab-history'].some(id=>document.getElementById(id).style.display==='block')) {
+  if (['tab-quiz','tab-student-dashboard','tab-tasks','tab-report','tab-history','tab-rules'].some(id=>document.getElementById(id).style.display==='block')) {
     document.getElementById('journalForm').style.display='none';
     document.getElementById('journalClassSelect').value='';
     window.switchTab('journal',document.querySelector('#appPage .tabs .tab'));
@@ -650,7 +654,7 @@ window.switchTab = function(name, el) {
     resetWeeklyQuiz(document.getElementById('teacherWeeklyQuiz'));
   }
   if(name!=='student-dashboard')clearStudentDashboard(document.getElementById('teacherStudentDashboard'));
-  ['journal','classes','history','report','tasks','contacts','quiz','student-dashboard'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
+  ['journal','classes','history','report','tasks','contacts','quiz','student-dashboard','rules'].forEach(t => document.getElementById('tab-'+t).style.display = 'none');
   document.querySelectorAll('#appPage .tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-'+name).style.display = 'block';
   el.classList.add('active');
@@ -664,7 +668,23 @@ window.switchTab = function(name, el) {
   if (name === 'contacts') renderTeacherContacts();
   if (name === 'quiz') showTeacherQuiz();
   if (name === 'student-dashboard') showStudentDashboard();
+  if (name === 'rules') showWorkRules(false);
 };
+
+function showWorkRules(admin) {
+  const user=currentUser;
+  if(!user||!!user.isAdmin!==admin)return;
+  const root=document.getElementById(admin?'adminWorkRules':'teacherWorkRules');
+  (admin?renderAdminRules:renderTeacherRules)(root,{db,user,active:()=>currentUser===user,onRead:()=>{document.getElementById('teacherRulesNotice').hidden=true;}});
+}
+async function checkRulesNotice(user) {
+  const box=document.getElementById('teacherRulesNotice');
+  const wait=await pendingRead(db,user);
+  if(currentUser!==user)return;
+  box.hidden=!wait;if(!wait)return;
+  document.getElementById('teacherRulesNoticeText').textContent=wait.renewed?`工作規則已換成「${wait.label}」，看過後請再確認一次`:`工作規則「${wait.label}」開放了，看過後請按確認`;
+  document.getElementById('teacherRulesNoticeOpen').onclick=()=>{setTeacherMore(true);window.switchTab('rules',document.getElementById('teacherRulesTab'));};
+}
 
 function quizRef(classId,week) {
   return doc(db,'classes',classId,'weeklyQuizzes',week);
@@ -2337,6 +2357,7 @@ window.adminSwitchTab = function(name, el, contactSection) {
   if (name==='homework') renderHomeworkAdmin();
   if (name==='quiz') showAdminQuiz();
   if (name==='overview') showAdminTodo();
+  if (name==='rules') showWorkRules(true);
 };
 
 async function adminLoadAll() {

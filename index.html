@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="css/homework-followup.css?v=202612150815">
 <link rel="stylesheet" href="css/admin-todo.css?v=20261227-admin-filing">
 <link rel="stylesheet" href="css/learning-assignments.css?v=20270102-student-photos">
+<link rel="stylesheet" href="css/work-rules.css?v=20270102-work-rules-6">
 <link rel="stylesheet" href="css/journal-workspace.css?v=20261215-leave-tile">
 </head>
 <body>
@@ -109,6 +110,7 @@
       <button class="tab teacher-nav-secondary" id="teacherHistoryTab" onclick="switchTab('history',this)">📋 歷史記錄</button>
       <button class="tab teacher-nav-secondary" onclick="switchTab('report',this)">📊 報表</button>
       <button class="tab teacher-nav-secondary" id="teacherAssignmentsTab" onclick="switchTab('tasks',this)">📋 主管交辦</button>
+      <button class="tab teacher-nav-secondary" id="teacherRulesTab" onclick="switchTab('rules',this)">📖 工作規則</button>
       <button class="tab teacher-nav-primary" id="teacherContactsTab" onclick="switchTab('contacts',this)">📞 電訪表</button>
       <button type="button" class="btn btn-ghost" id="teacherMoreToggle" aria-expanded="false">更多</button>
     </nav>
@@ -118,6 +120,10 @@
         <p id="teacherAssignmentNoticeHint" class="la-note"></p>
       </div>
       <button type="button" id="teacherAssignmentNoticeOpen" class="btn btn-teal btn-sm">查看交辦</button>
+    </aside>
+    <aside id="teacherRulesNotice" class="card la-notice" aria-label="工作規則提醒" hidden>
+      <div><strong id="teacherRulesNoticeText" role="status"></strong></div>
+      <button type="button" id="teacherRulesNoticeOpen" class="btn btn-teal btn-sm">看工作規則</button>
     </aside>
     <aside id="teacherHomeworkNotice" class="card la-notice" aria-label="主管作業提醒" hidden>
       <div><strong id="teacherHomeworkNoticeText" role="status"></strong>
@@ -134,6 +140,7 @@
     <div id="tab-student-dashboard" class="workspace-panel" style="display:none"><div id="teacherStudentDashboard"></div></div>
 
     <div id="tab-quiz" class="workspace-panel" style="display:none"><div id="teacherWeeklyQuiz"></div></div>
+    <div id="tab-rules" class="workspace-panel" style="display:none"><div id="teacherWorkRules"></div></div>
 
     <!-- CONTACTS (teacher) -->
     <div id="tab-contacts" class="workspace-panel" style="display:none;">
@@ -391,8 +398,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20270102-line-pending"></script>
-<script type="module" src="js/contacts.js?v=20270102-line-pending"></script>
+<script type="module" src="js/app.js?v=20270102-work-rules-6"></script>
+<script type="module" src="js/contacts.js?v=20270102-work-rules-6"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -572,6 +579,7 @@
           <button type="button" class="tab" aria-controls="admin-tab-promote" onclick="adminSwitchTab('promote',this)"><span aria-hidden="true">🎓</span> 升班管理</button>
           <button type="button" class="tab" aria-controls="admin-tab-accounts" onclick="adminSwitchTab('accounts',this)"><span aria-hidden="true">⚙️</span> 帳號管理</button>
           <button type="button" class="tab" aria-controls="admin-tab-stats" onclick="adminSwitchTab('stats',this)"><span aria-hidden="true">📈</span> 老師統計</button>
+          <button type="button" class="tab" aria-controls="admin-tab-rules" onclick="adminSwitchTab('rules',this)"><span aria-hidden="true">📖</span> 工作規則</button>
         </div>
       </div>
     </nav>
@@ -740,6 +748,7 @@
     </div>
 
     <!-- STATS -->
+    <div id="admin-tab-rules" class="workspace-panel" style="display:none;"><div id="adminWorkRules"></div></div>
     <div id="admin-tab-stats" class="workspace-panel" style="display:none;">
       <div id="adminMonthlyReview"></div>
       <div id="statsList"></div>
@@ -1122,6 +1131,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20270102-line-pending"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20270102-work-rules-6"></script>
 </body>
 </html>
