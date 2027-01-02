@@ -1,7 +1,7 @@
 // 抽查照片 Firestore 規則測試：taskPhotos 僅接受 data:image/(jpeg|png|webp);base64；taskSubs.photos 僅接受 {kind:'doc', id} 並拒絕 kind:'url' 與 javascript:
 const fs = require('node:fs');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, updateDoc, writeBatch } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch } = require('firebase/firestore');
 
 (async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw Error('Use only the Firestore emulator.');
@@ -80,6 +80,17 @@ const { doc, setDoc, updateDoc, writeBatch } = require('firebase/firestore');
     await assertSucceeds(save(admin, full, 'students1__2027-02__c1__t1'));
     await assertFails(save(t2, list, 'students1__2027-01__c1__t1'));
     await assertFails(save(t2, list, 'students1__2027-01__c1__t2', 'stu_3'));
+
+    // 讀取：上傳的老師和主管可以，其他老師不行；老師的查詢要限定自己
+    const key = 'students1__2027-01__c1__t1';
+    for (const db of [t1, admin]) { await assertSucceeds(getDoc(doc(db, 'taskSubs', key))); await assertSucceeds(getDoc(doc(db, 'taskPhotos', 'stu_1'))); }
+    for (const db of [t2, guest]) { await assertFails(getDoc(doc(db, 'taskSubs', key))); await assertFails(getDoc(doc(db, 'taskPhotos', 'stu_1'))); }
+    await assertSucceeds(getDoc(doc(t2, 'taskSubs', 'not_yet')));
+    for (const name of ['taskSubs', 'taskPhotos']) {
+      await assertSucceeds(getDocs(query(collection(t1, name), where('taskId', '==', 'students1'), where('teacherId', '==', 't1'))));
+      await assertSucceeds(getDocs(collection(admin, name)));
+      await assertFails(getDocs(query(collection(t2, name), where('taskId', '==', 'students1'))));
+    }
 
     // 4. taskSubs：kind:'url'（含 javascript: 與 https:）、夾帶多餘欄位、非法 id、超過 30 張、深層索引非法項一律拒絕
     await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_url_js'),  { ...baseSub, photos: [{ kind: 'url', url: 'javascript:alert(1)' }] }));
