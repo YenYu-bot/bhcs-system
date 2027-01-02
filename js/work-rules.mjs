@@ -9,7 +9,7 @@ const FORMAT='bhcs-work-rules-1';
 const MAX_CONTENT=800000;
 const ROLES=[['care','安親班導師'],['office','行政人員'],['teach','授課老師'],['junior','國中部班導師'],['tutor','輔導老師']];
 const ROLE_NAME=Object.fromEntries(ROLES);
-const VIEWS=[['guide','遇到狀況'],['check','流程勾選'],['faq','常見問答'],['rules','規則全文']];
+const VIEWS=[['duty','工作職責'],['guide','遇到狀況'],['check','流程勾選'],['faq','常見問答'],['rules','規則全文']];
 const mounts=new WeakMap();
 let uid=0;
 
@@ -47,7 +47,10 @@ export function parseRules(raw){
   for(const c of checks)if(!text(c.id,40)||!text(c.title,80)||!ids.has(c.section)||!text(c.block,40)||!roles(c.roles)||c.items&&!(Array.isArray(c.items)&&c.items.length&&c.items.every(i=>text(i?.text,300))))bad('流程 '+(c.title||''));
   const start=d.start||{},known=(list,all)=>Array.isArray(list)&&list.every(id=>all.some(x=>x.id===id));
   for(const [r,v] of Object.entries(start))if(!(r in ROLE_NAME)||!known(v?.guides,guides)||!known(v.checks,checks)||!refs(v.sections))bad('快速上手 '+r);
-  return {sections:d.sections,faqs,guides,checks,start};
+  const duties=d.duties||{},dutyHints=d.dutyHints||[],own=x=>ids.has(x?.section)&&(x.block===undefined||text(x.block,40)),link=x=>(!x.guide||known([x.guide],guides))&&(!x.check||known([x.check],checks));
+  for(const [r,v] of Object.entries(duties))if(!(r in ROLE_NAME)||!Array.isArray(v)||!v.every(g=>text(g?.title,40)&&(Array.isArray(g.list)&&g.list.every(own)||Array.isArray(g.rows)&&g.rows.every(own)||ids.has(g.heads)||Array.isArray(g.items)&&g.items.every(i=>own(i)&&text(i.title,80)&&link(i)&&(!i.refs||refs(i.refs))))))bad('工作職責 '+r);
+  if(!Array.isArray(dutyHints)||!dutyHints.every(h=>text(h?.has,40)&&roles(h.roles)&&link(h)))bad('工作職責的連結');
+  return {sections:d.sections,faqs,guides,checks,start,duties,dutyHints};
 }
 
 // ── 條文標記轉成畫面（只認得條文用到的寫法；全部走 textContent，不產生 HTML）──
@@ -119,13 +122,56 @@ export function checklistItems(section,block){
   return [];
 }
 
+// ── 我的工作職責：從職務章節的清單和表格即時整理，條文改了就跟著改 ──
+// 一段＝粗體標籤後面的內容，到下一個粗體標籤為止；「- **標籤：** 內容」只取那一行
+function blockText(body,label){
+  const lines=body.split('\n'),head=l=>/^(?:- )?\*\*([^*]+?)：?\*\*\s*(.*)$/.exec(l),from=lines.findIndex(l=>head(l)?.[1]===label);
+  if(from<0)return '';
+  if(lines[from].startsWith('- '))return head(lines[from])[2];
+  let to=from+1;while(to<lines.length&&!lines[to].startsWith('**'))to++;
+  return [head(lines[from])[2],...lines.slice(from+1,to)].join('\n').trim();
+}
+const tableAt=lines=>lines.findIndex((l,i)=>isTable(lines,i));
+export function dutyGroups(data,role){
+  const byId=new Map(data.sections.map(s=>[s.id,s])),conf=data.duties?.[role]||[];
+  const seen=conf.flatMap(g=>(g.rows||[]).flatMap(r=>r.when||[]));
+  const hint=item=>{
+    const words=[item.words];
+    for(const h of data.dutyHints||[])if(forRole(h.roles,role)&&(h.exact?item.title===h.has:item.title.includes(h.has))){words.push(h.words);item.guide||=h.guide;item.check||=h.check;}
+    return {...item,words:words.filter(Boolean).join(' ')};
+  };
+  return conf.map(g=>{
+    const items=[],notes=[];
+    for(const src of g.list||[])for(const l of blockText(byId.get(src.section).body,src.block).split('\n')){
+      const m=l.match(/^\d+\.\s+(.*)$/);if(!m)continue;
+      const h=m[1].match(/^([^：。；，]{2,24}?(?:（[^）]*）)?)：(.+)$/);
+      items.push({title:h?h[1]:m[1].replace(/。$/,''),text:h?h[2]:'',refs:[src.section]});
+    }
+    for(const src of g.rows||[]){
+      const lines=byId.get(src.section).body.split('\n'),i=tableAt(lines);if(i<0)continue;
+      const t=readTable(lines,i);
+      for(const [when,title='',done=''] of t.rows)if(src.when?src.when.includes(when):!src.rest||!seen.includes(when))items.push({when,title,done:done==='—'?'':done,refs:[src.section]});
+      if(src.note){const after=lines.slice(t.next),end=after.findIndex(l=>l.startsWith('**'));notes.push(...lines.slice(0,i),...end<0?after:after.slice(0,end));}
+    }
+    if(g.heads)for(const l of byId.get(g.heads).body.split('\n')){
+      const m=l.match(/^\*\*([一二三四五六七八九十]+、[^*]+?)：\*\*/);
+      if(m)items.push({title:m[1],text:blockText(byId.get(g.heads).body,m[1]),refs:[g.heads]});
+    }
+    for(const it of g.items||[])items.push({...it,text:it.block?blockText(byId.get(it.section).body,it.block):byId.get(it.section).body,whole:!it.block,refs:it.refs||[it.section]});
+    return {title:g.title,note:notes.filter(l=>l.trim()).join('\n\n'),items:items.map(hint)};
+  }).filter(g=>g.items.length);
+}
+
 // ── 搜尋 ──
 const norm=s=>String(s).normalize('NFKC').toLowerCase().replace(/[\s*]/g,'');
 export function searchRules(data,query,role){
   const words=String(query).split(/[\s　]+/).map(norm).filter(Boolean);
   const hit=(...parts)=>{const t=norm(parts.join(' '));return words.every(w=>t.includes(w));};
-  if(!words.length)return {guides:[],faqs:[],sections:[]};
+  if(!words.length)return {duties:[],guides:[],faqs:[],sections:[]};
+  const duty=(role?[role]:Object.keys(data.duties||{})).flatMap(r=>dutyGroups(data,r).flatMap(g=>g.items.map(item=>({role:r,group:g.title,item}))));
+  const first=d=>Number(hit(d.item.title,d.item.words||''));
   return {
+    duties:duty.filter(({item:i})=>hit(i.when||'',i.title,i.words||'',i.whole?'':i.text||'')).sort((a,b)=>first(b)-first(a)),
     guides:data.guides.filter(g=>forRole(g.roles,role)&&hit(g.title,...Object.values(g.nodes).map(n=>n.ask?[n.ask,...n.options.map(o=>o.label)].join(' '):n.title))),
     faqs:data.faqs.filter(f=>forRole(f.roles,role)&&hit(f.q,f.a)).sort((a,b)=>Number(hit(b.q))-Number(hit(a.q))),
     sections:data.sections.filter(s=>forRole(s.roles,role)&&hit(s.title,s.body)).sort((a,b)=>Number(hit(b.title))-Number(hit(a.title)))
@@ -154,6 +200,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
   const quickKey='wr:quick:'+userKey;
   let quickOpen=load(quickKey,'open')!=='closed';
   const root=el('div','','wr-viewer');host.replaceChildren(root);
+  const hasDuties=Object.keys(data.duties||{}).length>0;
   const quick=el('section','','wr-quick'),roleBox=el('div','','wr-roles'),searchBox=el('div','','wr-search'),tabs=el('div','','wr-tabs'),body=el('div','','wr-body'),dialog=el('dialog','','wr-dialog');
   tabs.setAttribute('role','group');tabs.setAttribute('aria-label','工作規則分類');
   quick.setAttribute('aria-label','快速上手');
@@ -187,11 +234,15 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     quick.replaceChildren(toggle);
     if(!quickOpen){quick.after(roleBox);return;}
     const how=el('ol','','wr-how');
-    for(const s of ['選你的職務，只看和你有關的內容。','有事發生，點「遇到狀況」，照問題一步一步選。','想查規定，在搜尋框打關鍵字，例如「病假」，或看「常見問答」。','點條號看手冊原文。找不到答案，問主任。'])how.append(el('li',s));
+    for(const s of ['選你的職務，只看和你有關的內容。',...hasDuties?['先看「我的工作職責」，每天、每週、每月要做的事都在裡面。']:[],'有事發生，點「遇到狀況」，照問題一步一步選。','想查規定，在搜尋框打關鍵字，例如「病假」，或看「常見問答」。','點條號看手冊原文。找不到答案，問主任。'])how.append(el('li',s));
     quick.append(how,roleBox);
     const mine=role&&data.start[role];
     if(mine){
       quick.append(el('h3','你是'+ROLE_NAME[role]+'，先看這幾項','wr-group'));
+      if(data.duties[role]){
+        const n=dutyGroups(data,role).reduce((sum,g)=>sum+g.items.length,0),go=btn('','wr-btn wr-primary wr-duty-go');
+        go.append(el('strong','📋 我的工作職責'),el('span',n+' 項，每天到每學期'));go.addEventListener('click',()=>openDuties());quick.append(go);
+      }
       const group=(label,items,open)=>{
         if(!items.length)return;
         const row=el('div','','wr-quick-list');
@@ -200,11 +251,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
       };
       const pick=(ids,all)=>ids.map(id=>all.find(x=>x.id===id)).filter(Boolean);
       group('最常用的引導',pick(mine.guides,data.guides),openGuide);
-      group('流程和提醒',pick(mine.checks,data.checks),c=>{
-        view='check';guide=null;path=[];query=input.value='';keep();drawBody();
-        const box=body.querySelector('[data-check="'+CSS.escape(c.id)+'"]');if(!box)return;
-        box.open=true;box.scrollIntoView({block:'start'});box.querySelector('summary').focus({preventScroll:true});
-      });
+      group('流程和提醒',pick(mine.checks,data.checks),openCheck);
       group('重要條文',pick(mine.sections,data.sections),s=>openSection(s.id));
     }
     const done=btn('看完了，收起來');done.addEventListener('click',()=>set(false));quick.append(done);
@@ -213,6 +260,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
   let timer;input.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{query=input.value.trim();keep();drawBody();},150);});
   searchBox.append(input);
   for(const [key,name] of VIEWS){
+    if(key==='duty'&&!hasDuties)continue;
     const b=btn(name,'wr-tab');b.dataset.view=key;
     b.addEventListener('click',()=>{view=key;guide=null;path=[];query=input.value='';keep();drawBody();});tabs.append(b);
   }
@@ -251,6 +299,15 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     const node=body.querySelector('[data-section="'+CSS.escape(id)+'"]');
     for(let p=node;p&&p!==body;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
     node?.scrollIntoView({block:'start'});node?.querySelector('summary')?.focus({preventScroll:true});
+  }
+  function openCheck(c){
+    view='check';guide=null;path=[];query=input.value='';keep();drawBody();
+    const box=body.querySelector('[data-check="'+CSS.escape(c.id)+'"]');if(!box)return;
+    box.open=true;box.scrollIntoView({block:'start'});box.querySelector('summary').focus({preventScroll:true});
+  }
+  function openDuties(){
+    view='duty';guide=null;path=[];query=input.value='';keep();drawBody();
+    tabs.scrollIntoView({block:'start'});body.querySelector('h3')?.focus({preventScroll:true});
   }
   function openGuide(g){
     guide=g;path=[];view='guide';query=input.value='';keep();drawBody();
@@ -307,6 +364,43 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     body.append(top,el('div',[guide.title,...path.map(p=>p.label)].join(' › '),'wr-trail'));
     const key=path.at(-1)?.to||'start';
     body.append(stepBox(key,guide.nodes[key]));
+  }
+
+  function dutyItem(it,{open=false,tag=''}={}){
+    const box=el(it.text?'details':'div','',it.text?'wr-card wr-duty':'wr-duty wr-duty-row'),links=el('div','','wr-row');
+    if(tag)box.append(el('div',tag,'wr-note'));
+    const g=it.guide&&data.guides.find(x=>x.id===it.guide),c=it.check&&data.checks.find(x=>x.id===it.check);
+    if(g){const b=btn((g.icon?g.icon+' ':'')+g.title+'的步驟');b.addEventListener('click',()=>openGuide(g));links.append(b);}
+    if(c){const b=btn('☑️ '+c.title);b.addEventListener('click',()=>openCheck(c));links.append(b);}
+    if(it.text){
+      const sum=el('summary'),name=el('span','','wr-duty-name');
+      name.append(el('strong',it.title));const lead=it.text.split('\n')[0];if(!it.whole&&!lead.startsWith('|'))name.append(el('small',lead.replace(/^(?:\d+\.|-)\s+|\*\*/g,'')));
+      sum.append(name);box.open=open;box.append(sum,renderText(it.text));if(links.childNodes.length)box.append(links);box.append(refs(it.refs));
+    }else{
+      if(it.when)box.append(el('b',it.when,'wr-when'));
+      box.append(inline(el('div'),it.title));if(it.done)box.append(inline(el('small'),'完成標準：'+it.done));if(links.childNodes.length)box.append(links);
+    }
+    return box;
+  }
+  function drawDuty(){
+    const groups=role?dutyGroups(data,role):[];
+    if(!groups.length){
+      body.append(el('p','先選你的職務，就會列出你的全部工作。','wr-note'));
+      const row=el('div','','wr-options');
+      for(const [key,name] of ROLES)if(data.duties[key]){const b=btn(name,'wr-option');b.addEventListener('click',()=>pickRole(key));row.append(b);}
+      body.append(row);return;
+    }
+    const head=el('h3',ROLE_NAME[role]+'的工作職責','wr-group');head.tabIndex=-1;
+    const jump=el('div','','wr-chips'),parts=groups.map((g,i)=>{
+      const p=el('details','','wr-part'),sum=el('summary');p.open=!i;p.dataset.duty=g.title;
+      sum.append(el('strong',g.title),el('span',g.items.length+' 項','wr-count'));p.append(sum);
+      if(g.note)p.append(inline(el('p','','wr-tip'),g.note.replace(/\n+/g,' ')));
+      p.append(...g.items.map(it=>dutyItem(it)));
+      const plain=[...new Set(g.items.filter(it=>!it.text).flatMap(it=>it.refs))];if(plain.length)p.append(refs(plain));
+      const b=btn(g.title,'wr-chip');b.addEventListener('click',()=>{p.open=true;p.scrollIntoView({block:'start'});sum.focus({preventScroll:true});});jump.append(b);
+      return p;
+    });
+    body.append(head,el('p','點一項看完整內容，都是手冊原文。','wr-note'),jump,...parts);
   }
 
   function drawChecks(){
@@ -374,8 +468,9 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     }
   }
   function drawSearch(){
-    const r=searchRules(data,query,role),total=r.guides.length+r.faqs.length+r.sections.length;
+    const r=searchRules(data,query,role),total=r.duties.length+r.guides.length+r.faqs.length+r.sections.length;
     body.append(note(total?'找到 '+total+' 筆「'+query+'」':'找不到「'+query+'」。換個說法，或選「全部職務」再找；還是沒有就問主任。'));
+    if(r.duties.length)body.append(el('h3','工作職責','wr-group'),...r.duties.map((d,i)=>highlight(dutyItem(d.item,{open:!i,tag:(role?'':ROLE_NAME[d.role]+'・')+d.group}),query)));
     if(r.guides.length)body.append(el('h3','遇到狀況','wr-group'),guideList(r.guides));
     if(r.faqs.length)body.append(el('h3','常見問答','wr-group'),...r.faqs.map((f,i)=>highlight(faqItem(f,i===0),query)));
     if(r.sections.length)body.append(el('h3','規則條文','wr-group'),...r.sections.map((s,i)=>highlight(sectionItem(s,!r.faqs.length&&i===0),query)));
@@ -384,7 +479,7 @@ export function renderViewer(host,data,{userKey='',version,edit,state={}}={}){
     for(const b of tabs.children)b.setAttribute('aria-pressed',String(!query&&b.dataset.view===view));
     body.replaceChildren();
     if(query)drawSearch();
-    else({guide:drawGuide,check:drawChecks,faq:drawFaq,rules:drawRules})[view]();
+    else({duty:drawDuty,guide:drawGuide,check:drawChecks,faq:drawFaq,rules:drawRules})[view]();
   }
   drawRoles();drawQuick();drawBody();
   if(version)root.prepend(versionLine(version));

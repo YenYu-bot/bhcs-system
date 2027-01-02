@@ -35,7 +35,7 @@
 .wr-quick-list .wr-option{min-height:46px;padding:9px 12px;font-size:15px}
 .wr-search{margin:12px 0}
 .wr-search .field-input{font-size:16px;min-height:46px}
-.wr-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px;scroll-margin-top:130px}
+.wr-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px;margin-bottom:12px;scroll-margin-top:130px}
 .wr-tab{font-size:14px;padding:6px 2px}
 .wr-guides{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:10px 0}
 .wr-guide{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;min-height:88px;line-height:1.4}
@@ -89,6 +89,16 @@
 .wr-form{display:grid;gap:10px;scroll-margin-top:130px}
 .wr-field{display:block;min-width:0}
 .wr-area{line-height:1.7;resize:vertical}
+.wr-duty-go{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:60px;margin-bottom:14px;text-align:left;font-weight:400}
+.wr-duty-go strong{font-size:17px}
+.wr-duty>.wr-note{margin:8px 0 0}
+.wr-duty-name{min-width:0;flex:1}
+.wr-duty-name small{display:block;color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wr-duty[open] .wr-duty-name small{display:none}
+.wr-duty-row{border-top:1px solid var(--border);padding:10px 2px}
+.wr-duty-row small{display:block;color:var(--muted);font-size:14px}
+.wr-part .wr-card{background:var(--surface)}
+.wr-body>.wr-chips{margin-bottom:12px}
 /* 表格在手機改成一列一張小卡，不用左右拉 */
 @media(max-width:640px){
   .wr-tab{font-size:13px}

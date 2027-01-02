@@ -27,7 +27,7 @@ import { renderStaffLeave } from './staff-leave.mjs?v=202701020230';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
 import { renderStudentPhotosAdmin, renderStudentPhotosTeacher, clearStudentPhotos, studentUploadsPending, dueStudentTargets, openStudentPeriods, studentClassDone, studentPhotoIds } from './student-photos.mjs?v=20270102-student-photos';
 import { isMonthlyTask, isStudentTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, activePeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20270102-student-photos';
-import { renderTeacherRules, renderAdminRules, clearWorkRules, pendingRead } from './work-rules.mjs?v=20270102-work-rules-5';
+import { renderTeacherRules, renderAdminRules, clearWorkRules, pendingRead } from './work-rules.mjs?v=20270102-work-rules-6';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
