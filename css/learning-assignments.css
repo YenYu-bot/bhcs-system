@@ -34,3 +34,24 @@
 .mr-table :is(th,td){border:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .mr-table :is(th,td):nth-child(-n+3){white-space:nowrap}
 #printArea .mr-sheet,#printArea .la-note{color:#000}
+/* 每位學生各一格照片 */
+.sp-class{margin:10px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
+.sp-class>summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:40px;cursor:pointer;font-size:15px}
+.sp-class>summary::before{content:'▸';color:var(--teal)}
+.sp-class[open]>summary::before{content:'▾'}
+.sp-class>summary .la-note{margin:0}
+.sp-count{margin-inline-start:auto;font-size:13px;font-weight:700;color:var(--teal)}
+.sp-sum{font-size:15px;font-weight:700;margin:6px 0 10px}
+.sp-list{list-style:none;margin:6px 0 0;padding:0}
+.sp-row{padding:10px 0;border-top:1px solid var(--border)}
+.sp-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.sp-name{font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.sp-names{font-size:14px;line-height:1.7;margin:6px 0;overflow-wrap:anywhere}
+.sp-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sp-acts .btn{min-height:40px}
+.sp-month{width:auto;margin:0}
+.sp-gallery{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.sp-gallery:empty{display:none}
+.sp-photo{display:grid;gap:6px;justify-items:center}
+.sp-thumb{padding:0;border:1px solid var(--border);border-radius:8px;background:none;cursor:zoom-in;overflow:hidden}
+.sp-thumb img{display:block;width:96px;height:96px;object-fit:cover}

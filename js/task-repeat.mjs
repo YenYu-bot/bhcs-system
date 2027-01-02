@@ -18,6 +18,10 @@ export function isRepeatTask(task) {
 export function isTextTask(task) {
   return task?.proof === 'text';
 }
+// 每位學生各一格照片的任務（例如每月講義檢查）
+export function isStudentTask(task) {
+  return task?.proof === 'students';
+}
 export function taipeiDay(now = Date.now()) {
   return new Date(now + 8 * 3600000).toISOString().slice(0, 10);
 }

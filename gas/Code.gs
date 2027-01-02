@@ -871,6 +871,11 @@ function taskOverdueSummary_(iso, teachers) {
     periods.forEach(function (p) {
       var miss = target.filter(function (x) {
         var own = subs.filter(function (s) { return s.teacherId === x.teacherId && (!p || s.period === p) && (!x.classId || s.classId === x.classId); });
+        if (p && x.since && x.since > p) return false;   // 後來才加入的班級
+        // 每位學生各一格：全班都有照片或原因才算交齊；補查日過了還沒補照片的也要列出
+        if (task.proof === 'students') return !own.some(function (s) {
+          return s.complete === true && !(s.checks || []).some(function (c) { return !(c.photos || []).length && c.recheck && c.recheck < iso && (s.roster || []).indexOf(c.student) >= 0; });
+        });
         var photos = own.reduce(function (n, s) { return n + (s.photos || []).length; }, 0);
         return photos < need || own.some(function (s) { return s.status === 'rejected'; });
       });
