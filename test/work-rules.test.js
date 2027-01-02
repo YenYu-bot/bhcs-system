@@ -49,12 +49,12 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await T.getByText('合成第一版・2030/1/2').waitFor();
       // 看過確認：首頁有提醒，按了記一筆，重新打開還在
       assert.ok((await N.innerText()).includes('「合成第一版」開放了'));
-      await T.getByText('看過「合成第一版」後，請按確認。').waitFor();await fits('read ask');
-      await T.getByRole('button',{name:'我已看過工作規則'}).click();await T.getByText('✓ 已在 2030/1/5 確認看過「合成第一版」').waitFor();assert.ok(await N.isHidden());
+      await T.getByText('看過整份「合成第一版」後，請按確認。不只第一篇。').waitFor();await fits('read ask');
+      await T.getByRole('button',{name:'我已看過整份工作規則'}).click();await T.getByText('✓ 已在 2030/1/5 確認看過整份「合成第一版」').waitFor();assert.ok(await N.isHidden());
       s=await t.store();const key='workRules/'+v1+'/reads',mine=Object.values(s[key]);assert.equal(mine.length,1);
       assert.deepEqual({...mine[0],uid:0},{versionId:v1,label:'合成第一版',uid:0,userId:'rules_t',name:'合成老師',at:Date.parse('2030-01-05T04:00:00Z')});assert.equal(Object.keys(s[key])[0],mine[0].uid);
       await page.evaluate(()=>{window.switchTab('journal',document.querySelector('#teacherQuickNav .tab'));window.switchTab('rules',document.getElementById('teacherRulesTab'));});
-      await T.getByText('✓ 已在 2030/1/5').waitFor();assert.equal(await T.getByRole('button',{name:'我已看過工作規則'}).count(),0);
+      await T.getByText('✓ 已在 2030/1/5').waitFor();assert.equal(await T.getByRole('button',{name:'我已看過整份工作規則'}).count(),0);
       const press=name=>T.getByRole('button',{name,exact:true}).click();
       // 引導：職務會篩掉選項，走到結論後點條號看原文
       // 快速上手：選職務後才列出該看的項目，點了就到；收起來會記得
@@ -154,7 +154,7 @@ const V1={format:'bhcs-work-rules-1',label:'合成第一版',date:'2030-01-02',
       await A.getByRole('button',{name:'開放給老師'}).click();await A.getByText('以下是老師看到的畫面').waitFor();
       await t.logout();await openTeacher();
       // 換新版：提醒重新確認，舊紀錄還在
-      assert.ok((await N.innerText()).includes('已換成「合成第二版」'));await T.getByText('工作規則已換成「合成第二版」，看過後請再確認一次。').waitFor();
+      assert.ok((await N.innerText()).includes('已換成「合成第二版」'));await T.getByText('工作規則已換成「合成第二版」，看過整份後請再確認一次。').waitFor();
       await page.evaluate(()=>window.switchTab('journal',document.querySelector('#teacherQuickNav .tab')));await N.getByRole('button',{name:'看工作規則'}).click();
       await T.getByText('合成第二版・2030/2/1').click();await T.getByText('合成第一版（2030/1/2）').waitFor();
       await t.logout();await t.login('admin','admin123');await adminTab.click();

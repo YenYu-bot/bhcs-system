@@ -410,14 +410,14 @@ const sameReader=(r,who)=>r.userId===who.userId&&(r.uid===who.uid||r.name===who.
 export function renderReadBox(host,{label,mine,renewed,confirm}){
   const box=el('section','','wr-read'),msg=note();box.setAttribute('aria-label','看過確認');host.replaceChildren(box);
   const draw=record=>{
-    if(record){box.classList.add('wr-read-done');box.replaceChildren(el('p','✓ 已在 '+stampLabel(record.at)+' 確認看過「'+label+'」'));return;}
-    const go=btn('我已看過工作規則','wr-btn wr-primary');
+    if(record){box.classList.add('wr-read-done');box.replaceChildren(el('p','✓ 已在 '+stampLabel(record.at)+' 確認看過整份「'+label+'」'));return;}
+    const go=btn('我已看過整份工作規則','wr-btn wr-primary');
     go.addEventListener('click',async()=>{
       go.disabled=true;msg.textContent='記錄中…';
       try{const saved=await confirm();draw(saved);}
       catch(e){go.disabled=false;msg.textContent='沒有記錄：'+(e?.code==='permission-denied'?'資料庫權限還沒開通，或版本剛換過。請重新整理再試。':e?.code?'請檢查網路後重試。':e.message);}
     });
-    box.replaceChildren(el('p',renewed?'工作規則已換成「'+label+'」，看過後請再確認一次。':'看過「'+label+'」後，請按確認。','wr-read-ask'),go,
+    box.replaceChildren(el('p',renewed?'工作規則已換成「'+label+'」，看過整份後請再確認一次。':'看過整份「'+label+'」後，請按確認。不只第一篇。','wr-read-ask'),go,
       el('p','會記下你的帳號、姓名、版本和時間，主任看得到。','wr-note'),msg);
   };
   draw(mine);
