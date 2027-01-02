@@ -1,7 +1,7 @@
 import { stageClassPromotion } from './class-promotion.mjs?v=202701020040';
 import {setupJournalArchive} from './journal-archive.mjs?v=20261215-homework-reminder-r1';
 import { planOf, sameFollowupTime, followupCloseBlock } from './followup-plan.mjs?v=202612150815';
-import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20261218-homework-photo-r2';
+import { prepareFollowupPhoto, validProof } from './followup-photo.mjs?v=20270102-student-photos';
 // 百宏文教 · 教室日誌與電訪表 — 核心＋教室日誌模組
 // 載入順序：index.html → js/app.js（本檔）→ js/contacts.js（電訪表，從本檔 import 共用物件）
 // 靜態按鈕保留既有介面；動態事件的文字與 ID 以資料傳入，不拼接事件程式碼。
@@ -13,19 +13,20 @@ import { renderClassroomDuty, renderDailyClassroomDuty, resetClassroomDuty, getD
 import {classroomDutyExemption, classWeeklyQuizExemption, quizSubjectExemption} from './class-exemptions.mjs?v=202612150815';
 import { quizExemption, quizProgress, validQuizScore } from './weekly-quiz.mjs?v=202612150815';
 import { renderTeacherQuiz, renderAdminQuiz, canLeaveQuiz, resetWeeklyQuiz } from './weekly-quiz-ui.mjs?v=202612150815';
-import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20261218-homework-direct';
-import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=202701020230';
+import { renderHomeworkFollowup, resetHomeworkFollowup, closeHomeworkWithPhoto, deleteJournalAndVoidHomework, saveHomeworkPlan } from './homework-followup.mjs?v=20270102-student-photos';
+import { renderStudentDashboard, clearStudentDashboard } from './student-dashboard.mjs?v=20270102-student-photos';
 import { needsMakeup, loadMakeupTasks, getMakeupLaunchDate, saveMakeupDate, finishMakeup } from './makeup-followup.mjs?v=202701020230';
 import { renderTeacherEnvironment, renderAdminEnvironment, resetEnvironmentCleaning, readCleaningMonth } from './environment-cleaning.js?v=202701020230';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,sameAssignmentDetails,reminderLog} from './assignment-controls.mjs?v=202701020040';
-import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=202701020040';
-import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=202701020040';
-import { renderMonthlyReview, clearMonthlyReview, reviewRange, daysOf, journalFacts, reviewWeeks, quizFacts, cleaningFacts, assignmentFacts, textAssignmentItem, routineItem, taipeiOf } from './monthly-review.mjs?v=202701020230';
+import { renderLearningAssignments, clearLearningAssignments, readTeacherAssignments, assignmentOverdue } from './learning-assignments.mjs?v=20270102-student-photos';
+import { renderRoutineAdmin, renderRoutineTeacher, clearRoutineTasks, isRoutine, openRoutinePeriods, DIRECTOR } from './routine-tasks.mjs?v=20270102-student-photos';
+import { renderMonthlyReview, clearMonthlyReview, reviewRange, daysOf, journalFacts, reviewWeeks, quizFacts, cleaningFacts, assignmentFacts, textAssignmentItem, routineItem, taipeiOf } from './monthly-review.mjs?v=20270102-student-photos';
 import { classStreaks } from './quiz-streak.mjs?v=202701020230';
 import { ruleReady } from './rule-features.mjs?v=202701020040';
 import { renderStaffLeave } from './staff-leave.mjs?v=202701020230';
 import { renderAdminTodo, clearAdminTodo } from './admin-todo.mjs?v=202701020040';
-import { isMonthlyTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, activePeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=202701020040';
+import { renderStudentPhotosAdmin, renderStudentPhotosTeacher, clearStudentPhotos, studentUploadsPending, dueStudentTargets, openStudentPeriods, studentClassDone, studentPhotoIds } from './student-photos.mjs?v=20270102-student-photos';
+import { isMonthlyTask, isStudentTask, taskPeriod, subsInPeriod, effectiveDueDate, monthlyDueDate, periodDueDate, periodLabel, dueRuleLabel, taskPeriods, activePeriods, overduePeriods, isTextTask, reminderActive, sameSubmissionSlot } from './task-repeat.mjs?v=20270102-student-photos';
 
 // ── Firebase（bhcs-system）──
 // 這組 config 不是祕密；資料安全靠 Firebase Authentication + firestore.rules。
@@ -345,6 +346,7 @@ onAuthStateChanged(auth, user => {
 
 window.logout = async function() {
   if(!journalCanDiscard())return;
+  if(studentUploadsPending()&&!confirm('還有檢查照片沒傳完，登出後要重拍。確定登出？'))return;
   try { await signOut(auth); } catch(e) { console.error(e); }
   cleanJournal=null;enteredDay='';rosterLoadState='loading';
   document.getElementById('journalForm').style.display='none';
@@ -382,6 +384,8 @@ window.logout = async function() {
   clearMonthlyReview(document.getElementById('adminMonthlyReview'));
   for(const id of ['teacherLearningAssignments','adminLearningAssignments'])clearLearningAssignments(document.getElementById(id));
   for(const id of ['teacherStaffLeave','adminStaffLeave'])document.getElementById(id).replaceChildren();
+  clearStudentPhotos(document.getElementById('teacherStudentPhotos'));
+  taskPhotoCache = {};   // 下一個登入的人不沿用上一個人看過的照片
   for(const id of ['teacherRoutineTasks','adminRoutineTasks'])clearRoutineTasks(document.getElementById(id));
   document.getElementById('adminAssignmentType').value='homework';
   quizFromJournal=null;
@@ -2490,7 +2494,7 @@ function showAdminTodo() {
           getDocs(query(collection(db,'taskSubs'), where('status','==','submitted'))),
           getDocs(collection(db,'tasks'))
         ]);
-        const titles = new Map(tasks.docs.filter(d => !isTextTask(d.data())).map(d => [d.id, d.data().title || '']));
+        const titles = new Map(tasks.docs.filter(d => !isTextTask(d.data()) && !isStudentTask(d.data())).map(d => [d.id, d.data().title || '']));
         return subs.docs.map(d => d.data()).filter(s => titles.has(s.taskId))
           .sort((a,b) => (a.updatedAt||0) - (b.updatedAt||0))
           .map(s => ({ title: titles.get(s.taskId) || s.taskTitle || '', className: s.className || '', student: s.studentName || '',
@@ -2695,7 +2699,7 @@ async function loadMonthlyReview(month,alive) {
       }else if(!isTextTask(t)){
         const periods=isMonthlyTask(t)?activePeriods(t,own).filter(p=>inside(monthlyDueDate(t,p))):inside(t.dueDate)?['']:[];
         for(const p of periods){
-          const targets=taskTargets(t), pending=new Set(pendingHomeworkTargets(t,own,targets,p).map(x=>x.teacherId));
+          const targets=isStudentTask(t)?dueStudentTargets(t,p,taskTargets(t),studentTaskClass):taskTargets(t), pending=new Set(pendingHomeworkTargets(t,own,targets,p).map(x=>x.teacherId));
           for(const id of new Set(targets.map(x=>x.teacherId))){
             const mine=(p?subsInPeriod(t,own,p):own).filter(s=>s.teacherId===id);
             found.push({teacherId:id,title:(t.title||'')+(p?'・'+periodLabel(p):''),due:p?monthlyDueDate(t,p):t.dueDate,state:pending.has(id)?'open':'done',
@@ -4900,9 +4904,26 @@ async function resolvePhotoSrc(p) {
 
 async function loadTaskPhotos(taskId) {
   try {
-    const snap = await getDocs(query(collection(db,'taskPhotos'), where('taskId','==',taskId)));
+    // 老師只讀自己上傳的照片
+    const own = currentUser?.isAdmin ? [] : [where('teacherId','==',currentUser?.id||'')];
+    const snap = await getDocs(query(collection(db,'taskPhotos'), where('taskId','==',taskId), ...own));
     snap.docs.forEach(d => { taskPhotoCache[d.id] = d.data().data; });
   } catch(e) { console.error('loadTaskPhotos:', e); }
+}
+
+// 每位學生各一格的任務：照片點開才讀，一次一張
+async function loadOnePhoto(id) {
+  if (!taskPhotoCache[id]) {
+    const snap = await getDoc(doc(db,'taskPhotos',id));
+    if (snap.exists()) taskPhotoCache[id] = snap.data().data;
+  }
+  return safeTaskPhotoSrc({kind:'doc',id});
+}
+// 班級資料：還沒讀到是 undefined；已刪除（或老師已經沒有這班）是 null
+function studentTaskClass(classId) {
+  const admin = currentUser?.isAdmin, list = admin ? allClasses : myClasses;
+  if (admin ? !list.length : rosterLoadState!=='ready') return undefined;
+  return list.find(c => c._id === classId) || null;
 }
 
 // ── 資料載入 ──
@@ -4936,6 +4957,11 @@ async function readTeacherHomework(user){
   };
 }
 function homeworkProgress(task,subs,teacherId,period=taskPeriod(task)){
+  if(isStudentTask(task)){ // 一班算一份：全班每位學生都有照片或原因才算交齊
+    const classDone=id=>studentClassDone(task,subs.find(s=>s.teacherId===teacherId&&s.classId===id&&(s.period||'')===period),studentTaskClass(id),period);
+    const done=dueStudentTargets(task,period,taskTargets(task),studentTaskClass).filter(t=>t.teacherId===teacherId).every(t=>classDone(t.classId));
+    return {need:1,photos:id=>(id===undefined?done:classDone(id))?1:0,rejected:false,done};
+  }
   subs=subsInPeriod(task,subs,period); // 每月任務只算該月的繳交
   const need=task.minPhotos||1, ids=taskClassIdsFor(task,teacherId);
   const photos=classId=>subs.filter(sub=>classId===undefined||sub.classId===classId)
@@ -4947,6 +4973,7 @@ function homeworkProgress(task,subs,teacherId,period=taskPeriod(task)){
 // 這位老師還沒處理完的作業抽查或定期工作
 function homeworkOpen(task,subs,userId){
   if(isTextTask(task))return isRoutine(task)&&openRoutinePeriods(task,subs,userId).length>0;
+  if(isStudentTask(task))return openStudentPeriods(task,subs,userId,studentTaskClass).length>0;
   const {done,rejected}=homeworkProgress(task,subs,userId);
   return !done||rejected;
 }
@@ -4997,6 +5024,7 @@ function setNoticeRows(state,type,rows,rev){
   state[type+'Overdue']=rows===null?0:type==='text'?rows.filter(r=>assignmentOverdue(r)).length:
     rows.tasks.filter(t=>{
       const subs=rows.subs.filter(s=>s.taskId===t._id);
+      if(isStudentTask(t))return openStudentPeriods(t,subs,state.user.id,studentTaskClass).some(x=>x.late);
       return isTextTask(t)?isRoutine(t)&&openRoutinePeriods(t,subs,state.user.id).some(x=>x.late):isOverdue(t)&&homeworkOpen(t,subs,state.user.id);
     }).length;
   paintAssignmentNotice(state);
@@ -5006,7 +5034,10 @@ async function refreshAssignmentNotice(user){
   const state=noticeFor(user), textRev=++state.textRev, homeworkRev=++state.homeworkRev;
   await Promise.all([
     readTeacherAssignments(db,user.id).then(rows=>setNoticeRows(state,'text',rows,textRev),()=>setNoticeRows(state,'text',null,textRev)),
-    readTeacherHomework(user).then(rows=>setNoticeRows(state,'homework',rows,homeworkRev),()=>setNoticeRows(state,'homework',null,homeworkRev))
+    readTeacherHomework(user).then(async rows=>{
+      if(rows.tasks.some(isStudentTask))await teacherRosterPending; // 要先有班級名單才知道誰還沒交
+      setNoticeRows(state,'homework',rows,homeworkRev);
+    }).catch(()=>setNoticeRows(state,'homework',null,homeworkRev))
   ]);
 }
 
@@ -5033,11 +5064,20 @@ window.renderTeacherTasks = async function() {
 
   try{
     const rows=await readTeacherHomework(user);
+    if(rows.tasks.some(isStudentTask))await teacherRosterPending;
     setNoticeRows(state,'homework',rows,homeworkRev);
     if(!active()||homeworkRev!==state.homeworkRev)return;
     renderRoutineTeacher(document.getElementById('teacherRoutineTasks'),{db,user,tasks:rows.tasks,subs:rows.subs,
       reload:async()=>{if(active())await renderTeacherTasks();},toast:showToast});
-    myTasks=rows.tasks.filter(t=>!isTextTask(t));taskSubsCache._mine=rows.subs;
+    const studentCards=renderStudentPhotosTeacher(document.getElementById('teacherStudentPhotos'),{db,user,tasks:rows.tasks,subs:rows.subs,lookup:studentTaskClass,
+      reminded:t=>hasHomeworkReminder(t,rows.subs.filter(s=>s.taskId===t._id),user.id),
+      reload:async()=>{if(active())await renderTeacherTasks();},confirm:m=>confirm(m),
+      getPhoto:loadOnePhoto,openPhoto:id=>window.openPhotoView('doc',id),keepPhoto:(id,data)=>{taskPhotoCache[id]=data;},
+      onSaved:(id,sub)=>{const at=rows.subs.findIndex(s=>s._id===id),next={...sub,_id:id};if(at<0)rows.subs.push(next);else rows.subs[at]=next;
+        setNoticeRows(state,'homework',rows);}});
+    myTasks=rows.tasks.filter(t=>!isTextTask(t)&&!isStudentTask(t));taskSubsCache._mine=rows.subs;
+    if(rosterLoadState==='error'&&rows.tasks.some(isStudentTask))document.getElementById('teacherStudentPhotos').textContent='讀不到班級名單，請重新整理後再開啟主管交辦。';
+    if(studentCards&&!myTasks.length){el.replaceChildren();return;}
   }catch{
     setNoticeRows(state,'homework',null,homeworkRev);
     if(active()&&homeworkRev===state.homeworkRev){
@@ -5048,7 +5088,7 @@ window.renderTeacherTasks = async function() {
 
   // 把自己已繳交任務的照片抓進快取，才能顯示縮圖
   if (PHOTO_BACKEND === 'firestore') {
-    const taskIdsWithSubs = [...new Set((taskSubsCache._mine||[]).filter(x => x.photos?.length).map(x => x.taskId))];
+    const taskIdsWithSubs = [...new Set((taskSubsCache._mine||[]).filter(x => x.photos?.length && myTasks.some(t=>t._id===x.taskId)).map(x => x.taskId))];
     await Promise.all(taskIdsWithSubs.map(id => loadTaskPhotos(id)));
   }
 
@@ -5300,6 +5340,7 @@ function pendingHomeworkTargets(task,subs,targets=taskTargets(task),period=taskP
     if(!byTeacher.has(sub.teacherId))byTeacher.set(sub.teacherId,[]);
     byTeacher.get(sub.teacherId).push(sub);
   }
+  if(isStudentTask(task))targets=dueStudentTargets(task,period,targets,studentTaskClass);
   return targets.filter(t=>{
     const own=byTeacher.get(t.teacherId)||[], {need,photos}=homeworkProgress(task,own,t.teacherId,period);
     // 被要求補件、還沒補的，不算交齊
@@ -5394,7 +5435,8 @@ window.renderAdminTasks = async function() {
   allTasks.forEach(t => { taskSubsCache[t._id] = subsAll.filter(s => s.taskId === t._id); });
 
   el.innerHTML = allTasks.map(t => {
-    const target  = taskTargets(t);
+    const student = isStudentTask(t);
+    const target  = student ? dueStudentTargets(t,taskPeriod(t),taskTargets(t),studentTaskClass) : taskTargets(t);
     const subs    = taskSubsCache[t._id] || [];
     const doneN   = subsVerified ? target.length-pendingHomeworkTargets(t,subs,target).length : 0;
     const pct     = target.length ? Math.round(doneN/target.length*100) : 0;
@@ -5412,7 +5454,7 @@ window.renderAdminTasks = async function() {
           <div style="font-size:12px;color:var(--muted);margin-top:4px">
             ${t.targets?.length
               ? `${new Set(t.targets.map(x=>x.teacherId)).size} 位老師 · ${t.targets.length} 個班級`
-              : `派遣 ${target.length} 位老師`}　${isMonthlyTask(t)?`🔁 每月重複（${dueRuleLabel(t)}）　`:t.dueDate?`截止 ${esc(t.dueDate)}　`:''}每班需 ${t.minPhotos||1} 張
+              : `派遣 ${target.length} 位老師`}　${isMonthlyTask(t)?`🔁 每月重複（${dueRuleLabel(t)}）　`:t.dueDate?`截止 ${esc(t.dueDate)}　`:''}${student?'每位學生各一格':`每班需 ${t.minPhotos||1} 張`}
           </div>
           ${isMonthlyTask(t)?`<div style="font-size:12px;color:var(--muted);margin-top:2px">下方進度是本月（${esc(periodLabel(taskPeriod(t)))}）；檢視可看過去月份的照片</div>`:''}
         </div>
@@ -5499,7 +5541,8 @@ window.createTask = async function() {
   const due   = monthly ? '' : document.getElementById('newTaskDue').value;
   const dueDay = parseInt(document.getElementById('newTaskDueDay')?.value, 10);
   const minP  = parseInt(document.getElementById('newTaskMin').value) || 1;
-  const targets = [...document.querySelectorAll('.taskAssignee:checked')].map(c => ({
+  const student = document.getElementById('newTaskMode')?.value === 'students';
+  let targets = [...document.querySelectorAll('.taskAssignee:checked')].map(c => ({
     classId:   c.value,
     className: c.dataset.cname || '',
     teacherId: c.dataset.teacher || '',
@@ -5508,13 +5551,19 @@ window.createTask = async function() {
   if (!title) { showToast('請填寫任務名稱','error'); return; }
   if (!targets.length) { showToast('請至少選擇一個班級','error'); return; }
 
+  // 每位學生各一格：一班只由一位老師交，重複勾選以主帶老師為準
+  if (student) targets = targets.filter((x,i) => {
+    const same = targets.filter(y => y.classId === x.classId), lead = allClasses.find(c => c._id === x.classId)?.teacherId;
+    return x === (same.find(y => y.teacherId === lead) || same[0]);
+  });
+
   // assignees 保留為老師清單（去重），供 LINE 通知腳本與舊資料相容使用
   const assignees = [...new Set(targets.map(t => t.teacherId))];
 
   showLoading('建立任務...');
   try {
     await addDoc(collection(db,'tasks'), {
-      title, desc, dueDate:due||'', minPhotos:minP,
+      title, desc, dueDate:due||'', minPhotos:student ? 1 : minP, ...(student ? { proof:'students' } : {}),
       ...(monthly ? { repeat:'monthly', dueDay: dueDay>=1&&dueDay<=28 ? dueDay : null, startPeriod: taskPeriod({repeat:'monthly'}) } : {}),
       targets, assignees, status:'open',
       createdBy:'admin', createdAt:Date.now()
@@ -5522,6 +5571,7 @@ window.createTask = async function() {
     showToast(monthly ? `✅ 已派遣每月任務：${title}` : `✅ 已派遣：${title}`);
     ['newTaskTitle','newTaskDesc','newTaskDue'].forEach(id => document.getElementById(id).value='');
     document.getElementById('newTaskMin').value = '1';
+    if (document.getElementById('newTaskMode')) document.getElementById('newTaskMode').value='';
     if (document.getElementById('newTaskRepeat')) { document.getElementById('newTaskRepeat').value=''; document.getElementById('newTaskDueDay').value=''; syncTaskRepeat(); }
     toggleAllAssignees(false);
     await renderAdminTasks();
@@ -5533,6 +5583,9 @@ window.syncTaskRepeat = function() {
   const monthly = document.getElementById('newTaskRepeat')?.value === 'monthly';
   document.getElementById('newTaskDueOnce').hidden = monthly;
   document.getElementById('newTaskDueMonthly').hidden = !monthly;
+  const student = document.getElementById('newTaskMode')?.value === 'students';
+  document.getElementById('newTaskMinBox').hidden = student;
+  document.getElementById('newTaskModeNote').hidden = !student;
 };
 
 window.toggleTaskStatus = async function(taskId) {
@@ -5552,14 +5605,13 @@ window.deleteTask = async function(taskId, title) {
   if (!confirm(`確定刪除任務「${title}」？\n所有繳交紀錄與照片將一併刪除，且無法還原。`)) return;
   showLoading('刪除中...');
   try {
-    const [subSnap, photoSnap] = await Promise.all([
-      getDocs(query(collection(db,'taskSubs'),   where('taskId','==',taskId))),
-      getDocs(query(collection(db,'taskPhotos'), where('taskId','==',taskId)))
-    ]);
-    await Promise.all([
-      ...subSnap.docs.map(d   => deleteDoc(doc(db,'taskSubs',d.id))),
-      ...photoSnap.docs.map(d => deleteDoc(doc(db,'taskPhotos',d.id)))
-    ]);
+    const student = isStudentTask(allTasks.find(t => t._id === taskId));
+    const subSnap = await getDocs(query(collection(db,'taskSubs'), where('taskId','==',taskId)));
+    // 每位學生各一格的任務照片很多：照名單上的代號刪，不先把照片全部讀回來
+    const photoIds = student ? studentPhotoIds(subSnap.docs.map(d => d.data()))
+      : (await getDocs(query(collection(db,'taskPhotos'), where('taskId','==',taskId)))).docs.map(d => d.id);
+    for (let i = 0; i < photoIds.length; i += 50) await Promise.all(photoIds.slice(i,i+50).map(id => deleteDoc(doc(db,'taskPhotos',id))));
+    await Promise.all(subSnap.docs.map(d => deleteDoc(doc(db,'taskSubs',d.id))));
     await deleteDoc(doc(db,'tasks',taskId));
     showToast('🗑 任務已刪除');
     await renderAdminTasks();
@@ -5578,7 +5630,7 @@ window.toggleTaskDetail = async function(taskId) {
   const t = allTasks.find(x => x._id === taskId);
   const allSubs = await loadTaskSubs(taskId);
   if(!allSubs){box.textContent='讀不到繳交紀錄，請關閉後重新檢視。';return;}
-  if (PHOTO_BACKEND === 'firestore') await loadTaskPhotos(taskId);
+  if (PHOTO_BACKEND === 'firestore' && !isStudentTask(t)) await loadTaskPhotos(taskId);
   renderTaskDetail(t, allSubs, box);
 };
 
@@ -5595,6 +5647,14 @@ function renderTaskDetail(t, allSubs, box) {
   const periods = taskPeriods(t, allSubs);
   if (isMonthlyTask(t) && !periods.includes(adminTaskPeriod[taskId])) adminTaskPeriod[taskId] = periods[0];
   const period = isMonthlyTask(t) ? adminTaskPeriod[taskId] : '';
+  if (isStudentTask(t)) return renderStudentPhotosAdmin(box, { db, task:t, subs:allSubs, period, periods, classes:allClasses, lookup:studentTaskClass,
+    onPeriod:p => window.pickTaskPeriod(taskId,p), getPhoto:loadOnePhoto, openPhoto:id => window.openPhotoView('doc',id),
+    ask:m => prompt(m), toast:showToast, teacherName:id => teachers.find(x => x.userId === id)?.name || '', hasAccess:(c,id) => hasClassAccess(c,id,journalTaipeiDate()),
+    reload:async () => { await renderAdminTasks(); await window.toggleTaskDetail(taskId); },
+    saveTargets:async targets => {
+      await updateDoc(doc(db,'tasks',taskId), { targets, assignees:[...new Set(targets.map(x => x.teacherId))], updatedAt:Date.now() });
+      showToast('已更新要交的班級。'); await renderAdminTasks(); await window.toggleTaskDetail(taskId);
+    } });
   const subs = subsInPeriod(t, allSubs, period);
   const missing = pendingHomeworkTargets(t,allSubs,taskTargets(t),period)
     .map(x => x.className ? `${x.teacherName||x.teacherId} · ${x.className}` : x.teacherName||x.teacherId);

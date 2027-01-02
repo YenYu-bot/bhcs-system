@@ -2,7 +2,7 @@
 import {addDoc,collection,doc,getDocsFromServer,query,runTransaction,serverTimestamp,where,writeBatch} from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 import {addAssignmentEditor,assignmentEditPatch,assignmentStampLabel,canRemind,reminderLog,sameAssignmentDetails} from './assignment-controls.mjs?v=202701020040';
 import {ruleReady} from './rule-features.mjs?v=202701020040';
-import {taipeiDay} from './task-repeat.mjs?v=202701020040';
+import {taipeiDay} from './task-repeat.mjs?v=20270102-student-photos';
 const C='learningAssignments';
 const activeMounts=new WeakMap();
 const statuses={assigned:'待回報',submitted:'待主管確認',returned:'需補充',reviewed:'已確認'};

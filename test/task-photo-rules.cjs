@@ -1,7 +1,7 @@
 // 抽查照片 Firestore 規則測試：taskPhotos 僅接受 data:image/(jpeg|png|webp);base64；taskSubs.photos 僅接受 {kind:'doc', id} 並拒絕 kind:'url' 與 javascript:
 const fs = require('node:fs');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, updateDoc } = require('firebase/firestore');
+const { doc, setDoc, updateDoc, writeBatch } = require('firebase/firestore');
 
 (async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw Error('Use only the Firestore emulator.');
@@ -63,6 +63,23 @@ const { doc, setDoc, updateDoc } = require('firebase/firestore');
       photos: [...twenty, ...tenMore],
       status: 'submitted', updatedAt: 21
     }));
+
+    // 每位學生各一格（講義檢查）：名單和照片同一筆交易寫入；不能替別的老師寫、不能夾帶外部照片
+    const list = { ...baseSub, taskId: 'students1', classId: 'c1', period: '2027-01', photos: [], complete: false, dropped: [], roster: ['合成生甲', '合成生乙'],
+      checks: [{ student: '合成生甲', photos: ['stu_1'], reason: '', recheck: '', redo: '' }] };
+    const save = (db, data, id, photo) => { const b = writeBatch(db); if (photo) b.set(doc(db, 'taskPhotos', photo), { taskId: 'students1', teacherId: 't1', classId: 'c1', period: '2027-01', data: validJpeg, createdAt: 1 }); b.set(doc(db, 'taskSubs', id), data); return b.commit(); };
+    await assertSucceeds(save(t1, list, 'students1__2027-01__c1__t1', 'stu_1'));
+    await assertSucceeds(save(t1, { ...list, complete: true, photos: [{ kind: 'doc', id: 'stu_1' }, { kind: 'doc', id: 'stu_2' }] }, 'students1__2027-01__c1__t1', 'stu_2'));
+    await assertSucceeds(save(admin, { ...list, checks: [{ ...list.checks[0], redo: '看不清楚' }] }, 'students1__2027-01__c1__t1'));
+    // 30 人的大班：最後一張和名單一起存、之後再改一次、主管請重拍，都不能超過規則的計算上限
+    const full = { ...list, complete: true, photos: Array.from({ length: 30 }, (_, i) => ({ kind: 'doc', id: 'big_' + i })) };
+    await assertSucceeds(save(t1, list, 'students1__2027-02__c1__t1'));
+    await assertSucceeds(save(t1, full, 'students1__2027-02__c1__t1', 'big_29'));
+    await assertSucceeds(save(t1, { ...full, updatedAt: 2 }, 'students1__2027-02__c1__t1', 'big_30'));
+    await assertSucceeds(save(admin, { ...full, complete: false, photos: [] }, 'students1__2027-02__c1__t1'));
+    await assertSucceeds(save(admin, full, 'students1__2027-02__c1__t1'));
+    await assertFails(save(t2, list, 'students1__2027-01__c1__t1'));
+    await assertFails(save(t2, list, 'students1__2027-01__c1__t2', 'stu_3'));
 
     // 4. taskSubs：kind:'url'（含 javascript: 與 https:）、夾帶多餘欄位、非法 id、超過 30 張、深層索引非法項一律拒絕
     await assertFails(setDoc(doc(t1, 'taskSubs', 'bad_url_js'),  { ...baseSub, photos: [{ kind: 'url', url: 'javascript:alert(1)' }] }));

@@ -1,6 +1,6 @@
 // 每月考核彙整：把系統已有的紀錄整理成每人一張，只列事實，不評分，也不影響薪資。
 import { addWorkdays, lookback, offReason, shiftDay } from './off-days.mjs?v=202701020230';
-import { periodDueDate, periodLabel } from './task-repeat.mjs?v=202701020040';
+import { periodDueDate, periodLabel } from './task-repeat.mjs?v=20270102-student-photos';
 
 const DATE = /^20\d{2}-\d{2}-\d{2}$/;
 export const taipeiOf = ms => Number.isFinite(ms) && ms > 0 ? new Date(ms + 8 * 3600000).toISOString().slice(0, 10) : '';
