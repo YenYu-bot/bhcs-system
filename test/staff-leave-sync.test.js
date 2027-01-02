@@ -26,7 +26,7 @@ rows=[{},row('p1','leave_1','合成甲','2027-01-12','pending',{deputy:'合成�
   row('ok','leave_1','合成甲','2027-01-08','applied'),row('part','leave_2','合成丙','2027-01-08','approved',{start:'13:00',end:'15:00'}),
   row('no','leave_2','合成丙','2027-01-09','rejected'),row('gone','leave_2','合成丙','2027-01-10','withdrawn')];
 ctx.leaveSync();
-assert.deepEqual(pushes,['📝 有新的請假申請\n　合成甲：1/11 整天、1/12 整天（代理：合成乙）\n請到薪資系統的「請假登記」審核。']);
+assert.deepEqual(pushes,['📝 有新的請假申請\n　合成甲：1/11 整天、1/12 整天（代理：合成乙）\n點開審核（用主管的 Google 帳號登入）：\nhttps://yenyu-bot.github.io/bhcs-payroll/leave-review.html?openExternalBrowser=1']);
 assert.deepEqual(JSON.parse(JSON.stringify(writes[0].items)),[{date:'2027-01-08',teacherId:'',name:'合成丙',start:'13:00',end:'15:00',deputy:''},{date:'2027-01-08',teacherId:'t_a',name:'合成甲',start:'',end:'',deputy:''}]);
 assert.doesNotMatch(JSON.stringify(writes)+pushes,/menstrual|不應外傳/);
 ctx.leaveSync();

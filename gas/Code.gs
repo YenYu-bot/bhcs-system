@@ -904,6 +904,8 @@ function taskOverdueSummary_(iso, teachers) {
 // ── 請假系統：新假單通知與同步 ─────────────────────────────────
 // 請假系統是另一個 Firebase 專案；執行者要同時是兩個專案的擁有者。這裡只讀請假專案，不寫入。
 var LEAVE_PROJECT_ID = 'bhcs-leave';
+// 固定網址，不帶姓名或假單編號；openExternalBrowser=1 讓 LINE 改用手機的瀏覽器開，Google 才肯登入
+var LEAVE_REVIEW_URL = 'https://yenyu-bot.github.io/bhcs-payroll/leave-review.html?openExternalBrowser=1';
 var LEAVE_KEEP_DAYS = 21, LEAVE_AHEAD_DAYS = 90;
 function leaveBase_() { return 'https://firestore.googleapis.com/v1/projects/' + LEAVE_PROJECT_ID + '/databases/(default)/documents'; }
 /** 這段期間的正式假單；讀取失敗會丟出錯誤，不當成沒有假單 */
@@ -946,7 +948,7 @@ function leaveNoticeText_(rows) {
   });
   return '📝 有新的請假申請\n' + groups.map(function (g) {
     return '　' + g.name + '：' + leaveDates_(g.rows) + (g.deputy ? '（代理：' + String(g.deputy).slice(0, 40) + '）' : '');
-  }).join('\n') + '\n請到薪資系統的「請假登記」審核。';
+  }).join('\n') + '\n點開審核（用主管的 Google 帳號登入）：\n' + LEAVE_REVIEW_URL;
 }
 function fsEncode_(v) {
   if (typeof v === 'string') return { stringValue: v };
