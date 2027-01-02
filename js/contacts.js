@@ -1,7 +1,7 @@
 // 百宏文教 · 電訪表模組（家長電訪）
 // 依賴 js/app.js 的共用物件（Firestore、登入狀態、UI 工具）；對外函式掛在 window.*。
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, limit, query, setDoc, updateDoc, where, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20270102-student-photos";
+import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, journalAction, hideLoading, showLoading, showToast, teachers, todayISO } from "./app.js?v=20270102-line-pending";
 
 // ══════════════════════════════════════════════════════════════
 // 📞 電訪表 (PARENT CONTACT LOG)
@@ -10,7 +10,10 @@ import { authErrMsg, cacheFresh, cacheMark, currentUser, db, downloadCSV, esc, j
 //   ctStudents/{id} : { name, phones[], english, sourceClasses[], teacherIds[], active, createdAt, updatedAt }
 //                     電訪的單位是「老師 × 學生」配對；一個學生可配多位老師（teacherIds）
 //   contacts/{id}   : { studentId, studentName, teacherId, teacherName, date(ISO), method, callee,
-//                       content, followUp, nextDate, savedAt, lastEditedBy, lastEditedName }
+//                       content, followUp, nextDate, savedAt, lastEditedBy, lastEditedName,
+//                       pendingVia, lineSentDate }
+//   「LINE 待回覆」存成 method:'noanswer' + pendingVia:'line'，所有只認 noanswer 的統計（含 GAS 晚報）不必改就不計完成；
+//   家長回覆後同一筆改成 method:'line'，date 換成實際聯絡上的日期，原本傳訊的日期留在 lineSentDate。
 // 規則：老師只能讀 teacherIds 含自己的學生、只能讀寫自己的 contacts；名冊與配對只有主管能改。
 // ──────────────────────────────────────────────────────────────
 let ctStudents      = [];   // admin: 全部（含停用）；teacher: 配對給我的
@@ -25,6 +28,9 @@ const CT_METHODS = { phone:'電話', line:'LINE', inperson:'面談', noanswer:'�
 // 「未接通」算不算完成一次電訪？false = 不算（仍會顯示嘗試次數）。※ GAS 推播腳本有同一個常數，兩邊要一致。
 const CT_COUNT_NOANSWER = false;
 function ctCounts(c) { return CT_COUNT_NOANSWER || c.method !== 'noanswer'; }
+function ctLineWaiting(c) { return c?.method === 'noanswer' && c.pendingVia === 'line'; }
+function ctMethodLabel(c) { return ctLineWaiting(c) ? 'LINE 待回覆' : CT_METHODS[c.method] || c.method || ''; }
+function ctWaitingIn(list, from, to) { return list.some(c => ctLineWaiting(c) && c.date >= from && c.date <= to); }
 // 期間內是否完成（至少一筆算數的紀錄）；嘗試次數（含未接通）
 // 第一個需補齊的電訪期別；早於此期的紀錄保留原本的日期歸屬。
 const CT_FIRST_REQUIRED_PERIOD = '2026-11';
@@ -89,6 +95,7 @@ function ctTriesIn(list, from, to) { return list.filter(c => c.date >= from && c
 // 學生姓名一律從名冊即時取（改名後舊紀錄也會跟著變），名冊找不到才用紀錄裡的快照
 function ctNameOf(c) { return ctStudents.find(x => x._id === c.studentId)?.name || c.studentName || ''; }
 const CT_FLAG_LABEL = '🚩 需主管關注';
+const CT_REPLY_PROMPT = '家長回覆：';
 const CT_CALLEES = ['母親','父親','祖父母','其他'];
 
 // ── 電訪週期 ──
@@ -306,7 +313,7 @@ window.ctOpenForm = function(studentId, contactId) {
   g('ctfStudentId').value = s?._id || c?.studentId || '';
   g('ctfContactId').value = c?._id || '';
   g('ctfDate').value      = c?.date || todayISO();
-  g('ctfMethod').value    = c?.method || 'phone';
+  g('ctfMethod').value    = ctLineWaiting(c) ? 'linewait' : c?.method || 'phone';
   const locked = !!(c?.creditPolicy === 1 || c?.creditPeriod);
   g('ctfDate').disabled = locked; g('ctfMethod').disabled = locked;
   g('ctfCallee').value    = c?.callee || CT_CALLEES[0];
@@ -316,6 +323,21 @@ window.ctOpenForm = function(studentId, contactId) {
   g('ctfFlag').checked    = !!c?.flag;
   g('ctModal').classList.add('show');
   setTimeout(() => g('ctfContent').focus(), 50);
+};
+// 「LINE 待回覆」改成聯絡上：日期換成今天（可再改成家長回覆那天），改回去則還原傳訊日期。
+window.ctMethodChanged = function() {
+  const g = id => document.getElementById(id);
+  const c = ctContacts.find(x => x._id === g('ctfContactId').value);
+  if (ctLineWaiting(c)) g('ctfDate').value = ['linewait','noanswer'].includes(g('ctfMethod').value) ? c.date : todayISO();
+};
+window.ctLineReplied = function(studentId, contactId) {
+  ctOpenForm(studentId, contactId);
+  const g = id => document.getElementById(id);
+  if (g('ctfContactId').value !== contactId || g('ctfMethod').value !== 'linewait') return;
+  g('ctModalTitle').textContent = '💬 家長已回覆：' + ctNameOf(ctContacts.find(x => x._id === contactId));
+  g('ctfMethod').value = 'line';
+  ctMethodChanged();
+  g('ctfContent').value += '\n' + CT_REPLY_PROMPT;
 };
 window.ctCloseForm = function() { document.getElementById('ctModal').classList.remove('show'); };
 let ctSavingContact = false;
@@ -330,15 +352,24 @@ window.ctSaveContact = async function() {
   const s = ctStudents.find(x => x._id === studentId);
   const c = contactId ? ctContacts.find(x => x._id === contactId) : null;
   if (contactId && !c) { showToast('找不到要更正的紀錄，請重新開啟電訪表。','error'); return; }
+  // 表單的「LINE 待回覆」存成未接通＋管道，見檔頭說明
+  const choice = g('ctfMethod').value;
+  const wasWaiting = c?.method === 'noanswer' && c.pendingVia === 'line';
+  if (wasWaiting && choice === 'line' && (content === (c.content||'').trim() || content.endsWith('家長回覆：'))) {
+    showToast('請在溝通內容寫下家長回覆了什麼','error'); return;
+  }
   const data = {
     studentId, studentName: s?.name || c?.studentName || '',
     teacherId:   c?.teacherId   || currentUser.id,
     teacherName: c?.teacherName || currentUser.name,
-    date, method: g('ctfMethod').value, callee: g('ctfCallee').value,
+    date, method: choice === 'linewait' ? 'noanswer' : choice, callee: g('ctfCallee').value,
     content, followUp: g('ctfFollowUp').value.trim(), nextDate: g('ctfNextDate').value,
     flag: g('ctfFlag').checked,
     savedAt: Date.now()
   };
+  if (choice === 'linewait') data.pendingVia = 'line';
+  else if (c?.pendingVia) data.pendingVia = '';
+  if (wasWaiting && data.method !== 'noanswer' && c.date !== date) data.lineSentDate = c.date;
   // 重新勾選「需主管關注」時清掉之前的已處理標記；取消勾選也清掉
   if (!c?.flag || !data.flag) { data.flagResolvedAt = null; data.flagResolvedBy = ''; }
   if (c && (c.creditPolicy === 1 || c.creditPeriod) && (c.date !== data.date || c.method !== data.method)) {
@@ -429,12 +460,14 @@ function ctHistoryHtml(list, canEdit, showTeacher) {
     <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
         <div><b>${esc(c.date)}</b>${c.creditPeriod ? ` <span class="tag tag-orange">補做 ${esc(ctMonthLabel(ctCreditPeriod(c)))}</span>` : ''}
-          <span class="tag ${c.method==='noanswer'?'tag-orange':'tag-blue'}" style="margin-left:4px">${esc(CT_METHODS[c.method]||c.method||'')}${c.method==='noanswer'&&!CT_COUNT_NOANSWER?'（不計）':''}</span>
+          <span class="tag ${c.method==='noanswer'?'tag-orange':'tag-blue'}" style="margin-left:4px">${esc(ctMethodLabel(c))}${c.method==='noanswer'&&!CT_COUNT_NOANSWER?'（不計）':''}</span>
+          ${c.lineSentDate ? `<span style="color:var(--muted);font-size:11px">${esc(c.lineSentDate)} 傳訊</span>` : ''}
           ${c.callee ? `<span class="tag tag-purple">${esc(c.callee)}</span>` : ''}
           ${c.flag ? `<span class="tag ${c.flagResolvedAt?'tag-green':'tag-red'}">${c.flagResolvedAt?'✓ 主管已處理':'🚩 需主管關注'}</span>` : ''}
           ${showTeacher ? `<span style="color:var(--muted);font-size:11px;margin-left:4px">${esc(c.teacherName||c.teacherId)}</span>` : ''}
         </div>
         ${canEdit ? `<div style="display:flex;gap:6px">
+          ${ctLineWaiting(c) ? `<button class="btn btn-teal btn-sm" ${journalAction('click','ctLineReplied',c.studentId,c._id)}>家長已回覆</button>` : ''}
           <button class="btn btn-ghost btn-sm" ${journalAction('click','ctOpenForm',c.studentId,c._id)}>✏️</button>
           <button class="btn btn-ghost btn-sm" style="color:var(--red)" ${journalAction('click','ctDeleteContact',c._id)}>🗑</button></div>` : ''}
       </div>
@@ -656,12 +689,13 @@ function ctStudentCard(s, from, to, showClasses) {
       <div>
         <div style="font-weight:700;font-size:15px">${esc(s.name)}
           <span class="tag ${done?'tag-green':'tag-red'}" style="margin-left:6px">${done?'已填':(tries?`未填（已嘗試 ${tries} 次）`:'未填')}</span>
+          ${!done && ctWaitingIn(mine, from, to) ? '<span class="tag tag-orange">LINE 待回覆</span>' : ''}
           ${owes ? `<span class="tag tag-orange">先補 ${esc(ctMonthLabel(overdue))}</span>` : !creditKnown ? '<span class="tag">較早期別待核對</span>' : ''}
           ${mine.some(c => c.flag && !c.flagResolvedAt) ? '<span class="tag tag-red">🚩</span>' : ''}
           <span class="chevron" style="margin-left:4px;color:var(--muted);font-size:11px">${open?'▲':'▼'}</span></div>
         ${showClasses && (s.sourceClasses||[]).length ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">班別：${esc(s.sourceClasses.join('、'))}</div>` : ''}
         <div style="font-size:12px;margin-top:5px">${ctPhoneLinks(s.phones)}</div>
-        <div style="font-size:11px;color:var(--muted);margin-top:3px">最近電訪：${last ? esc(last.date)+'　'+esc(CT_METHODS[last.method]||'') : full?'尚無':'已載入範圍無紀錄'}　${full?'共':'已載入'} ${mine.length} 筆</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:3px">最近電訪：${last ? esc(last.date)+'　'+esc(ctMethodLabel(last)) : full?'尚無':'已載入範圍無紀錄'}　${full?'共':'已載入'} ${mine.length} 筆</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center">
         <button class="btn btn-ghost btn-sm" title="編輯學生資料" ${journalAction('click','ctOpenStudentModal',s._id)}>✏️</button>
@@ -683,11 +717,11 @@ window.ctRetryMineHistory=function(id){
 
 // ── 匯出（CSV / 列印）──
 function ctRowsOf(list) {
-  const head = ['日期','老師','學生','班別','電話','方式','對象','溝通內容','待追蹤','下次聯絡','需主管關注','補做期別'];
+  const head = ['日期','老師','學生','班別','電話','方式','對象','溝通內容','待追蹤','下次聯絡','需主管關注','補做期別','先前傳訊日期'];
   const rows = list.map(c => {
     const s = ctStudents.find(x => x._id === c.studentId);
     return [c.date, c.teacherName||c.teacherId, ctNameOf(c), (s?.sourceClasses||[]).join('、'), (s?.phones||[]).join(' / '),
-            CT_METHODS[c.method]||c.method||'', c.callee||'', c.content||'', c.followUp||'', c.nextDate||'', c.flag ? (c.flagResolvedAt ? '已處理' : '是') : '', c.creditPeriod ? ctCreditPeriod(c) : ''];
+            ctMethodLabel(c), c.callee||'', c.content||'', c.followUp||'', c.nextDate||'', c.flag ? (c.flagResolvedAt ? '已處理' : '是') : '', c.creditPeriod ? ctCreditPeriod(c) : '', c.lineSentDate||''];
   });
   return [head, ...rows];
 }
@@ -715,7 +749,7 @@ function ctPrintHtml(list, title, metaText) {
       const s = arr[0].studentId && ctStudents.find(x => x._id === arr[0].studentId);
       body += `<h3>${esc(sn)} <span class="meta">${esc((s?.sourceClasses||[]).join('、'))}　${esc((s?.phones||[]).join(' / '))}</span></h3>
         <table><thead><tr><th style="width:84px">日期</th><th style="width:56px">方式</th><th style="width:56px">對象</th><th>溝通內容</th><th style="width:22%">待追蹤 / 下次聯絡</th></tr></thead><tbody>` +
-        arr.map(c => `<tr><td>${esc(c.date)}${c.creditPeriod ? `<br><span class="meta">補做 ${esc(ctCreditPeriod(c))}</span>` : ''}</td><td>${esc(CT_METHODS[c.method]||c.method||'')}</td><td>${esc(c.callee||'')}</td><td class="pre">${c.flag?(c.flagResolvedAt?'✓ 已處理：':'🚩 需主管關注：'):''}${esc(c.content||'')}</td><td class="pre">${esc(c.followUp||'')}${c.nextDate?`<br><span class="meta">下次：${esc(c.nextDate)}</span>`:''}</td></tr>`).join('') +
+        arr.map(c => `<tr><td>${esc(c.date)}${c.creditPeriod ? `<br><span class="meta">補做 ${esc(ctCreditPeriod(c))}</span>` : ''}</td><td>${esc(ctMethodLabel(c))}${c.lineSentDate ? `<br><span class="meta">${esc(c.lineSentDate)} 傳訊</span>` : ''}</td><td>${esc(c.callee||'')}</td><td class="pre">${c.flag?(c.flagResolvedAt?'✓ 已處理：':'🚩 需主管關注：'):''}${esc(c.content||'')}</td><td class="pre">${esc(c.followUp||'')}${c.nextDate?`<br><span class="meta">下次：${esc(c.nextDate)}</span>`:''}</td></tr>`).join('') +
         `</tbody></table>`;
     });
   });
@@ -843,13 +877,15 @@ window.ctAdminSwitch = function(sec, el) {
 // 未填回報：每個（老師 × 學生）配對在期間內是否至少有一筆電訪
 function ctMissingData(from, to) {
   const byT = {};
-  teachers.forEach(t => byT[t.userId] = { name:t.name, total:0, missing:[] });
+  teachers.forEach(t => byT[t.userId] = { name:t.name, total:0, missing:[], waiting:new Set() });
   ctActiveStudents().forEach(s => (s.teacherIds||[]).forEach(tid => {
     if (ctPeriodYm(to) >= CT_FIRST_REQUIRED_PERIOD && ctPairStart(s,tid) > ctPeriodYm(to)) return;
-    const b = byT[tid] ||= { name:tid, total:0, missing:[] };
+    const b = byT[tid] ||= { name:tid, total:0, missing:[], waiting:new Set() };
     b.total++;
-    const has = ctDoneIn(ctContacts.filter(c => c.studentId === s._id && c.teacherId === tid), from, to);
-    if (!has) b.missing.push(s);
+    const rows = ctContacts.filter(c => c.studentId === s._id && c.teacherId === tid);
+    if (ctDoneIn(rows, from, to)) return;
+    b.missing.push(s);
+    if (ctWaitingIn(rows, from, to)) b.waiting.add(s);
   }));
   return Object.entries(byT).filter(([,b]) => b.total > 0)
     .sort((a,b) => b[1].missing.length - a[1].missing.length || a[1].name.localeCompare(b[1].name));
@@ -860,12 +896,13 @@ window.ctRenderMissing = function() {
   const data = ctMissingData(from, to);
   const totalPairs = data.reduce((n,[,b]) => n + b.total, 0);
   const totalMiss  = data.reduce((n,[,b]) => n + b.missing.length, 0);
+  const waiting    = data.reduce((n,[,b]) => n + b.waiting.size, 0);
   const box = document.getElementById('ctMissingOut');
   if (!totalPairs) { box.innerHTML = '<div class="empty"><div class="empty-icon">📞</div><div>還沒有任何配對，請先到「配對」或「匯入名冊」</div></div>'; return; }
   box.innerHTML = `
     <div class="summary-grid">
       <div class="summary-card"><div class="summary-num" style="color:var(--teal)">${totalPairs - totalMiss}</div><div class="summary-lbl">已電訪</div></div>
-      <div class="summary-card"><div class="summary-num" style="color:var(--red)">${totalMiss}</div><div class="summary-lbl">未電訪</div></div>
+      <div class="summary-card"><div class="summary-num" style="color:var(--red)">${totalMiss}</div><div class="summary-lbl">未電訪${waiting ? `<br>其中 LINE 待回覆 ${waiting}` : ''}</div></div>
       <div class="summary-card"><div class="summary-num">${Math.round((totalPairs-totalMiss)/totalPairs*100)}%</div><div class="summary-lbl">完成率</div></div>
       <div class="summary-card"><div class="summary-num" style="color:var(--purple)">${data.filter(([,b]) => b.missing.length).length}</div><div class="summary-lbl">待催老師</div></div>
     </div>` +
@@ -877,7 +914,7 @@ window.ctRenderMissing = function() {
           <div style="font-size:13px;font-weight:700;color:${b.missing.length?'var(--yellow)':'var(--teal)'}">${done} / ${b.total}　${pct}%</div>
         </div>
         <div style="height:6px;background:rgba(255,255,255,.08);border-radius:3px;margin:8px 0 10px;overflow:hidden"><div style="width:${pct}%;height:100%;background:${pct===100?'var(--teal)':pct>=50?'var(--yellow)':'var(--red)'}"></div></div>
-        ${b.missing.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${b.missing.map(s => `<span style="display:inline-block;background:rgba(255,107,107,.12);color:var(--red);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700">${esc(s.name)}<span style="opacity:.7;font-weight:400">${s.sourceClasses?.[0]?'（'+esc(s.sourceClasses[0])+'）':''}</span></span>`).join('')}</div>`
+        ${b.missing.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${b.missing.map(s => `<span style="display:inline-block;background:rgba(255,107,107,.12);color:var(--red);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:700">${esc(s.name)}<span style="opacity:.7;font-weight:400">${s.sourceClasses?.[0]?'（'+esc(s.sourceClasses[0])+'）':''}${b.waiting.has(s)?'・LINE 待回覆':''}</span></span>`).join('')}</div>`
                           : '<div style="font-size:12px;color:var(--teal)">✅ 全部完成</div>'}
       </div>`;
     }).join('');
@@ -887,7 +924,7 @@ window.ctCopyReminder = async function() {
   const data = ctMissingData(from, to).filter(([,b]) => b.missing.length);
   if (!data.length) { showToast('沒有未填的配對'); return; }
   const text = `【電訪未填提醒】${from} ～ ${to}\n` +
-    data.map(([,b]) => `${b.name}（${b.total-b.missing.length}/${b.total}）：${b.missing.map(s => s.name).join('、')}`).join('\n');
+    data.map(([,b]) => `${b.name}（${b.total-b.missing.length}/${b.total}）：${b.missing.map(s => s.name + (b.waiting.has(s) ? '（LINE 待回覆）' : '')).join('、')}`).join('\n');
   try { await navigator.clipboard.writeText(text); showToast('📋 已複製催填訊息'); }
   catch { prompt('複製以下訊息：', text); }
 };
@@ -896,7 +933,7 @@ window.ctExportMissingCSV = function() {
   const rows = [['老師','帳號','學生','班別','電話','狀態']];
   ctMissingData(from, to).forEach(([tid, b]) => {
     ctActiveStudents().filter(s => (s.teacherIds||[]).includes(tid) && (ctPeriodYm(to) < CT_FIRST_REQUIRED_PERIOD || ctPairStart(s,tid) <= ctPeriodYm(to))).forEach(s => {
-      rows.push([b.name, tid, s.name, (s.sourceClasses||[]).join('、'), (s.phones||[]).join(' / '), b.missing.includes(s) ? '未填' : '已填']);
+      rows.push([b.name, tid, s.name, (s.sourceClasses||[]).join('、'), (s.phones||[]).join(' / '), !b.missing.includes(s) ? '已填' : b.waiting.has(s) ? '未填（LINE 待回覆）' : '未填']);
     });
   });
   downloadCSV(`電訪完成狀況_${from}_${to}.csv`, rows);
@@ -1107,7 +1144,8 @@ window.ctAdminRenderRecords = function() {
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
         <div><b>${esc(c.date)}</b>${c.creditPeriod ? ` <span class="tag tag-orange">補做 ${esc(ctMonthLabel(ctCreditPeriod(c)))}</span>` : ''}　<span style="font-weight:700">${esc(ctNameOf(c))}</span>
           <span style="color:var(--muted);font-size:12px">${esc((s?.sourceClasses||[]).join('、'))}</span>
-          <span class="tag ${c.method==='noanswer'?'tag-orange':'tag-blue'}" style="margin-left:6px">${esc(CT_METHODS[c.method]||c.method||'')}</span>
+          <span class="tag ${c.method==='noanswer'?'tag-orange':'tag-blue'}" style="margin-left:6px">${esc(ctMethodLabel(c))}</span>
+          ${c.lineSentDate?`<span style="color:var(--muted);font-size:11px">${esc(c.lineSentDate)} 傳訊</span>`:''}
           ${c.callee?`<span class="tag tag-purple">${esc(c.callee)}</span>`:''}
           ${c.flag?`<span class="tag ${c.flagResolvedAt?'tag-green':'tag-red'}">${c.flagResolvedAt?'✓ 已處理':'🚩 需主管關注'}</span>`:''}
           <span style="color:var(--purple);font-size:12px;margin-left:6px">${esc(c.teacherName||c.teacherId)}</span>
@@ -1596,7 +1634,7 @@ window.ctTodoData = function() {
     const flags = fl.docs.map(d => ({_id:d.id, ...d.data()})).filter(c => !c.flagResolvedAt)
       .sort((a,b) => (a.date||'').localeCompare(b.date||''))
       .map(c => ({ id:c._id, student:nameOf(c), teacher:teachers.find(t => t.userId === c.teacherId)?.name || c.teacherName || c.teacherId || '',
-        date:c.date||'', method:CT_METHODS[c.method]||c.method||'', content:c.content||'', followUp:c.followUp||'' }));
+        date:c.date||'', method:ctMethodLabel(c), content:c.content||'', followUp:c.followUp||'' }));
     const done = new Set(ctUniqueCredits(cs.docs.map(d => d.data())).filter(c => c.date <= todayISO() && ctCreditIn(c,from,to)).map(c => c.studentId+'|'+c.teacherId));
     const byT = {};
     students.filter(s => s.active !== false).forEach(s => (s.teacherIds||[]).forEach(tid => {

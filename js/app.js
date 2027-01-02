@@ -4735,6 +4735,7 @@ const journalActions = new Set([
   'ctDeleteContact',
   'ctDeleteStudent',
   'ctOpenForm',
+  'ctLineReplied',
   'ctOpenStudentModal',
   'ctRemoveMyStudent',
   'ctResolveFlag',

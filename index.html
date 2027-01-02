@@ -391,8 +391,8 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=20270102-student-photos"></script>
-<script type="module" src="js/contacts.js?v=20270102-student-photos"></script>
+<script type="module" src="js/app.js?v=20270102-line-pending"></script>
+<script type="module" src="js/contacts.js?v=20270102-line-pending"></script>
 
 
 <!-- Admin Delete Modal -->
@@ -475,11 +475,11 @@
     <div class="field-row">
       <div><label class="field-label">日期</label><input class="field-input" type="date" id="ctfDate"></div>
       <div><label class="field-label">方式</label>
-        <select class="select-input" id="ctfMethod">
-          <option value="phone">電話</option><option value="line">LINE</option><option value="inperson">面談</option><option value="noanswer">未接通</option>
+        <select class="select-input" id="ctfMethod" onchange="ctMethodChanged()">
+          <option value="phone">電話</option><option value="line">LINE 已回覆</option><option value="linewait">LINE 待回覆</option><option value="inperson">面談</option><option value="noanswer">未接通</option>
         </select></div>
     </div>
-    <p style="font-size:12px;color:var(--muted);line-height:1.5">請填實際聯絡日期。有逾期未完成時，這筆有效電訪會先補最早欠的一期，不會同時算本期；未接通不算完成。</p>
+    <p style="font-size:12px;color:var(--muted);line-height:1.5">請填實際聯絡日期。有逾期未完成時，這筆有效電訪會先補最早欠的一期，不會同時算本期；未接通不算完成。<br>用 LINE 聯絡時，家長回了訊息、也談到學習情況，才選「LINE 已回覆」。只傳了訊息還沒回，選「LINE 待回覆」，不算完成；家長回覆後，在這筆紀錄按「家長已回覆」，日期填回覆那天。</p>
     <div class="field-wrap"><label class="field-label">聯絡對象</label>
       <select class="select-input" id="ctfCallee"><option>母親</option><option>父親</option><option>祖父母</option><option>其他</option></select></div>
     <div class="field-wrap"><label class="field-label">溝通內容</label>
@@ -1122,6 +1122,6 @@
   </div>
 </div>
 <div id="adminPrintArea" style="display:none;"></div>
-<script type="module" src="./js/payroll-roster.mjs?v=20270102-student-photos"></script>
+<script type="module" src="./js/payroll-roster.mjs?v=20270102-line-pending"></script>
 </body>
 </html>
